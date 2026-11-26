@@ -1,0 +1,251 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import api, { API_BASE_URL } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import WorkshopPositionCard from '../components/WorkshopPositionCard';
+import { userHasPermission } from '../utils/roleNavigation';
+
+const running = task => ['RUNNING', 'IN_PROGRESS'].includes(task.status);
+const finished = task => ['DONE', 'COMPLETED', 'CANCELLED'].includes(task.status);
+const owner = task => Object.prototype.hasOwnProperty.call(task, 'active_operator')
+    ? task.active_operator
+    : task.active_username ?? task.active_user?.username ?? (typeof task.active_user === 'string' ? task.active_user : null) ?? task.active_session?.username ?? task.assigned_to;
+const available = task => Math.max(0, Math.min(Number(task.quantity) - Number(task.completed_quantity || 0), Number(task.available_quantity ?? 0)));
+const statusLabels = { PENDING: 'À faire', READY: 'À faire', RUNNING: 'En cours', IN_PROGRESS: 'En cours', PAUSED: 'En pause', ISSUE: 'Bloqué', BLOCKED: 'Bloqué', DONE: 'Terminé', COMPLETED: 'Terminé', CANCELLED: 'Annulé' };
+const actionPermissions = { start: 'planning:start', pause: 'planning:pause', complete: 'planning:stop', issue: 'planning:report_issue' };
+const buttonStyle = 'min-h-14 rounded-xl px-5 py-3 font-bold disabled:opacity-40 disabled:cursor-not-allowed';
+
+function errorText(error) {
+    const detail = error?.response?.data?.detail;
+    if (Array.isArray(detail)) return detail.map(item => `${Array.isArray(item.loc) ? item.loc.join(' / ') + ' : ' : ''}${item.msg || 'Valeur invalide'}`).join(' ; ');
+    if (typeof detail === 'string') return detail;
+    return 'Action non confirmée. Vérifiez la connexion et réessayez.';
+}
+
+function formatTime(seconds) {
+    const value = Math.max(0, Math.floor(Number(seconds) || 0));
+    return `${String(Math.floor(value / 3600)).padStart(2, '0')}:${String(Math.floor(value / 60) % 60).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+}
+
+function formatDate(value, withTime = false) {
+    if (!value) return 'Non renseignée';
+    // A bureau calendar date must not move a day when the browser changes timezone.
+    if (!withTime && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('/');
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return 'Date indisponible';
+    return withTime ? date.toLocaleString('fr-FR') : date.toLocaleDateString('fr-FR');
+}
+
+export default function WorkshopTasksPage() {
+    const { user, logout } = useAuth();
+    const queryClient = useQueryClient();
+    const can = permission => userHasPermission(user, permission);
+    const canView = can('PROD_VIEW');
+    const [station, setStation] = useState('');
+    const [team, setTeam] = useState('');
+    const [selectedId, setSelectedId] = useState(null);
+    const [dialog, setDialog] = useState(null);
+    const [reason, setReason] = useState('');
+    const [quantity, setQuantity] = useState('');
+    const [pending, setPending] = useState(false);
+    const [failure, setFailure] = useState(null);
+    const [notice, setNotice] = useState('');
+    const [online, setOnline] = useState(() => navigator.onLine);
+    const [socketConnected, setSocketConnected] = useState(false);
+    const [now, setNow] = useState(Date.now());
+    const busy = useRef(false);
+    const attempt = useRef(null);
+    const lifecycle = useRef(0);
+    const tasksKey = ['workshop', 'tasks', 'mine', user?.username];
+    const tasksQuery = useQuery({
+        queryKey: tasksKey,
+        enabled: Boolean(user?.username && canView),
+        queryFn: async ({ signal }) => {
+            const response = await api.get('/v2/workshop/tasks?mine=true', { signal });
+            // Keep the time origin with the snapshot, including on cache restoration.
+            return { tasks: response.data, fetchedAt: Date.now() };
+        },
+        retry: 1,
+        refetchInterval: user?.username && canView ? (socketConnected ? 60000 : 15000) : false,
+        refetchIntervalInBackground: false,
+        refetchOnWindowFocus: true,
+    });
+    const { refetch } = tasksQuery;
+    useEffect(() => {
+        lifecycle.current += 1;
+        if (!user?.username || !canView) return undefined;
+        const interval = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => { lifecycle.current += 1; window.clearInterval(interval); };
+    }, [user?.username, canView]);
+    useEffect(() => {
+        if (!user?.username || !canView) return undefined;
+        let disposed = false;
+        let socket;
+        let reconnect;
+        let backoff = 1000;
+        const connect = () => {
+            if (disposed || !navigator.onLine || (socket && socket.readyState < 2)) return;
+            const base = new URL(API_BASE_URL, window.location.origin);
+            base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
+            base.pathname = `${base.pathname.replace(/\/$/, '')}/ws/${crypto.getRandomValues(new Uint32Array(1))[0]}`;
+            base.search = new URLSearchParams({ token: localStorage.getItem('token') || '' }).toString();
+            let connection;
+            try { connection = new WebSocket(base.href); socket = connection; } catch { scheduleReconnect(); return; }
+            connection.onopen = () => { if (!disposed && socket === connection) { backoff = 1000; setSocketConnected(true); void refetch(); } };
+            connection.onmessage = event => { if (!disposed && socket === connection && event.data === 'refresh') void refetch(); };
+            connection.onerror = () => connection.close();
+            connection.onclose = () => { if (!disposed && socket === connection) { setSocketConnected(false); scheduleReconnect(); } };
+        };
+        const scheduleReconnect = () => {
+            window.clearTimeout(reconnect);
+            if (!disposed && navigator.onLine) {
+                reconnect = window.setTimeout(connect, backoff);
+                backoff = Math.min(backoff * 2, 30000);
+            }
+        };
+        const handleOnline = () => { if (disposed) return; setOnline(true); void refetch(); window.clearTimeout(reconnect); if (!socket || socket.readyState > 1) connect(); };
+        const handleOffline = () => { if (disposed) return; setOnline(false); setSocketConnected(false); window.clearTimeout(reconnect); socket?.close(); };
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
+        connect();
+        return () => {
+            disposed = true;
+            window.clearTimeout(reconnect);
+            if (socket) { socket.onopen = null; socket.onmessage = null; socket.onerror = null; socket.onclose = null; socket.close(); }
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('offline', handleOffline);
+        };
+    }, [user?.username, canView, refetch]);
+
+    const tasks = tasksQuery.data?.tasks || [];
+    const visibleTasks = tasks.filter(task => (!station || task.station === station) && (!team || task.team === team));
+    const selected = tasks.find(task => task.id === selectedId);
+    const ownActive = selected && running(selected) && owner(selected) === user?.username;
+    const ownOtherActive = tasks.some(task => running(task) && owner(task) === user?.username && task.id !== selectedId);
+    const foreignActive = selected && running(selected) && !ownActive;
+    const terminal = selected && finished(selected);
+    const blocked = selected && ['ISSUE', 'BLOCKED'].includes(selected.status);
+    const elapsed = ownActive ? Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
+    const firstStation = user?.stations?.[0];
+    const firstStationCode = (typeof firstStation === 'string' ? firstStation : firstStation?.code) || 'PVC_DEBIT';
+    const disabled = pending || !online || tasksQuery.isError || Boolean(attempt.current);
+
+    const execute = async command => {
+        if (busy.current || !navigator.onLine) return;
+        const startedIn = lifecycle.current;
+        busy.current = true;
+        attempt.current = command;
+        setPending(true);
+        setFailure(null);
+        setNotice('');
+        try {
+            await api.post(`/v2/workshop/tasks/${encodeURIComponent(command.taskId)}/${command.action}`, command.body);
+            if (lifecycle.current !== startedIn) return;
+            attempt.current = null;
+            setDialog(null);
+            setReason('');
+            setQuantity('');
+            setNotice('Action enregistrée.');
+            await queryClient.invalidateQueries({ queryKey: ['workshop'] });
+        } catch (error) {
+            if (lifecycle.current !== startedIn) return;
+            const status = error?.response?.status;
+            // Validation failures are definitive. Network/5xx failures may already have been applied.
+            if (status >= 400 && status < 500 && ![408, 429].includes(status)) attempt.current = null;
+            setFailure(errorText(error));
+            void refetch();
+        } finally {
+            busy.current = false;
+            if (lifecycle.current === startedIn) setPending(false);
+        }
+    };
+
+    const submit = action => {
+        if (!selected || disabled || terminal || foreignActive || !can(actionPermissions[action])) return;
+        if (action === 'start' && (blocked || ownOtherActive || running(selected) || available(selected) <= 0)) return;
+        if (['pause', 'complete', 'issue'].includes(action) && !ownActive) return;
+        const body = {};
+        if (['pause', 'issue'].includes(action)) {
+            if (!reason.trim()) return;
+            body.reason = reason.trim();
+        }
+        if (action === 'complete') {
+            if (!Number.isInteger(Number(quantity)) || Number(quantity) <= 0 || Number(quantity) > available(selected)) return;
+            body.quantity = Number(quantity);
+        }
+        body.request_id = crypto.randomUUID();
+        void execute({ taskId: selected.id, action, body });
+    };
+
+    if (!canView) return <main className="p-6"><h1>Mes tâches opérateur</h1><p>Accès non autorisé.</p><button onClick={logout}>Déconnexion</button></main>;
+    return (
+        <main className="min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900">
+            <header className="flex flex-wrap items-center justify-between gap-4 mb-6">
+                <div><h1 className="text-3xl font-bold">Mes tâches opérateur</h1><p>{user?.username}</p></div>
+                <div className="flex flex-wrap items-center gap-4">
+                    <Link className="underline py-3" to={`/dashboard/${encodeURIComponent(firstStationCode)}`}>Postes atelier</Link>
+                    <button className={`${buttonStyle} bg-white`} onClick={logout}>Déconnexion</button>
+                </div>
+            </header>
+            <div className="flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
+                <span>{!online ? 'Hors ligne — actions indisponibles' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</span>
+                <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
+                <button className="underline min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => void refetch()}>Actualiser</button>
+            </div>
+            {tasksQuery.isError && <p role="alert" className="bg-red-50 p-4 mb-4 text-red-800">Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser.</p>}
+            {failure && <div role="alert" className="bg-red-50 p-4 mb-4 text-red-800"><p>{failure}</p>{attempt.current && <button className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</button>}</div>}
+            {notice && <p role="status" className="p-3 text-emerald-800">{notice}</p>}
+            <div className="flex flex-wrap gap-4 mb-5">
+                <label>Poste<select aria-label="Poste" className="block min-h-12 rounded-lg p-3" value={station} onChange={event => setStation(event.target.value)}><option value="">Tous mes postes</option>{[...new Set(tasks.map(task => task.station).filter(Boolean))].map(code => <option key={code} value={code}>{tasks.find(task => task.station === code)?.station_name || code}</option>)}</select></label>
+                <label>Équipe<select aria-label="Équipe" className="block min-h-12 rounded-lg p-3" value={team} onChange={event => setTeam(event.target.value)}><option value="">Toutes mes équipes</option>{[...new Set(tasks.map(task => task.team).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select></label>
+            </div>
+            <div className="grid lg:grid-cols-[minmax(260px,1fr)_2fr] gap-6">
+                <section aria-label="Mes opérations" className="space-y-3">
+                    {tasksQuery.isLoading && <p>Chargement des tâches…</p>}
+                    {!tasksQuery.isLoading && !tasksQuery.isError && visibleTasks.length === 0 && <p>Aucune tâche pour ces filtres.</p>}
+                    {visibleTasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-pressed={task.id === selectedId} onClick={() => { setSelectedId(task.id); setDialog(null); setReason(''); setQuantity(''); setNotice(''); setFailure(null); }} className={`w-full text-left rounded-xl border-2 p-4 bg-white ${task.id === selectedId ? 'border-blue-600' : 'border-slate-200'}`}>
+                        <span className="block font-bold text-xl">{task.order_reference} / {task.position_reference}</span>
+                        <span className="block">{task.station_name || task.station} · {task.team || 'Sans équipe'}</span>
+                        <span className="block">{statusLabels[task.status] || task.status} · {task.completed_quantity || 0} / {task.quantity} pièces</span>
+                        <span className="block text-sm">Affecté à : {task.assigned_to || 'équipe'} · Priorité opération {task.priority ?? '—'}</span>
+                        <span className="block text-sm font-semibold">Priorité commande {task.order_priority ?? '—'} · Date attendue : {formatDate(task.due_date)}</span>
+                    </button>)}
+                </section>
+                <section aria-label="Opération sélectionnée" className="bg-white p-5 md:p-8 rounded-2xl">
+                    {!selected ? <p>Sélectionnez une tâche pour commencer.</p> : <>
+                        <h2 className="text-2xl font-bold mb-2">{selected.order_reference} / {selected.position_reference}</h2>
+                        <section aria-label="Consignes du bureau" className="my-5 rounded-xl border-2 border-blue-200 bg-blue-50 p-4 space-y-3">
+                            <h3 className="text-lg font-bold">Consignes du bureau</h3>
+                            <dl className="flex flex-wrap gap-5">
+                                <div><dt>Priorité commande</dt><dd className="text-xl font-bold">{selected.order_priority ?? 'Non renseignée'}</dd></div>
+                                <div><dt>Date attendue</dt><dd className="text-xl font-bold">{formatDate(selected.due_date)}</dd></div>
+                            </dl>
+                            <div><h4 className="font-bold">Note bureau</h4><p className="whitespace-pre-wrap break-words">{selected.order_notes || 'Aucune précision du bureau.'}</p></div>
+                            <p className="text-sm text-slate-600">Révision {selected.revision ?? '—'} · Dernière modification : {formatDate(selected.updated_at, true)}{selected.updated_by ? ` · Par ${selected.updated_by}` : ''}</p>
+                        </section>
+                        <section aria-label="Position et notes de position" className="my-5"><h3 className="font-bold mb-2">Position et notes de position</h3><WorkshopPositionCard key={selected.id} position={{ ...selected, reference: selected.position_reference, id: selected.position_id }} showOperations={false} /></section>
+                        {selected.issue_notes && <p className="bg-amber-50 p-3 mb-4 whitespace-pre-wrap">Blocage : {selected.issue_notes}</p>}
+                        {blocked && <p role="status" className="bg-amber-50 p-3 mb-4 font-bold text-amber-900">Le chef d’atelier doit lever ce blocage avant reprise.</p>}
+                        <p className="text-lg">Réalisé : {selected.completed_quantity || 0} / {selected.quantity} pièces</p>
+                        <p>Disponible en amont : {selected.available_quantity == null ? 'en attente de synchronisation' : `${available(selected)} pièce(s)`}</p>
+                        <p className="text-4xl font-mono my-5" aria-label="Temps actif">{formatTime(Number(selected.active_seconds || 0) + elapsed)}</p>
+                        <p className="text-sm text-slate-500 mb-4">Temps cumulé serveur{ownActive ? ' + session en cours' : ''}{!online || tasksQuery.isError ? ' · estimation depuis la dernière synchronisation' : ''}</p>
+                        {foreignActive && <p className="mb-3 text-amber-800">En cours par {owner(selected) || 'un autre opérateur'}.</p>}
+                        {ownOtherActive && <p className="mb-3 text-amber-800">Une autre tâche est déjà en cours pour vous.</p>}
+                        <div className="grid sm:grid-cols-2 gap-3">
+                            <button className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || terminal || blocked || running(selected) || ownOtherActive || available(selected) <= 0 || !can('planning:start')} onClick={() => submit('start')}>{selected.status === 'PAUSED' || blocked ? 'Reprendre' : 'Démarrer'}</button>
+                            <button className={`${buttonStyle} bg-amber-100`} disabled={disabled || !ownActive || !can('planning:pause')} onClick={() => { setDialog('pause'); setReason(''); }}>Pause avec motif</button>
+                            <button className={`${buttonStyle} bg-emerald-700 text-white`} disabled={disabled || !ownActive || available(selected) <= 0 || !can('planning:stop')} onClick={() => { setDialog('complete'); setQuantity(''); }}>Déclarer une quantité terminée</button>
+                            <button className={`${buttonStyle} bg-red-100 text-red-900`} disabled={disabled || !ownActive || !can('planning:report_issue')} onClick={() => { setDialog('issue'); setReason(''); }}>Signaler un blocage</button>
+                        </div>
+                        {dialog && <form className="mt-5 border rounded-xl p-4" onSubmit={event => { event.preventDefault(); submit(dialog); }}>
+                            {dialog === 'complete' ? <label className="block font-bold">Quantité terminée maintenant<input className="block border rounded-lg p-3 mt-2 w-full min-h-14" type="number" min="1" max={available(selected)} step="1" required value={quantity} disabled={pending || Boolean(attempt.current)} onChange={event => setQuantity(event.target.value)} /><span className="block text-sm font-normal mt-2">Ajout au réalisé existant. Une quantité partielle ne termine pas toute l’opération.</span></label> : <label className="block font-bold">{dialog === 'pause' ? 'Motif de pause' : 'Raison du blocage'}<textarea className="block border rounded-lg p-3 mt-2 w-full" required value={reason} disabled={pending || Boolean(attempt.current)} onChange={event => setReason(event.target.value)} /></label>}
+                            <div className="flex flex-wrap gap-3 mt-4"><button className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || !ownActive || (dialog === 'complete' ? !Number.isInteger(Number(quantity)) || Number(quantity) <= 0 || Number(quantity) > available(selected) : !reason.trim())} type="submit">{pending ? 'Enregistrement…' : 'Confirmer'}</button><button className={buttonStyle} type="button" disabled={pending || Boolean(attempt.current)} onClick={() => setDialog(null)}>Annuler</button></div>
+                        </form>}
+                    </>}
+                </section>
+            </div>
+        </main>
+    );
+}

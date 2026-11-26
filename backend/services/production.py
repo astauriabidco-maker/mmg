@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime
 from .. import models
 from ..core.logger import logger
+from fastapi import HTTPException
 
 class ProductionService:
     
@@ -47,6 +48,8 @@ class ProductionService:
     @staticmethod
     def start_production(db: Session, order_reference: str, station: str, material: str):
         order = ProductionService.create_order_if_not_exists(db, order_reference, material)
+        if order.batch_id is not None:
+            raise HTTPException(status_code=409, detail="Utilisez Mes tâches pour cette position atelier.")
         
         active = ProductionService.get_active_log(db, order.id, station)
         if active:
@@ -72,6 +75,8 @@ class ProductionService:
         order = ProductionService.get_order(db, order_reference)
         if not order:
             return None
+        if order.batch_id is not None:
+            raise HTTPException(status_code=409, detail="Utilisez Mes tâches pour cette position atelier.")
             
         active = ProductionService.get_active_log(db, order.id, station)
         if not active:

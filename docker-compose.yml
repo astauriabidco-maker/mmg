@@ -54,6 +54,7 @@ services:
         condition: service_healthy
     volumes:
       - mmg_uploads:/app/uploads
+      - workshop_documents:/app/workshop_documents
     ports:
       - "${BACKEND_PORT:-7000}:7000"
     command: >
@@ -89,3 +90,4 @@ services:
 volumes:
   postgres_data:
   mmg_uploads:
+  workshop_documents:

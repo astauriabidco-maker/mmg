@@ -84,7 +84,13 @@ async def upload_order_file(file: UploadFile = File(...), role: str = Depends(se
     return {"filename": os.path.basename(file_path), "status": "deposited", "message": "File will be processed by OCR shortly."}
 @router.get("/recent", response_model=List[schemas.Order])
 def get_recent_orders(db: Session = Depends(get_db)):
-    return db.query(models.Order).order_by(models.Order.id.desc()).limit(10).all()
+    return (
+        db.query(models.Order)
+        .filter(models.Order.batch_id.is_(None))
+        .order_by(models.Order.id.desc())
+        .limit(10)
+        .all()
+    )
 
 @router.get("/orders/tracking")
 def get_orders_tracking(db: Session = Depends(get_db)):

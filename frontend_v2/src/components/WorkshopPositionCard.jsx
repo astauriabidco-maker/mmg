@@ -1,0 +1,88 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import api from '../services/api';
+
+export const workshopStatusLabel = status => ({
+    DRAFT: 'À valider au bureau', TO_ASSIGN: 'À répartir', ASSIGNED: 'Affectée',
+    PENDING: 'En attente', READY: 'Prête', IN_PROGRESS: 'En cours', PAUSED: 'En pause',
+    COMPLETED: 'Terminée', DONE: 'Terminée', BLOCKED: 'Bloquée', ISSUE: 'Incident', CANCELLED: 'Annulée',
+}[status] || status || 'État non renseigné');
+
+// Never send the bearer token to an arbitrary URL supplied in a document.
+function privateVisualPath(value) {
+    const base = new URL(api.defaults.baseURL || '/api', window.location.origin);
+    const url = new URL(value.startsWith('/v2/') ? `${base.href.replace(/\/$/, '')}${value}` : value, `${base.href.replace(/\/$/, '')}/`);
+    const prefix = base.pathname.replace(/\/$/, '');
+    const path = url.pathname.slice(prefix.length);
+    if (url.origin !== base.origin || url.username || url.password || !url.pathname.startsWith(`${prefix}/`) || !/^\/v2\/workshop(?:-imports)?\//.test(path)) {
+        throw new Error('Visuel hors de l’API privée');
+    }
+    return `${path}${url.search}`;
+}
+
+export default function WorkshopPositionCard({ position, children, renderOperation, showOperations = true }) {
+    const dialog = useRef(null);
+    const titleId = useId();
+    const [zoom, setZoom] = useState(1);
+    const [visual, setVisual] = useState({ source: null, url: null, failed: false });
+    const [retry, setRetry] = useState(0);
+    const source = position.visual_url;
+    useEffect(() => {
+        dialog.current?.close();
+        setZoom(1);
+        if (!source) return undefined;
+        const controller = new AbortController();
+        let objectUrl;
+        setVisual({ source, url: null, failed: false });
+        (async () => {
+            try {
+                const response = await api.get(privateVisualPath(source), { responseType: 'blob', signal: controller.signal });
+                if (controller.signal.aborted) return;
+                if (!/^image\/(png|jpeg|webp|gif|avif|bmp)$/i.test(response.data.type)) throw new Error('Format de visuel indisponible');
+                objectUrl = URL.createObjectURL(response.data);
+                setVisual({ source, url: objectUrl, failed: false });
+            } catch {
+                if (!controller.signal.aborted) setVisual({ source, url: null, failed: true });
+            }
+        })();
+        return () => {
+            controller.abort();
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [source, retry]);
+    const current = visual.source === source ? visual : {};
+    return (
+        <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white" aria-label={`Position ${position.reference || position.id}`}>
+            <div className="grid gap-5 p-5 sm:grid-cols-[180px_1fr]">
+                <div className="flex min-h-32 items-center justify-center rounded-xl bg-slate-50 p-2 text-center text-sm text-slate-500">
+                    {!source ? 'Aucun visuel' : current.failed ? <div>Visuel indisponible<button type="button" className="block w-full underline" onClick={() => setRetry(v => v + 1)}>Réessayer le visuel</button></div> : current.url ?
+                        <div><img className="max-h-56 max-w-full object-contain" src={current.url} alt={`Plan de la position ${position.reference || position.id} — ${position.description || 'ouvrage'}`} onError={() => setVisual(v => ({ ...v, failed: true }))} /><button type="button" className="mt-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800" onClick={() => dialog.current.showModal()}>Agrandir le schéma</button></div> : <span role="status">Chargement du visuel…</span>}
+                </div>
+                <div className="min-w-0 space-y-3">
+                    <h3 className="font-bold text-slate-900">{position.reference || `Position ${position.id}`}</h3>
+                    <p className="break-words text-sm text-slate-700">{position.description}</p>
+                    <dl className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-3">
+                        <div><dt className="text-slate-500">Quantité</dt><dd className="font-semibold">{position.quantity ?? 'Non renseignée'}</dd></div>
+                        {(position.width != null || position.height != null) && <div><dt className="text-slate-500">Largeur × hauteur (mm)</dt><dd>{position.width ?? '—'} × {position.height ?? '—'}</dd></div>}
+                        {[[position.material, 'Matière'], [position.color, 'Couleur'], [position.system_type, 'Système'], [position.source_page, 'Page source']].map(([value, label]) => value != null && value !== '' && <div key={label}><dt className="text-slate-500">{label}</dt><dd>{value}</dd></div>)}
+                    </dl>
+                    {position.notes && <p className="whitespace-pre-wrap break-words rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{position.notes}</p>}
+                </div>
+            </div>
+            {showOperations && <div className="space-y-3 border-t border-slate-100 p-5">
+                {(position.operations || []).length === 0 && <p className="text-sm text-slate-500">Aucune opération définie.</p>}
+                {(position.operations || []).map(operation => <div key={operation.id} className="rounded-xl bg-slate-50 p-4">
+                    <div className="flex flex-wrap justify-between gap-2 text-sm"><h4 className="font-bold">{operation.station_name || operation.station}</h4><span>{workshopStatusLabel(operation.status)}</span></div>
+                    <p className="mt-2 text-sm text-slate-600">{operation.completed_quantity ?? 0} / {operation.quantity ?? position.quantity ?? '—'} unités réalisées · {operation.estimated_minutes == null ? 'Estimation non renseignée' : `${operation.estimated_minutes} min estimées`}</p>
+                    <p className="text-sm text-slate-500">Temps actif enregistré : {operation.active_seconds == null ? 'non renseigné' : `${Math.floor(Math.max(0, Number(operation.active_seconds)) / 60)} min`}</p>
+                    {operation.issue_notes && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-red-700">{['ISSUE', 'BLOCKED'].includes(operation.status) ? 'Incident' : 'Notes incident / historique'} : {operation.issue_notes}</p>}
+                    {renderOperation ? renderOperation(operation) : <p className="mt-2 text-sm">{operation.assigned_to || 'Sans opérateur'}{operation.team ? ` · ${operation.team}` : ''}</p>}
+                </div>)}
+            </div>}
+            {children}
+            <dialog ref={dialog} aria-labelledby={titleId} className="h-[90vh] w-[95vw] max-w-none rounded-2xl p-4 backdrop:bg-slate-950/60">
+                <div className="flex flex-wrap items-center justify-between gap-3"><h3 id={titleId} className="font-bold">Schéma {position.reference || position.id}</h3><div className="flex items-center gap-3"><label className="text-sm">Zoom <select aria-label="Zoom" className="rounded border p-2" value={zoom} onChange={event => setZoom(Number(event.target.value))}><option value={1}>100 %</option><option value={1.5}>150 %</option><option value={2}>200 %</option><option value={3}>300 %</option></select></label><button type="button" className="rounded-lg border px-4 py-2" onClick={() => dialog.current.close()}>Fermer le schéma</button></div></div>
+                <div className="mt-4 h-[calc(100%_-_5rem)] overflow-auto rounded-lg bg-slate-100 p-3" tabIndex={0} aria-label="Zone du schéma défilable">{current.url && <img src={current.url} alt={`Schéma agrandi de la position ${position.reference || position.id}`} style={{ width: `${zoom * 100}%`, maxWidth: 'none' }} />}</div>
+            </dialog>
+        </article>
+    );
+}

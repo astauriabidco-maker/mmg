@@ -10,6 +10,13 @@ from ..core.time import utcnow
 
 router = APIRouter(prefix="/v2/planning", tags=["planning"])
 
+def _require_legacy_task(task: models.Planning):
+    if task.order and task.order.batch_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cette position est suivie dans Mes tâches. Utilisez le parcours atelier par quantités.",
+        )
+
 def _task_to_overview(task: models.Planning) -> Dict[str, Any]:
     order = task.order
     created_at = task.created_at
@@ -132,7 +139,8 @@ def get_workshop_overview(db: Session = Depends(get_db), current_user: dict = De
 @router.get("/{station}", response_model=List[schemas.Planning])
 def get_queue(station: str, db: Session = Depends(get_db), current_user: dict = Depends(require_permissions("PROD_VIEW"))):
     # Get pending or in_progress items for this station, ordered by priority
-    queue = db.query(models.Planning).filter(
+    queue = db.query(models.Planning).join(models.Order).filter(
+        models.Order.batch_id.is_(None),
         models.Planning.station == station,
         models.Planning.status.in_([
             models.PlanningStatus.PENDING, 
@@ -215,6 +223,8 @@ def add_to_planning(item: schemas.PlanningCreate, db: Session = Depends(get_db),
     order = db.query(models.Order).filter(models.Order.reference == item.order_reference).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    if order.batch_id is not None:
+        raise HTTPException(status_code=409, detail="Les opérations de cette position sont gérées dans Commandes atelier.")
     
     new_plan = models.Planning(
         order_id=order.id,
@@ -238,6 +248,7 @@ async def update_planning(planning_id: int, req: PlanningUpdateRequest, db: Sess
     task = db.query(models.Planning).filter(models.Planning.id == planning_id).first()
     if not task:
         raise HTTPException(404, "Task not found")
+    _require_legacy_task(task)
         
     if req.priority is not None:
         assert_permission(db, current_user, "planning:reprioritize")
@@ -264,6 +275,7 @@ async def start_task(planning_id: int, db: Session = Depends(get_db), current_us
     task = db.query(models.Planning).filter(models.Planning.id == planning_id).first()
     if not task:
         raise HTTPException(404, "Task not found")
+    _require_legacy_task(task)
         
     task.status = models.PlanningStatus.IN_PROGRESS
     operator_name = current_user.get("sub", "Operator")
@@ -298,6 +310,7 @@ async def pause_task(planning_id: int, db: Session = Depends(get_db), current_us
     task = db.query(models.Planning).filter(models.Planning.id == planning_id).first()
     if not task:
         raise HTTPException(404, "Task not found")
+    _require_legacy_task(task)
 
     if task.status != models.PlanningStatus.IN_PROGRESS:
         raise HTTPException(400, "Task is not in progress")
@@ -327,6 +340,7 @@ async def stop_task(planning_id: int, db: Session = Depends(get_db), current_use
     task = db.query(models.Planning).filter(models.Planning.id == planning_id).first()
     if not task:
         raise HTTPException(404, "Task not found")
+    _require_legacy_task(task)
     if "DEBIT" in str(task.station or "").upper():
         assert_permission(db, current_user, "planning:consume_stock")
         
@@ -429,6 +443,7 @@ async def report_issue(planning_id: int, item: schemas.PlanningIssue, db: Sessio
     task = db.query(models.Planning).filter(models.Planning.id == planning_id).first()
     if not task:
         raise HTTPException(404, "Task not found")
+    _require_legacy_task(task)
         
     task.status = models.PlanningStatus.ISSUE
     task.issue_notes = item.notes

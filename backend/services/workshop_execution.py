@@ -1,0 +1,536 @@
+"""Quantity-safe workshop tracking, deliberately independent of stock consumption.
+
+All mutations lock the batch before its positions/tasks. The revision CAS also
+protects SQLite (where SELECT FOR UPDATE is ignored). Callers own commit/rollback;
+only the public import helper commits, so import confirmations are atomic.
+"""
+import hashlib
+import json
+import math
+from datetime import date, datetime, timezone
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload, selectinload
+
+from .. import models as m
+from ..core.security import roles_have_permission
+from ..core.time import utcnow
+
+
+def fail(detail, status=409):
+    raise HTTPException(status, detail)
+
+
+def value(v):
+    return v.value if hasattr(v, "value") else v
+
+
+def iso(v):
+    return v.isoformat() + "Z" if v else None
+
+
+def digest(payload):
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                     ensure_ascii=False, default=str, allow_nan=False).encode()).hexdigest()
+
+
+def actor(db, current_user):
+    user = db.query(m.User).filter_by(username=current_user.get("sub"), is_active=True).first()
+    if not user:
+        fail("Utilisateur inactif ou inconnu", 403)
+    return user
+
+
+def permitted(db, user, code):
+    # Do not trust stale permission/station claims from a PIN/JWT session.
+    return roles_have_permission(db, user.role_names, code)
+
+
+def require(db, user, *codes):
+    if not any(permitted(db, user, code) for code in codes):
+        fail("Permission requise: " + " ou ".join(codes), 403)
+
+
+def dispatcher(db, user):
+    return any(permitted(db, user, p) for p in ("PROD_EDIT", "planning:assign", "SALES_EDIT"))
+
+
+def station_codes(user):
+    return {s.code for s in user.stations}
+
+
+def own_task(user, task):
+    # An explicitly assigned operator takes precedence over a team label.
+    return (task.assigned_to == user.username if task.assigned_to else
+            bool(task.team and user.team == task.team))
+
+
+def batch_by_id(db, batch_id, lock=False):
+    query = db.query(m.WorkshopBatch).filter_by(id=batch_id)
+    if lock:
+        query = query.populate_existing().with_for_update()
+    batch = query.first()
+    if not batch:
+        fail("Dossier atelier introuvable", 404)
+    return batch
+
+
+def touch(db, batch, expected=None, username=None):
+    revision = batch.revision
+    if expected is not None and expected != revision:
+        fail("Révision obsolète, rechargez le dossier")
+    result = db.execute(update(m.WorkshopBatch).where(
+        m.WorkshopBatch.id == batch.id, m.WorkshopBatch.revision == revision,
+    ).values(revision=revision + 1).execution_options(synchronize_session=False))
+    if result.rowcount != 1:
+        fail("Dossier modifié simultanément, rechargez")
+    db.refresh(batch)
+    batch.updated_at = utcnow()
+    batch.updated_by = username
+
+
+def _load_execution_snapshot(db, position_ids):
+    """Load one consistent set of counters for a dashboard refresh."""
+    tasks = (
+        db.query(m.Planning)
+        .options(joinedload(m.Planning.order).joinedload(m.Order.workshop_batch))
+        .filter(m.Planning.order_id.in_(position_ids), m.Planning.workshop_sequence.isnot(None))
+        .order_by(m.Planning.workshop_sequence)
+        .all()
+    )
+    by_position = {}
+    for task in tasks:
+        by_position.setdefault(task.order_id, []).append(task)
+    sessions = db.query(m.WorkshopSession).filter(m.WorkshopSession.task_id.in_([task.id for task in tasks])).all()
+    by_task = {}
+    for session in sessions:
+        by_task.setdefault(session.task_id, []).append(session)
+    stations = db.query(m.Station).filter(m.Station.code.in_({task.station for task in tasks})).all()
+    users = db.query(m.User.id, m.User.username).filter(m.User.id.in_({session.user_id for session in sessions})).all()
+    return {
+        "operations": by_position,
+        "sessions": by_task,
+        "stations": {station.code: station for station in stations},
+        "users": {user.id: user.username for user in users},
+    }
+
+
+def operations(db, position_id, snapshot=None):
+    if snapshot is not None:
+        return snapshot["operations"].get(position_id, [])
+    return db.query(m.Planning).filter(m.Planning.order_id == position_id,
+        m.Planning.workshop_sequence.isnot(None)).order_by(m.Planning.workshop_sequence).all()
+
+
+def available_quantity(db, task, snapshot=None):
+    if snapshot is not None:
+        previous = next((operation for operation in reversed(operations(db, task.order_id, snapshot))
+                         if operation.workshop_sequence < task.workshop_sequence), None)
+    else:
+        previous = db.query(m.Planning).filter(
+            m.Planning.order_id == task.order_id,
+            m.Planning.workshop_sequence < task.workshop_sequence,
+        ).order_by(m.Planning.workshop_sequence.desc()).first()
+    upstream = previous.completed_quantity if previous else task.order.quantity
+    return max(0, upstream - task.completed_quantity)
+
+
+def serialize_task(db, task, now=None, snapshot=None):
+    now = now or utcnow()
+    sessions = (snapshot["sessions"].get(task.id, []) if snapshot is not None
+                else db.query(m.WorkshopSession).filter_by(task_id=task.id).all())
+    seconds = sum(s.total_seconds if s.ended_at else
+                  max(0, int((now - s.started_at).total_seconds())) for s in sessions)
+    active = next((s for s in sessions if s.ended_at is None), None)
+    station = (snapshot["stations"].get(task.station) if snapshot is not None
+               else db.query(m.Station).filter_by(code=task.station).first())
+    available = available_quantity(db, task, snapshot)
+    active_operator = None
+    if active:
+        active_operator = (snapshot["users"].get(active.user_id) if snapshot is not None
+                           else db.get(m.User, active.user_id).username)
+    status = value(task.status)
+    batch = task.order.workshop_batch
+    state = ("block" if batch.status == "DRAFT" or status == "ISSUE" or
+             (not available and status != "DONE") else
+             "partial" if 0 < task.completed_quantity < task.order.quantity else "ready")
+    return {"id": task.id, "station": task.station,
+            "station_name": station.display_name if station else task.station,
+            "status": status, "assigned_to": task.assigned_to, "team": task.team,
+            "priority": task.priority, "quantity": task.order.quantity,
+            "completed_quantity": task.completed_quantity, "available_quantity": available,
+            "active_seconds": seconds, "estimated_minutes": task.estimated_minutes,
+            "issue_notes": task.issue_notes, "state": state,
+            "started_at": iso(active.started_at) if active else None,
+            "active_operator": active_operator,
+            "server_time": iso(now)}
+
+
+def serialize_workshop_order(db, batch, snapshot=None):
+    now = utcnow()
+    if snapshot is None:
+        snapshot = _load_execution_snapshot(db, [position.id for position in batch.positions])
+    positions = []
+    for p in sorted(batch.positions, key=lambda p: p.id):
+        positions.append({"id": p.id, "reference": p.position_reference,
+            "position_type": p.position_type or "FABRICATION",
+            "description": p.description, "quantity": p.quantity,
+            "width": p.width, "height": p.height, "material": value(p.material),
+            "color": p.color, "system_type": p.system_type, "visual_url": p.visual_url,
+            "source_page": p.source_page, "notes": p.notes,
+            "operations": [serialize_task(db, task, now, snapshot) for task in operations(db, p.id, snapshot)]})
+    tasks = [t for p in positions for t in p["operations"]]
+    return {"id": batch.id, "reference": batch.reference, "client_name": batch.client_name,
+            "status": batch.status, "priority": batch.priority, "due_date": iso(batch.due_date),
+            "notes": batch.notes, "revision": batch.revision, "positions": positions,
+            "created_at": iso(batch.created_at), "created_by": batch.created_by,
+            "updated_at": iso(batch.updated_at), "updated_by": batch.updated_by,
+            "active_seconds": sum(t["active_seconds"] for t in tasks),
+            "state": "block" if batch.status == "DRAFT" or any(t["status"] == "ISSUE" for t in tasks)
+                     else "partial" if any(t["completed_quantity"] for t in tasks) and batch.status != "DONE"
+                     else "ready"}
+
+
+def get_workshop_order(db, id, current_user):
+    user = actor(db, current_user)
+    require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
+    if not dispatcher(db, user):
+        fail("Accès bureau ou répartition requis", 403)
+    return serialize_workshop_order(db, batch_by_id(db, id))
+
+
+def list_orders(db, current_user):
+    user = actor(db, current_user)
+    require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
+    if not dispatcher(db, user):
+        fail("Accès bureau ou répartition requis", 403)
+    batches = (db.query(m.WorkshopBatch).options(selectinload(m.WorkshopBatch.positions))
+               .order_by(m.WorkshopBatch.id.desc()).all())
+    snapshot = _load_execution_snapshot(db, [position.id for batch in batches for position in batch.positions])
+    return [serialize_workshop_order(db, batch, snapshot) for batch in batches]
+
+
+def list_tasks(db, current_user, mine=True):
+    user = actor(db, current_user)
+    require(db, user, "PROD_VIEW")
+    restricted = mine or not dispatcher(db, user)
+    tasks = db.query(m.Planning).join(m.Order).join(m.WorkshopBatch).options(
+        joinedload(m.Planning.order).joinedload(m.Order.workshop_batch)
+    ).filter(
+        m.Planning.workshop_sequence.isnot(None), m.WorkshopBatch.status != "DRAFT"
+    ).order_by(m.Planning.priority.desc(), m.Planning.id).all()
+    if restricted:
+        allowed_stations = station_codes(user)
+        tasks = [task for task in tasks if own_task(user, task) and task.station in allowed_stations]
+    snapshot = _load_execution_snapshot(db, list({task.order_id for task in tasks}))
+    now = utcnow()
+    result = []
+    for task in tasks:
+        p = task.order
+        result.append({**serialize_task(db, task, now, snapshot), "order_id": p.batch_id,
+            "order_reference": p.workshop_batch.reference, "position_id": p.id,
+            "position_reference": p.position_reference, "description": p.description,
+            "width": p.width, "height": p.height, "material": value(p.material),
+            "color": p.color, "visual_url": p.visual_url, "notes": p.notes,
+            "system_type": p.system_type, "source_page": p.source_page,
+            "position_type": p.position_type or "FABRICATION",
+            "order_notes": p.workshop_batch.notes,
+            "order_priority": p.workshop_batch.priority,
+            "due_date": iso(p.workshop_batch.due_date), "revision": p.workshop_batch.revision,
+            "updated_by": p.workshop_batch.updated_by,
+            "updated_at": iso(p.workshop_batch.updated_at)})
+    return result
+
+
+def resources(db, current_user):
+    user = actor(db, current_user)
+    require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
+    users = db.query(m.User).filter_by(is_active=True).all() if dispatcher(db, user) else [user]
+    users = [u for u in users if permitted(db, u, "planning:start")]
+    stations = db.query(m.Station).order_by(m.Station.order_index, m.Station.id).all()
+    if not dispatcher(db, user):
+        stations = [s for s in stations if s.code in station_codes(user)]
+    return {"stations": [{"code": s.code, "display_name": s.display_name,
+             "material": value(s.material), "order_index": s.order_index} for s in stations],
+            "operators": [{"username": u.username,
+                "full_name": " ".join(filter(None, [u.first_name, u.last_name])) or u.username,
+                "stations": sorted(station_codes(u))} for u in users],
+            "teams": sorted({u.team for u in users if u.team})}
+
+
+def parse_date(v):
+    if not v:
+        return None
+    if isinstance(v, datetime):
+        d = v
+    elif isinstance(v, date):
+        d = datetime.combine(v, datetime.min.time())
+    else:
+        try:
+            d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        except (ValueError, TypeError):
+            fail("Date invalide", 422)
+    return d.astimezone(timezone.utc).replace(tzinfo=None) if d.tzinfo else d
+
+
+def create_workshop_order(db, payload, current_user):
+    """Accept only a server-confirmed import dict; source/visual ownership is the importer's responsibility."""
+    user = actor(db, current_user)
+    require(db, user, "PROD_EDIT", "SALES_EDIT")
+    source = payload.get("source_id")
+    if not isinstance(source, str) or not source.strip() or len(source) > 256:
+        fail("source_id serveur requis", 422)
+    fingerprint = digest(payload)
+    existing = db.query(m.WorkshopBatch).filter_by(source_id=source).first()
+    if existing:
+        if existing.payload_hash != fingerprint:
+            fail("Cet import a déjà été confirmé avec un autre contenu")
+        return serialize_workshop_order(db, existing)
+    positions = payload.get("positions")
+    if not isinstance(positions, list) or not positions or len(positions) > 1000:
+        fail("Positions requises (maximum 1000)", 422)
+    reference = payload.get("reference")
+    if not isinstance(reference, str) or not reference.strip():
+        fail("Référence requise", 422)
+    reference = reference.strip().upper()
+    duplicate_reference = db.query(m.WorkshopBatch).filter_by(reference=reference).first()
+    if duplicate_reference:
+        fail("Référence déjà importée : nouvelle version à examiner par le bureau ou le chef")
+    priority = payload.get("priority", 25)
+    if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 100:
+        fail("Priorité invalide", 422)
+    normalized = []
+    references = set()
+    for p in positions:
+        qty = p.get("quantity")
+        if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= 1000000:
+            fail("Quantité entière strictement positive requise", 422)
+        material = p.get("material")
+        if material not in ("PVC", "ALU"):
+            fail("Matériau explicite PVC ou ALU requis", 422)
+        w, h = p.get("width"), p.get("height")
+        position_type = p.get("position_type", "FABRICATION")
+        if position_type not in ("FABRICATION", "ACCESSORY"):
+            fail("Type de position inconnu", 422)
+        if (w is None) != (h is None) or any(
+            isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x <= 0
+            for x in (w, h) if x is not None
+        ):
+            fail("Dimensions positives explicites ou toutes deux absentes pour un accessoire", 422)
+        ref = p.get("reference")
+        if not isinstance(ref, str) or not ref.strip() or ref in references:
+            fail("Référence de position requise et unique", 422)
+        references.add(ref)
+        stations = db.query(m.Station).filter(m.Station.material == material).order_by(
+            m.Station.order_index, m.Station.id).all()
+        if not stations:
+            fail("Aucun parcours configuré pour ce matériau", 422)
+        if position_type == "ACCESSORY":
+            stations = [s for s in stations if s.code == material + "_DEBIT"]
+            if not stations:
+                fail("Poste Débit de préparation accessoire non configuré", 422)
+        normalized.append((p, stations))
+    batch = m.WorkshopBatch(reference=reference, client_name=payload.get("client_name"),
+        source_id=source, payload_hash=fingerprint, status="DRAFT", priority=priority,
+        notes=payload.get("notes"), due_date=parse_date(payload.get("due_date")),
+        revision=1, created_by=user.username, updated_by=user.username)
+    db.add(batch)
+    try:
+        db.flush()
+        for p, stations in normalized:
+            position = m.Order(reference="WS-" + uuid4().hex, batch_id=batch.id,
+                position_reference=p["reference"], description=p.get("description"),
+                position_type=p.get("position_type", "FABRICATION"),
+                quantity=p["quantity"], width=p.get("width"), height=p.get("height"),
+                material=p["material"], color=p.get("color"), system_type=p.get("system_type"),
+                visual_url=p.get("visual_url"), source_page=p.get("source_page"), notes=p.get("notes"))
+            db.add(position)
+            db.flush()
+            for index, station in enumerate(stations):
+                db.add(m.Planning(order_id=position.id, station=station.code,
+                    workshop_sequence=index, priority=priority, completed_quantity=0,
+                    workshop_quantity=position.quantity,
+                    status=m.PlanningStatus.PENDING))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(m.WorkshopBatch).filter_by(source_id=source).first()
+        if existing and existing.payload_hash == fingerprint:
+            return serialize_workshop_order(db, existing)
+        fail("Confirmation concurrente ou référence déjà importée : nouvelle version à examiner par le bureau ou le chef")
+    return serialize_workshop_order(db, batch)
+
+
+def update_order(db, batch_id, payload, current_user):
+    user = actor(db, current_user)
+    require(db, user, "PROD_EDIT", "planning:assign", "SALES_EDIT")
+    batch = batch_by_id(db, batch_id, lock=True)
+    touch(db, batch, payload["expected_revision"], username=user.username)
+    for key in ("priority", "notes", "due_date"):
+        if key in payload:
+            setattr(batch, key, parse_date(payload[key]) if key == "due_date" else payload[key])
+    db.flush()
+    return serialize_workshop_order(db, batch)
+
+
+def release_order(db, batch_id, current_user):
+    user = actor(db, current_user)
+    require(db, user, "PROD_EDIT", "SALES_EDIT")
+    batch = batch_by_id(db, batch_id, lock=True)
+    if batch.status == "DRAFT":
+        for p in batch.positions:
+            if (p.position_type or "FABRICATION") == "FABRICATION" and (
+                not p.width or not p.height or p.width <= 0 or p.height <= 0
+            ):
+                fail("Dimensions de fabrication à qualifier avant diffusion", 422)
+        touch(db, batch, username=user.username)
+        batch.status = "TO_ASSIGN"
+        db.flush()
+    return serialize_workshop_order(db, batch)
+
+
+def locked_task(db, task_id):
+    task = db.query(m.Planning).join(m.Order).filter(m.Planning.id == task_id,
+        m.Order.batch_id.isnot(None), m.Planning.workshop_sequence.isnot(None)).first()
+    if not task:
+        fail("Opération atelier introuvable", 404)
+    batch = batch_by_id(db, task.order.batch_id, lock=True)
+    task = db.query(m.Planning).filter_by(id=task_id).populate_existing().with_for_update().one()
+    if batch.status == "DRAFT":
+        fail("Validation bureau et diffusion du dossier requises")
+    return task, batch
+
+
+def assign_task(db, task_id, payload, current_user):
+    user = actor(db, current_user)
+    require(db, user, "planning:assign", "PROD_EDIT")
+    task, batch = locked_task(db, task_id)
+    if value(task.status) in ("IN_PROGRESS", "DONE"):
+        fail("Opération active ou terminée : affectation verrouillée")
+    target = payload.get("assigned_to", task.assigned_to)
+    team = payload.get("team", task.team)
+    if target:
+        operator = db.query(m.User).filter_by(username=target, is_active=True).first()
+        if not operator or task.station not in station_codes(operator) or not permitted(db, operator, "planning:start"):
+            fail("Opérateur non autorisé sur ce poste", 422)
+        if team and operator.team != team:
+            fail("Opérateur extérieur à l'équipe", 422)
+    if team:
+        members = db.query(m.User).filter_by(team=team, is_active=True).all()
+        if not any(task.station in station_codes(u) and permitted(db, u, "planning:start") for u in members):
+            fail("Équipe inconnue ou sans opérateur autorisé sur ce poste", 422)
+    touch(db, batch, username=user.username)
+    for key in ("assigned_to", "team", "priority", "estimated_minutes"):
+        if key in payload:
+            setattr(task, key, payload[key])
+    db.flush()
+    return serialize_task(db, task)
+
+
+def execute_task(db, task_id, action, payload, current_user):
+    user = actor(db, current_user)
+    permission = {"start": "planning:start", "pause": "planning:pause",
+                  "complete": "planning:stop", "issue": "planning:report_issue"}.get(action)
+    if not permission:
+        fail("Action inconnue", 422)
+    require(db, user, permission)
+    task, batch = locked_task(db, task_id)
+    if task.station not in station_codes(user) or not own_task(user, task):
+        fail("Opération non affectée à cet opérateur ou poste non autorisé", 403)
+    request_id = payload.get("request_id")
+    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
+        fail("request_id requis (1 à 128 caractères)", 422)
+    fingerprint = digest({"action": action, "task_id": task_id, "user_id": user.id, "payload": payload})
+    event = db.query(m.WorkshopEvent).filter_by(request_id=request_id).first()
+    if event:
+        if event.payload_hash != fingerprint:
+            fail("request_id déjà utilisé pour une autre action")
+        return event.response
+    touch(db, batch, username=user.username)
+    now = utcnow()
+    session = db.query(m.WorkshopSession).filter_by(active_task_id=task.id).first()
+    status = value(task.status)
+    if action == "start":
+        if session or status not in ("PENDING", "PAUSED"):
+            fail("Cette opération ne peut pas démarrer")
+        if db.query(m.WorkshopSession).filter_by(active_user_id=user.id).first():
+            fail("Cet opérateur a déjà une session active sur une autre opération")
+        if available_quantity(db, task) <= 0:
+            fail("Aucune quantité disponible au poste amont")
+        log = m.ProductionLog(order_id=task.order_id, station=task.station,
+            material=value(task.order.material), operator_name=user.username, start_time=now)
+        db.add(log)
+        db.flush()
+        db.add(m.WorkshopSession(task_id=task.id, active_task_id=task.id,
+            user_id=user.id, active_user_id=user.id,
+            production_log_id=log.id, started_at=now, total_seconds=0))
+        task.status = m.PlanningStatus.IN_PROGRESS
+        task.issue_notes = None
+        batch.status = "IN_PROGRESS"
+    else:
+        if not session or status != "IN_PROGRESS" or session.user_id != user.id:
+            fail("Session active nominative requise")
+        reason = payload.get("reason")
+        if action in ("pause", "issue") and (not isinstance(reason, str) or not reason.strip()):
+            fail("Motif requis", 422)
+        if action == "complete":
+            quantity = payload.get("quantity")
+            if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+                fail("Quantité entière strictement positive requise", 422)
+            if quantity > available_quantity(db, task):
+                fail("Quantité supérieure à la quantité disponible")
+            task.completed_quantity += quantity
+            task.status = m.PlanningStatus.DONE if task.completed_quantity == task.order.quantity else m.PlanningStatus.PAUSED
+        else:
+            task.status = m.PlanningStatus.ISSUE if action == "issue" else m.PlanningStatus.PAUSED
+            if action == "issue":
+                task.issue_notes = reason
+        session.ended_at = now
+        session.active_task_id = None
+        session.active_user_id = None
+        session.total_seconds = max(0, int((now - session.started_at).total_seconds()))
+        session.reason = reason
+        log = db.get(m.ProductionLog, session.production_log_id)
+        log.end_time = now
+        log.duration_seconds = session.total_seconds
+    db.flush()
+    all_tasks = db.query(m.Planning).join(m.Order).filter(m.Order.batch_id == batch.id).all()
+    if all_tasks and all(value(t.status) == "DONE" for t in all_tasks):
+        batch.status = "DONE"
+    response = serialize_task(db, task, now)
+    db.add(m.WorkshopEvent(request_id=request_id, task_id=task.id, user_id=user.id,
+        action=action, payload_hash=fingerprint, response=response))
+    db.flush()
+    return response
+
+
+def unblock_task(db, task_id, payload, current_user):
+    user = actor(db, current_user)
+    require(db, user, "planning:unblock", "PROD_EDIT")
+    task, batch = locked_task(db, task_id)
+    request_id = payload.get("request_id")
+    reason = payload.get("reason")
+    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
+        fail("request_id requis (1 à 128 caractères)", 422)
+    if not isinstance(reason, str) or not reason.strip():
+        fail("Motif de déblocage requis", 422)
+    fingerprint = digest({"action": "unblock", "task_id": task_id, "user_id": user.id, "payload": payload})
+    existing = db.query(m.WorkshopEvent).filter_by(request_id=request_id).first()
+    if existing:
+        if existing.payload_hash != fingerprint:
+            fail("request_id déjà utilisé pour une autre action")
+        return existing.response
+    if value(task.status) != "ISSUE" or db.query(m.WorkshopSession).filter_by(active_task_id=task.id).first():
+        fail("Seule une opération bloquée sans session active peut être débloquée")
+    touch(db, batch, username=user.username)
+    task.status = m.PlanningStatus.PAUSED
+    task.issue_notes = (task.issue_notes or "") + "\nDébloqué par " + user.username + ": " + reason
+    db.flush()
+    response = serialize_task(db, task)
+    db.add(m.WorkshopEvent(request_id=request_id, task_id=task.id, user_id=user.id,
+        action="unblock", payload_hash=fingerprint, response=response))
+    db.flush()
+    return response

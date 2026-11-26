@@ -4,7 +4,7 @@ import { openPdfWithFeedback, downloadFileWithFeedback } from '../services/pdf';
 import { useAuth } from '../context/AuthContext';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import { useQuery } from '@tanstack/react-query';
-import { TrendingUp, AlertTriangle, Clock, Activity, LogOut, Upload, Menu, Search, Filter, ArrowUpRight, ArrowDownRight, ChevronRight, ChevronLeft, Users, Settings, Box, Banknote, CheckCircle2, Factory, Package, BarChart3, Scissors, Download, FileText, FileSpreadsheet, ArrowUpDown } from 'lucide-react';
+import { TrendingUp, AlertTriangle, Clock, Activity, LogOut, Upload, Menu, Search, Filter, ArrowUpRight, ArrowDownRight, ChevronRight, ChevronLeft, Users, Settings, Box, Banknote, CheckCircle2, Factory, Package, BarChart3, Scissors, Download, FileText, FileSpreadsheet, ArrowUpDown, ClipboardList } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import StationManager from '../components/StationManager';
 import OperatorManager from '../components/OperatorManager';
@@ -21,6 +21,7 @@ import DeliveryDashboard from './DeliveryDashboard';
 import RBACMatrix from '../components/RBACMatrix';
 import PlatformSettings from '../components/PlatformSettings';
 import ScheduleDashboard from './ScheduleDashboard';
+import WorkshopDispatchPage from './WorkshopDispatchPage';
 import { canAccessManagerView, getDefaultManagerView } from '../utils/roleNavigation';
 
 class StockModuleErrorBoundary extends React.Component {
@@ -107,7 +108,8 @@ export default function ManagerDashboard() {
     const sidebarActiveView = activeView === 'sale-detail'
         ? (saleDetailSource === 'crm' ? 'crm' : 'sales')
         : activeView;
-    const headerTitle = activeView === 'atelier-production' ? 'Atelier & Production' :
+    const headerTitle = activeView === 'workshop-dispatch' ? 'Commandes atelier' :
+        activeView === 'atelier-production' ? 'Atelier & Production' :
         activeView === 'dashboard' ? 'Vue d\'Ensemble' :
             activeView === 'live' ? 'Atelier Live' :
                 activeView === 'workshop_supervisor' ? 'Chef d\'atelier' :
@@ -260,6 +262,7 @@ export default function ManagerDashboard() {
                 {/* View Container */}
                 <div className="manager-view-shell p-0 sm:p-4 xl:p-8">
                     {activeView === 'atelier-production' && renderAtelierProductionView()}
+                    {activeView === 'workshop-dispatch' && <WorkshopDispatchPage />}
                     {activeView === 'dashboard' && renderDashboardView()}
                     {activeView === 'live' && renderLiveView()}
                     {activeView === 'workshop_supervisor' && <WorkshopSupervisorView />}
@@ -297,6 +300,15 @@ export default function ManagerDashboard() {
         const issueOrders = trackingOrders.filter(order => ['ISSUE', 'DEFECT'].includes(order.status)).length;
         const activeStations = stations.length;
         const modules = [
+            {
+                id: 'workshop-dispatch',
+                title: 'Commandes atelier',
+                subtitle: 'Importer les PDF, vérifier les positions et répartir les opérations.',
+                metric: '',
+                metricLabel: 'Positions et affectations',
+                icon: ClipboardList,
+                tone: 'blue',
+            },
             {
                 id: 'dashboard',
                 title: 'Tableau de bord',
@@ -364,15 +376,15 @@ export default function ManagerDashboard() {
                         </div>
                         <button
                             type="button"
-                            onClick={() => handleViewChange('orders')}
+                            onClick={() => handleViewChange('workshop-dispatch')}
                             className="inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-950 px-5 py-3 text-sm font-black text-white shadow-lg shadow-slate-200 transition-colors hover:bg-slate-800"
                         >
-                            Suivre les commandes
+                            Ouvrir les commandes atelier
                             <ChevronRight className="h-4 w-4" />
                         </button>
                     </div>
 
-                    <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+                    <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                         {modules.map((module) => {
                             const Icon = module.icon;
                             return (

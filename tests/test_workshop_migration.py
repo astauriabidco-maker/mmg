@@ -1,0 +1,38 @@
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect, text
+
+
+def test_workshop_migration_preserves_existing_position_and_planning(tmp_path, monkeypatch):
+    database_url = "sqlite:///" + str(tmp_path / "migration-only.db")
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    root = Path(__file__).resolve().parents[1]
+    config = Config(str(root / "backend" / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "backend" / "alembic"))
+    command.upgrade(config, "c2e6f8a01439")
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO orders (id, reference, width, height, material, quantity) "
+            "VALUES (991, 'LEGACY-FICTIF-991', 800, 1200, 'PVC', 2)"
+        ))
+        connection.execute(text(
+            "INSERT INTO planning (id, order_id, station, priority, status, created_at) "
+            "VALUES (991, 991, 'PVC_DEBIT', 1, 'PENDING', '2026-01-01 10:00:00')"
+        ))
+    engine.dispose()
+
+    command.upgrade(config, "d3f7a9c2e641")
+    engine = create_engine(database_url)
+    try:
+        assert "workshop_sessions" in inspect(engine).get_table_names()
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT reference FROM orders WHERE id=991")).scalar_one() == "LEGACY-FICTIF-991"
+            row = connection.execute(text(
+                "SELECT completed_quantity, workshop_sequence FROM planning WHERE id=991"
+            )).one()
+            assert tuple(row) == (0, None)
+    finally:
+        engine.dispose()

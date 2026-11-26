@@ -1,0 +1,182 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Upload, Trash2, FileCheck, AlertTriangle } from 'lucide-react';
+import api from '../services/api';
+
+const inputClass = 'w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-900';
+const nullable = value => value === '' || value == null ? null : value;
+const errorMessage = error => {
+    const detail = error?.response?.data?.detail;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) return detail.map(item => `${(item.loc || []).slice(1).join('.')}: ${item.msg}`).join(' ; ');
+    return 'Import impossible. Vérifiez le PDF et la connexion, puis réessayez.';
+};
+
+function PrivateVisual({ url }) {
+    const host = useRef(null);
+    const [blob, setBlob] = useState(null);
+    const [error, setError] = useState('');
+    useEffect(() => {
+        if (!url || !/^\/v2\/workshop-imports\/[a-f0-9]{64}\/visual\/\d+$/.test(url)) return undefined;
+        const controller = new AbortController();
+        let objectUrl;
+        let started = false;
+        const load = async () => {
+            if (started) return;
+            started = true;
+            try {
+                const response = await api.get(url, { responseType: 'blob', signal: controller.signal });
+                if (controller.signal.aborted) return;
+                objectUrl = URL.createObjectURL(response.data);
+                setBlob(objectUrl);
+            } catch (err) {
+                if (!controller.signal.aborted) setError('Visuel indisponible ; consultez le document avec le bureau.');
+            }
+        };
+        let observer;
+        if (typeof IntersectionObserver !== 'undefined') {
+            observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) load(); });
+            observer.observe(host.current);
+        } else load();
+        return () => {
+            controller.abort();
+            observer?.disconnect();
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [url]);
+    return <div ref={host} className="min-h-20 rounded-lg bg-slate-100 p-2">
+        {blob ? <img src={blob} alt="Extrait de la position dans le PDF" className="max-h-80 max-w-full mx-auto object-contain" />
+            : <p className="text-sm text-slate-500">{error || (url ? 'Chargement du visuel…' : 'Aucun visuel extrait')}</p>}
+    </div>;
+}
+
+export default function WorkshopImportDialog({ open, onClose, onImported }) {
+    const [file, setFile] = useState(null);
+    const [preview, setPreview] = useState(null);
+    const [form, setForm] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [created, setCreated] = useState(null);
+    const request = useRef(null);
+    const fileInput = useRef(null);
+    useEffect(() => {
+        if (!open) {
+            request.current?.abort();
+            setFile(null); setPreview(null); setForm(null); setError(''); setBusy(false); setCreated(null);
+        }
+        return () => request.current?.abort();
+    }, [open]);
+    useEffect(() => {
+        if (open) fileInput.current?.focus();
+    }, [open]);
+    if (!open) return null;
+
+    const editPosition = (index, field, value) => setForm(current => ({ ...current,
+        positions: current.positions.map((position, offset) => offset === index ? { ...position, [field]: value } : position),
+    }));
+    const upload = async event => {
+        event.preventDefault();
+        if (!file || busy) return;
+        setBusy(true); setError('');
+        const controller = new AbortController(); request.current = controller;
+        const data = new FormData(); data.append('file', file);
+        try {
+            const response = await api.post('/v2/workshop-imports/preview', data, { signal: controller.signal });
+            if (controller.signal.aborted) return;
+            setPreview(response.data);
+            setForm({ reference: response.data.reference || '', client_name: response.data.client_name || '',
+                priority: 25, due_date: '', notes: '', positions: response.data.positions.map((position, index) => ({
+                    ...position, source_position_index: index, position_type: position.position_type || 'FABRICATION',
+                })) });
+        } catch (err) { if (!controller.signal.aborted) setError(errorMessage(err)); }
+        finally { if (!controller.signal.aborted) setBusy(false); }
+    };
+    const confirm = async event => {
+        event.preventDefault();
+        if (busy || created || !form?.positions.length) return;
+        setBusy(true); setError('');
+        const controller = new AbortController(); request.current = controller;
+        try {
+            const payload = { ...form, source_id: preview.source_id,
+                priority: Number(form.priority), due_date: nullable(form.due_date),
+                positions: form.positions.map(position => ({ ...position,
+                    quantity: Number(position.quantity), width: nullable(position.width) == null ? null : Number(position.width),
+                    height: nullable(position.height) == null ? null : Number(position.height),
+                    color: nullable(position.color), system_type: nullable(position.system_type), notes: nullable(position.notes),
+                })) };
+            const response = await api.post('/v2/workshop-imports/confirm', payload, { signal: controller.signal });
+            if (controller.signal.aborted) return;
+            setCreated(response.data);
+            // Parent owns navigation/refresh. Preserve success if its refresh fails,
+            // so a confirmed PDF is never accidentally submitted a second time.
+            try { await onImported?.(response.data); }
+            catch { setError('Dossier créé. Actualisez la liste des commandes pour le retrouver.'); }
+        } catch (err) { if (!controller.signal.aborted) setError(errorMessage(err)); }
+        finally { if (!controller.signal.aborted) setBusy(false); }
+    };
+
+    return <div className="fixed inset-0 z-[250] bg-slate-950/70 flex items-center justify-center p-4"
+        onKeyDown={event => { if (event.key === 'Escape' && !busy) onClose?.(); }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="workshop-import-title"
+            className="bg-white rounded-2xl shadow-xl max-w-6xl w-full max-h-[94vh] flex flex-col overflow-hidden">
+            <header className="flex justify-between items-center p-5 border-b">
+                <div><h2 id="workshop-import-title" className="text-xl font-bold">Importer un dossier atelier</h2>
+                    <p className="text-sm text-slate-500">PDF → contrôle bureau → dossier brouillon → répartition</p></div>
+                <button type="button" aria-label="Fermer" disabled={busy} onClick={onClose} className="p-2 disabled:opacity-40"><X /></button>
+            </header>
+            <div className="overflow-y-auto p-5 space-y-5">
+                {error && <div role="alert" className="p-3 rounded-lg bg-red-50 text-red-800 whitespace-pre-wrap">{error}</div>}
+                {created ? <div role="status" className="rounded-xl bg-green-50 p-5 text-green-900">
+                    <FileCheck className="mb-2" /><p className="font-bold">Dossier {created.reference} créé en brouillon.</p>
+                    <p>Le bureau peut maintenant le libérer pour répartition.</p>
+                    <button type="button" onClick={onClose} className="mt-4 px-4 py-2 rounded-lg bg-green-800 text-white">Fermer</button>
+                </div> : !preview ? <form onSubmit={upload} className="space-y-4">
+                    <label className="block font-medium" htmlFor="workshop-pdf">PDF de commande (10 Mo maximum)</label>
+                    <input ref={fileInput} id="workshop-pdf" type="file" accept=".pdf,application/pdf" disabled={busy}
+                        onChange={event => { setFile(event.target.files?.[0] || null); setError(''); }} className={inputClass} required />
+                    <p className="text-sm text-slate-600">Le document reste privé. Vérifiez les quantités, les matériaux, les mesures et les repères avant validation.</p>
+                    <button type="submit" disabled={!file || busy} className="inline-flex gap-2 px-4 py-2 bg-indigo-700 text-white rounded-lg disabled:opacity-40">
+                        <Upload size={18} />{busy ? 'Analyse du PDF…' : 'Extraire et prévisualiser'}</button>
+                </form> : <form onSubmit={confirm} className="space-y-5">
+                    {!!preview.warnings?.length && <div role="status" className="bg-amber-50 text-amber-900 rounded-lg p-3">
+                        <AlertTriangle size={18} className="inline mr-2" />{preview.warnings.join(' ')}
+                    </div>}
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <label>Référence<input required maxLength={200} className={inputClass} value={form.reference} onChange={e => setForm({ ...form, reference: e.target.value })} /></label>
+                        <label>Client<input required maxLength={300} className={inputClass} value={form.client_name} onChange={e => setForm({ ...form, client_name: e.target.value })} /></label>
+                        <label>Priorité (0–100)<input type="number" required min="0" max="100" step="1" className={inputClass} value={form.priority} onChange={e => setForm({ ...form, priority: e.target.value })} /></label>
+                        <label>Échéance<input type="date" className={inputClass} value={form.due_date} onChange={e => setForm({ ...form, due_date: e.target.value })} /></label>
+                    </div>
+                    <label className="block">Notes bureau<textarea maxLength={10000} className={inputClass} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></label>
+                    <h3 className="font-bold">Positions à valider ({form.positions.length})</h3>
+                    {form.positions.map((position, index) => <article key={position.source_position_index} className="border rounded-xl p-4 space-y-3">
+                        <div className="flex justify-between items-center"><h4 className="font-semibold">Position {position.reference} · page {position.source_page}</h4>
+                            <button type="button" aria-label={`Retirer la position ${position.reference}`} disabled={busy} onClick={() => setForm({ ...form, positions: form.positions.filter((_, offset) => offset !== index) })} className="p-2 text-red-700"><Trash2 size={18} /></button></div>
+                        {!!position.warnings?.length && <p className="text-sm text-amber-800 bg-amber-50 p-2 rounded-lg">{position.warnings.join(' ')}</p>}
+                        <div className="grid lg:grid-cols-2 gap-4">
+                            <PrivateVisual url={position.visual_url} />
+                            <div className="grid grid-cols-2 gap-3">
+                                <label>Repère<input required maxLength={100} className={inputClass} value={position.reference} onChange={e => editPosition(index, 'reference', e.target.value)} /></label>
+                                <label>Quantité<input required type="number" min="1" max="1000000" step="1" className={inputClass} value={position.quantity ?? ''} onChange={e => editPosition(index, 'quantity', e.target.value)} /></label>
+                                <label>Type<select className={inputClass} value={position.position_type} onChange={e => editPosition(index, 'position_type', e.target.value)}>
+                                    <option value="FABRICATION">Ouvrage à fabriquer</option><option value="ACCESSORY">Accessoire à préparer</option></select></label>
+                                <label>Matériau<select required className={inputClass} value={position.material || ''} onChange={e => editPosition(index, 'material', e.target.value)}>
+                                    <option value="">À préciser</option><option value="ALU">Aluminium</option><option value="PVC">PVC</option></select></label>
+                                <label>Largeur (mm)<input required={position.position_type !== 'ACCESSORY' || !!position.height} type="number" min="0.01" max="1000000" step="any" className={inputClass} value={position.width ?? ''} onChange={e => editPosition(index, 'width', e.target.value)} /></label>
+                                <label>Hauteur (mm)<input required={position.position_type !== 'ACCESSORY' || !!position.width} type="number" min="0.01" max="1000000" step="any" className={inputClass} value={position.height ?? ''} onChange={e => editPosition(index, 'height', e.target.value)} /></label>
+                                <label>Couleur<input maxLength={500} className={inputClass} value={position.color || ''} onChange={e => editPosition(index, 'color', e.target.value)} /></label>
+                                <label>Système<input maxLength={500} className={inputClass} value={position.system_type || ''} onChange={e => editPosition(index, 'system_type', e.target.value)} /></label>
+                            </div>
+                        </div>
+                        <label className="block">Description<textarea maxLength={4000} className={inputClass} rows={3} value={position.description || ''} onChange={e => editPosition(index, 'description', e.target.value)} /></label>
+                        <label className="block">Notes / longueur accessoire<textarea maxLength={4000} className={inputClass} value={position.notes || ''} onChange={e => editPosition(index, 'notes', e.target.value)} /></label>
+                    </article>)}
+                    {!form.positions.length && <p role="alert" className="text-amber-800">Aucune position à confirmer. Choisissez un autre PDF.</p>}
+                    <footer className="flex flex-wrap justify-between gap-3 border-t pt-4">
+                        <button type="button" disabled={busy} onClick={() => { setPreview(null); setForm(null); setError(''); }} className="px-4 py-2 border rounded-lg">Changer de PDF</button>
+                        <button type="submit" disabled={busy || !form.positions.length} className="px-4 py-2 bg-indigo-700 text-white rounded-lg disabled:opacity-40">{busy ? 'Création…' : 'Enregistrer le brouillon'}</button>
+                    </footer>
+                </form>}
+            </div>
+        </section>
+    </div>;
+}

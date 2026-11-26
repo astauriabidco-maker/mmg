@@ -3,6 +3,8 @@ const ATELIER_HOME_ROLES = new Set(['OPERATOR', 'DEBIT_OPERATOR', 'QUALITY_CONTR
 const MANAGER_ROLES = new Set(['ADMIN', 'MANAGER', 'SUPER_ADMIN']);
 
 const MANAGER_VIEW_PERMISSIONS = {
+    'atelier-production': ['PROD_VIEW', 'SALES_EDIT', 'planning:assign'],
+    'workshop-dispatch': ['PROD_VIEW', 'SALES_EDIT', 'planning:assign'],
     schedule: 'PLANNING_VIEW',
     planning_resources: 'PLANNING_RESOURCE_MANAGE',
     crm: 'SALES_VIEW',
@@ -47,6 +49,7 @@ export function canAccessManagerView(user, view) {
 export function getDefaultManagerView(user) {
     const roles = getUserRoles(user);
     if (roles.some(role => MANAGER_ROLES.has(role))) return 'atelier-production';
+    if (roles.includes('WORKSHOP_LEAD') && userHasPermission(user, 'PROD_VIEW')) return 'workshop-dispatch';
     if (roles.includes('FINANCE') && userHasPermission(user, 'ACC_VIEW')) return 'accounting';
     if (roles.includes('TECHNICO_COMMERCIAL') && userHasPermission(user, 'SALES_VIEW')) return 'crm';
     if (userHasPermission(user, 'SALES_VIEW')) return 'crm';
@@ -77,6 +80,7 @@ export function shouldUseStockMobile() {
 export function getDefaultPathForUser(user) {
     const roles = getUserRoles(user);
     if (roles.some(role => MANAGER_ROLES.has(role))) return '/manager';
+    if (roles.includes('WORKSHOP_LEAD') && userHasPermission(user, 'PROD_VIEW')) return '/manager?view=workshop-dispatch';
     if (
         roles.includes('TECHNICO_COMMERCIAL')
         || roles.includes('FINANCE')

@@ -1,0 +1,325 @@
+import { expect, test } from '@playwright/test';
+
+// Entirely synthetic workshop data. No client PDF or live backend is used.
+const permissions = ['PROD_VIEW', 'planning:start', 'planning:pause', 'planning:stop', 'planning:report_issue'];
+const makeTask = overrides => ({
+    id: 101, order_id: 10, order_reference: 'ATELIER-TEST', position_id: 20,
+    position_reference: 'POS-TEST-A', description: 'Ouvrage synthétique de recette',
+    station: 'PVC_DEBIT', station_name: 'Débit PVC', team: 'Équipe test',
+    assigned_to: 'operator-a', active_operator: null, status: 'PENDING', quantity: 5, completed_quantity: 0,
+    available_quantity: 5, active_seconds: 0, priority: 2, width: 900, height: 1100,
+    material: 'PVC', color: 'Blanc test', visual_url: null, notes: 'Données fictives',
+    order_notes: 'Précision bureau synthétique : contrôler la finition.', order_priority: 50,
+    due_date: '2026-12-10', revision: 1, updated_by: 'bureau-test', updated_at: '2026-11-24T09:00:00Z',
+    ...overrides,
+});
+const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+
+async function session(page, username = 'operator-a', granted = permissions) {
+    await page.addInitScript(({ username, granted }) => {
+        localStorage.setItem('token', `synthetic-${username}`);
+        localStorage.setItem('username', username);
+        localStorage.setItem('role', 'OPERATOR');
+        localStorage.setItem('roles', JSON.stringify(['OPERATOR']));
+        localStorage.setItem('stations', JSON.stringify([{ code: 'PVC_DEBIT', display_name: 'Débit PVC' }]));
+        localStorage.setItem('permissions', JSON.stringify(granted));
+    }, { username, granted });
+}
+
+async function mockWorkshop(page, tasks, options = {}) {
+    const state = { tasks: structuredClone(tasks), commands: [], reads: 0, failOnce: options.failOnce, validation: options.validation, sockets: [] };
+    // Simulate the existing refresh protocol without connecting to a real websocket.
+    await page.routeWebSocket(/\/ws\//, socket => { state.sockets.push(socket); if (options.closeSockets) socket.close(); });
+    await page.route('**/api/**', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (url.pathname === '/api/v2/workshop/tasks' && request.method() === 'GET') {
+            expect(url.searchParams.get('mine')).toBe('true');
+            state.reads += 1;
+            return json(route, state.tasks);
+        }
+        const action = url.pathname.match(/^\/api\/v2\/workshop\/tasks\/(\d+)\/(start|pause|complete|issue)$/);
+        if (action && request.method() === 'POST') {
+            const body = request.postDataJSON();
+            state.commands.push({ id: Number(action[1]), action: action[2], body });
+            expect(body.request_id).toMatch(/^[0-9a-f-]{36}$/i);
+            if (options.holdMutation) await options.holdMutation;
+            if (state.validation) return json(route, { detail: [{ loc: ['body', 'quantity'], msg: 'Quantité supérieure au disponible', type: 'value_error' }] }, 422);
+            if (state.failOnce) { state.failOnce = false; return json(route, { detail: 'Connexion interrompue, réessayez.' }, 503); }
+            const task = state.tasks.find(item => item.id === Number(action[1]));
+            if (action[2] === 'start') { task.status = 'IN_PROGRESS'; task.active_operator = 'operator-a'; }
+            if (action[2] === 'pause') { task.active_operator = null; task.status = 'PAUSED'; task.active_seconds = 125; }
+            if (action[2] === 'issue') { task.active_operator = null; task.status = 'ISSUE'; task.issue_notes = body.reason; }
+            if (action[2] === 'complete') {
+                task.active_operator = null;
+                task.completed_quantity += body.quantity;
+                task.available_quantity -= body.quantity;
+                task.status = task.completed_quantity === task.quantity ? 'DONE' : 'PAUSED';
+                task.active_seconds = 125;
+            }
+            return json(route, task);
+        }
+        // No legacy stop/stock consumption request is expected from this screen.
+        if (request.method() !== 'GET') throw new Error(`Unexpected mutation: ${request.method()} ${url.pathname}`);
+        return json(route, []);
+    });
+    return state;
+}
+
+const selected = page => page.getByRole('region', { name: 'Opération sélectionnée' });
+const choose = (page, reference) => page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', { name: new RegExp(reference) }).click();
+
+test('deux opérateurs au même poste gardent leur identité, leur temps et leurs actions', async ({ browser }) => {
+    const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+    try {
+        const [a, b] = await Promise.all(contexts.map(context => context.newPage()));
+        const tasks = [
+            makeTask({ id: 102, position_reference: 'POS-TEST-B', assigned_to: null, active_operator: 'operator-b', status: 'IN_PROGRESS', active_seconds: 420 }),
+            makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a', active_seconds: 120 }),
+        ];
+        await session(a);
+        await session(b, 'operator-b');
+        const stateA = await mockWorkshop(a, tasks);
+        const stateB = await mockWorkshop(b, tasks);
+        await a.goto('/workshop/tasks');
+        await b.goto('/workshop/tasks');
+        await expect(selected(a).getByText('Sélectionnez une tâche pour commencer.')).toBeVisible();
+        await choose(a, 'POS-TEST-B');
+        await choose(b, 'POS-TEST-B');
+        await expect(selected(a).getByRole('button', { name: 'Pause avec motif' })).toBeDisabled();
+        await expect(selected(a).getByLabel('Temps actif')).toHaveText('00:07:00');
+        await expect(selected(b).getByRole('button', { name: 'Pause avec motif' })).toBeEnabled();
+        await choose(a, 'POS-TEST-A');
+        await selected(a).getByRole('button', { name: 'Pause avec motif' }).click();
+        await selected(a).getByLabel('Motif de pause').fill('Changement outil fictif');
+        await selected(a).getByRole('button', { name: 'Confirmer', exact: true }).click();
+        await expect.poll(() => stateA.commands.length).toBe(1);
+        expect(stateA.commands[0]).toMatchObject({ id: 101, action: 'pause', body: { reason: 'Changement outil fictif' } });
+        expect(stateB.commands).toEqual([]);
+        await expect(selected(a).getByLabel('Temps actif')).toHaveText('00:02:05');
+    } finally {
+        await Promise.all(contexts.map(context => context.close()));
+    }
+});
+
+test('une quantité partielle respecte l’amont, reste partielle et survit au rechargement', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a', active_seconds: 120, available_quantity: 2 })]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
+    const input = selected(page).getByLabel('Quantité terminée maintenant', { exact: false });
+    await expect(input).toHaveAttribute('max', '2');
+    await input.fill('3');
+    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true })).toBeDisabled();
+    await input.fill('2');
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(selected(page).getByText('Réalisé : 2 / 5 pièces')).toBeVisible();
+    expect(state.commands[0]).toMatchObject({ id: 101, action: 'complete', body: { quantity: 2 } });
+    expect(state.tasks[0].status).toBe('PAUSED');
+    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true })).toBeDisabled();
+    await page.reload();
+    await choose(page, 'POS-TEST-A');
+    await expect(selected(page).getByText('Réalisé : 2 / 5 pièces')).toBeVisible();
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:05');
+    expect(state.commands).toHaveLength(1);
+});
+
+test('le snapshot inclut déjà le temps ouvert ; reload et refresh ne le doublent pas', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a', active_seconds: 120 })]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:00');
+    await page.clock.runFor(3000);
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:03');
+    state.tasks[0].active_seconds = 123;
+    const reads = state.reads;
+    state.sockets.at(-1).send('refresh');
+    await expect.poll(() => state.reads).toBeGreaterThan(reads);
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:03');
+    await page.reload();
+    await choose(page, 'POS-TEST-A');
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:03');
+});
+
+test('réessayer conserve request_id et le contenu exact, sans double clic', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask()], { failOnce: true });
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Démarrer', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('Connexion interrompue');
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Réessayer la même action' }).click();
+    await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+    expect(state.commands).toHaveLength(2);
+    expect(state.commands[1]).toEqual(state.commands[0]);
+    await expect(selected(page).getByRole('button', { name: 'Pause avec motif' })).toBeEnabled();
+});
+
+test('une requête en attente désactive les actions et empêche un second envoi', async ({ page }) => {
+    await session(page);
+    let release;
+    const holdMutation = new Promise(resolve => { release = resolve; });
+    const state = await mockWorkshop(page, [makeTask()], { holdMutation });
+    try {
+        await page.goto('/workshop/tasks');
+        await choose(page, 'POS-TEST-A');
+        const start = selected(page).getByRole('button', { name: 'Démarrer', exact: true });
+        await start.click();
+        await expect.poll(() => state.commands.length).toBe(1);
+        await expect(start).toBeDisabled();
+        await start.evaluate(button => { button.click(); button.click(); });
+        expect(state.commands).toHaveLength(1);
+        await expect(page.getByRole('region', { name: 'Mes opérations' }).getByRole('button')).toBeDisabled();
+    } finally { release(); }
+    await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+    expect(state.commands).toHaveLength(1);
+});
+
+test('le polling reprend quand le websocket reste indisponible', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask()], { closeSockets: true });
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await expect(page.getByText('Synchronisation périodique', { exact: true })).toBeVisible();
+    const reads = state.reads;
+    state.tasks[0].completed_quantity = 1;
+    state.tasks[0].available_quantity = 4;
+    await page.clock.runFor(16000);
+    await expect.poll(() => state.reads).toBeGreaterThan(reads);
+    await expect(selected(page).getByText('Réalisé : 1 / 5 pièces')).toBeVisible();
+});
+
+test('motif obligatoire, erreur Pydantic lisible, hors ligne et permissions existantes', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a' })], { validation: true });
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Signaler un blocage' }).click();
+    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true })).toBeDisabled();
+    await selected(page).getByLabel('Raison du blocage').fill('Défaut synthétique');
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('body / quantity : Quantité supérieure au disponible');
+    expect(state.commands[0]).toMatchObject({ action: 'issue', body: { reason: 'Défaut synthétique' } });
+    state.validation = false;
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(selected(page).getByText('Blocage : Défaut synthétique')).toBeVisible();
+    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true })).toBeDisabled();
+    await expect(selected(page).getByText('Le chef d’atelier doit lever ce blocage avant reprise.', { exact: true })).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(page.getByText('Hors ligne — actions indisponibles')).toBeVisible();
+    await expect(selected(page).getByRole('button', { name: 'Signaler un blocage' })).toBeDisabled();
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toBeEnabled();
+});
+
+for (const status of ['ISSUE', 'BLOCKED']) {
+    test(`${status} exige une levée du chef même avec toutes les permissions`, async ({ page }) => {
+        await session(page, 'operator-a', ['*']);
+        const state = await mockWorkshop(page, [makeTask({ status, issue_notes: 'Contrôle chef nécessaire' })]);
+        await page.goto('/workshop/tasks');
+        await choose(page, 'POS-TEST-A');
+        const resume = selected(page).getByRole('button', { name: 'Reprendre', exact: true });
+        await expect(resume).toBeDisabled();
+        await expect(selected(page).getByText('Le chef d’atelier doit lever ce blocage avant reprise.', { exact: true })).toBeVisible();
+        await resume.evaluate(button => button.click());
+        expect(state.commands).toHaveLength(0);
+        // The chef changes server state elsewhere; no unblock mutation belongs on this screen.
+        state.tasks[0].status = 'PENDING';
+        state.tasks[0].issue_notes = null;
+        state.sockets.at(-1).send('refresh');
+        await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeEnabled();
+    });
+}
+
+for (const mode of ['pause', 'complete']) {
+    test(`les précisions bureau se rafraîchissent sans perdre la saisie ${mode}`, async ({ page }) => {
+        await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+        await session(page);
+        const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a' })], { closeSockets: true });
+        await page.goto('/workshop/tasks');
+        await choose(page, 'POS-TEST-A');
+        const office = selected(page).getByRole('region', { name: 'Consignes du bureau' });
+        const position = selected(page).getByRole('region', { name: 'Position et notes de position' });
+        await expect(office).toContainText('Précision bureau synthétique');
+        await expect(position).toContainText('Données fictives');
+        await expect(office).not.toContainText('Données fictives');
+        await selected(page).getByRole('button', { name: mode === 'pause' ? 'Pause avec motif' : 'Déclarer une quantité terminée' }).click();
+        const field = selected(page).getByLabel(mode === 'pause' ? 'Motif de pause' : 'Quantité terminée maintenant', { exact: false });
+        const draft = mode === 'pause' ? 'Motif synthétique en cours de saisie' : '2';
+        await field.fill(draft);
+        Object.assign(state.tasks[0], {
+            order_notes: 'Urgence bureau synthétique : finition à vérifier avant sortie.',
+            order_priority: 100, due_date: '2026-12-11', revision: 2,
+            updated_by: 'bureau-test-2', updated_at: '2026-11-24T10:00:00Z',
+        });
+        await page.clock.runFor(16000);
+        await expect(office).toContainText('Urgence bureau synthétique');
+        await expect(office).toContainText('100');
+        await expect(office).toContainText('11/12/2026');
+        await expect(office).toContainText('Révision 2');
+        await expect(office).toContainText('bureau-test-2');
+        await expect(field).toHaveValue(draft);
+        expect(state.commands).toHaveLength(0);
+    });
+}
+
+test('PROD_VIEW seul permet la consultation sans actions et garde les filtres et la sortie legacy', async ({ page }) => {
+    await session(page, 'operator-a', ['PROD_VIEW']);
+    await mockWorkshop(page, [makeTask(), makeTask({ id: 102, position_reference: 'POS-TEST-B', station: 'ASSEMBLY', station_name: 'Assemblage', team: 'Équipe B' })]);
+    await page.goto('/workshop/tasks');
+    await page.getByRole('combobox', { name: 'Poste', exact: true }).selectOption('ASSEMBLY');
+    await expect(page.getByRole('region', { name: 'Mes opérations' }).getByRole('button')).toHaveCount(1);
+    await choose(page, 'POS-TEST-B');
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Signaler un blocage' })).toBeDisabled();
+    await expect(page.getByRole('link', { name: 'Postes atelier' })).toHaveAttribute('href', '/dashboard/PVC_DEBIT');
+    await expect(page.getByRole('button', { name: 'Déconnexion' })).toBeVisible();
+});
+
+for (const [device, viewport] of [
+    ['desktop', { width: 1440, height: 1000 }],
+    ['mobile', { width: 390, height: 844 }],
+]) {
+    test(`capture synthétique du succès opérateur — ${device}`, async ({ page }, testInfo) => {
+        await page.setViewportSize(viewport);
+        await session(page);
+        await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a', active_seconds: 120 })]);
+        await page.goto('/workshop/tasks');
+        await choose(page, 'POS-TEST-A');
+        await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
+        await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
+        await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+        await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+        await expect(selected(page).getByText('Réalisé : 2 / 5 pièces')).toBeVisible();
+        await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true })).toBeEnabled();
+        const screenshot = testInfo.outputPath(`workshop-operator-success-${device}.png`);
+        await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
+        await testInfo.attach(`Succès opérateur ${device}`, { path: screenshot, contentType: 'image/png' });
+    });
+}
+
+test('la déconnexion arrête polling et reconnexion même après un événement online', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask()], { closeSockets: true });
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await expect(page.getByText('Synchronisation périodique', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Déconnexion', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Mes tâches opérateur', exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('token'))).toBeNull();
+    const reads = state.reads;
+    const sockets = state.sockets.length;
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event('offline'));
+        window.dispatchEvent(new Event('online'));
+    });
+    await page.clock.runFor(65000);
+    expect(state.reads).toBe(reads);
+    expect(state.sockets).toHaveLength(sockets);
+});

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Enum as SAEnum, DateTime, ForeignKey, Float, Boolean, Text, UniqueConstraint, Numeric, JSON, Index
+from sqlalchemy import Column, Integer, String, Enum as SAEnum, DateTime, ForeignKey, Float, Boolean, Text, UniqueConstraint, Numeric, JSON, Index, CheckConstraint
 from sqlalchemy.orm import relationship
 from .database import Base
 from .core.time import utcnow
@@ -331,6 +331,18 @@ class Planning(Base):
     scheduled_start = Column(DateTime, nullable=True, index=True)
     scheduled_end = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow)
+
+    # Workshop-only counters; legacy planning rows keep their existing behavior.
+    completed_quantity = Column(Integer, nullable=False, default=0, server_default="0")
+    team = Column(String, nullable=True)
+    estimated_minutes = Column(Float, nullable=True)
+    workshop_sequence = Column(Integer, nullable=True)
+    workshop_quantity = Column(Integer, nullable=True)
+    __table_args__ = (
+        CheckConstraint("completed_quantity >= 0", name="ck_planning_completed_nonnegative"),
+        CheckConstraint("workshop_quantity IS NULL OR (workshop_quantity > 0 AND completed_quantity <= workshop_quantity)", name="ck_planning_workshop_quantity"),
+        UniqueConstraint("order_id", "workshop_sequence", name="uq_planning_workshop_sequence"),
+    )
 
     order = relationship("Order")
 
@@ -841,6 +853,25 @@ class ScheduleExecutionLog(Base):
     actor = relationship("User", foreign_keys=[actor_user_id])
 
 
+class WorkshopBatch(Base):
+    __tablename__ = "workshop_batches"
+    id = Column(Integer, primary_key=True)
+    reference = Column(String, nullable=False, unique=True)
+    client_name = Column(String, nullable=True)
+    source_id = Column(String, nullable=False, unique=True)
+    payload_hash = Column(String(64), nullable=False)
+    status = Column(String, nullable=False, default="DRAFT")
+    priority = Column(Integer, nullable=False, default=0)
+    due_date = Column(DateTime, nullable=True)
+    notes = Column(Text, nullable=True)
+    revision = Column(Integer, nullable=False, default=1)
+    created_by = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_by = Column(String, nullable=True)
+    positions = relationship("Order", back_populates="workshop_batch")
+
+
 class Order(Base):
     __tablename__ = "orders"
 
@@ -857,6 +888,14 @@ class Order(Base):
     color = Column(String, nullable=True)
     quantity = Column(Integer, default=1)
     system_type = Column(String, nullable=True)
+    batch_id = Column(Integer, ForeignKey("workshop_batches.id"), nullable=True, index=True)
+    position_reference = Column(String, nullable=True)
+    position_type = Column(String, nullable=True)
+    description = Column(Text, nullable=True)
+    visual_url = Column(String, nullable=True)
+    source_page = Column(Integer, nullable=True)
+    notes = Column(Text, nullable=True)
+    workshop_batch = relationship("WorkshopBatch", back_populates="positions")
     
     logs = relationship("ProductionLog", back_populates="order")
     sale_order = relationship("SaleOrder")
@@ -884,6 +923,42 @@ class Station(Base):
     display_name = Column(String) # ex: Débit PVC
     material = Column(SAEnum(MaterialType)) # PVC or ALU
     order_index = Column(Integer, default=0) # Sequence order
+
+
+class WorkshopSession(Base):
+    __tablename__ = "workshop_sessions"
+    __table_args__ = (
+        CheckConstraint("total_seconds >= 0", name="ck_workshop_session_seconds"),
+        CheckConstraint(
+            "(ended_at IS NULL AND active_task_id IS NOT NULL AND active_task_id = task_id "
+            "AND active_user_id IS NOT NULL AND active_user_id = user_id) OR "
+            "(ended_at IS NOT NULL AND active_task_id IS NULL AND active_user_id IS NULL)",
+            name="ck_workshop_session_active",
+        ),
+    )
+    id = Column(Integer, primary_key=True)
+    task_id = Column(Integer, ForeignKey("planning.id"), nullable=False, index=True)
+    # Portable unique nullable slot: at most one open session for a task.
+    active_task_id = Column(Integer, ForeignKey("planning.id"), nullable=True, unique=True)
+    active_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, unique=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    production_log_id = Column(Integer, ForeignKey("production_logs.id"), nullable=False, unique=True)
+    started_at = Column(DateTime, nullable=False, default=utcnow)
+    ended_at = Column(DateTime, nullable=True)
+    total_seconds = Column(Integer, nullable=False, default=0)
+    reason = Column(Text, nullable=True)
+
+
+class WorkshopEvent(Base):
+    __tablename__ = "workshop_events"
+    id = Column(Integer, primary_key=True)
+    request_id = Column(String(128), nullable=False, unique=True)
+    task_id = Column(Integer, ForeignKey("planning.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    action = Column(String, nullable=False)
+    payload_hash = Column(String(64), nullable=False)
+    response = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
 # --- STOCK (V3 PIM) ---
 

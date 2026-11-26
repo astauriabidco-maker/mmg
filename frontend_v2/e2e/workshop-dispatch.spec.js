@@ -1,0 +1,259 @@
+import { expect, test } from '@playwright/test';
+
+// Entirely synthetic workshop data. No PDF or customer-derived fixtures.
+const permissions = ['PROD_VIEW', 'PROD_EDIT', 'planning:assign'];
+const makeOrders = () => [{
+    id: 901, reference: 'AT-SYN-901', client_name: 'Démonstration synthétique', status: 'TO_ASSIGN',
+    priority: 0, due_date: '2026-12-01', notes: 'Contrôler la finition', revision: 3,
+    positions: [{ id: 911, reference: 'P-SYN-01', description: 'Cadre de démonstration', quantity: 8,
+        width: 1200, height: 900, material: 'ALU', color: 'Gris', system_type: 'SYN',
+        visual_url: '/v2/workshop-imports/synthetic/visual/0', source_page: 1, notes: 'Note de fabrication fictive',
+        operations: [{ id: 921, station: 'CUT', station_name: 'Débit', status: 'PENDING', assigned_to: null,
+            team: null, priority: 0, quantity: 8, completed_quantity: 3, active_seconds: 121, estimated_minutes: 40, issue_notes: null }],
+    }, { id: 912, reference: 'ACC-SYN-01', description: 'Accessoire synthétique sans dimensions', quantity: 8, operations: [] }],
+}, { id: 902, reference: 'AT-SYN-902', client_name: 'Bureau synthétique', status: 'DRAFT', priority: 25,
+    due_date: null, notes: 'À vérifier au bureau', revision: 1,
+    positions: [{ id: 913, reference: 'P-SYN-02', description: 'Ouvrage synthétique', quantity: 1, width: 500, height: 500, operations: [] }],
+}];
+
+async function mockWorkshop(page, options = {}) {
+    const state = { orders: makeOrders(), writes: [], reads: 0, visualHeaders: null, failOrders: false, conflict: false, ...options };
+    await page.addInitScript(({ permissions }) => {
+        localStorage.setItem('token', 'synthetic-workshop-token');
+        localStorage.setItem('username', 'chef-synthetique');
+        localStorage.setItem('role', 'WORKSHOP_LEAD');
+        localStorage.setItem('roles', JSON.stringify(['WORKSHOP_LEAD']));
+        localStorage.setItem('stations', '[]');
+        localStorage.setItem('permissions', JSON.stringify(permissions));
+        window.__workshopBlobs = { created: [], revoked: [] };
+        const create = URL.createObjectURL.bind(URL);
+        const revoke = URL.revokeObjectURL.bind(URL);
+        URL.createObjectURL = blob => { const value = create(blob); window.__workshopBlobs.created.push(value); return value; };
+        URL.revokeObjectURL = value => { window.__workshopBlobs.revoked.push(value); revoke(value); };
+    }, { permissions: options.permissions || permissions });
+    // Mock both same-origin /api and configured API origins. No backend calls escape.
+    await page.route('**/*', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const path = url.pathname.replace(/^\/api(?=\/)/, '');
+        const apiRequest = ['fetch', 'xhr'].includes(request.resourceType());
+        if (!apiRequest) return route.continue();
+        const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+        if (path === '/v2/workshop/orders' && request.method() === 'GET') {
+            state.reads++;
+            return json(state.failOrders ? { detail: 'Service temporairement indisponible' } : state.orders, state.failOrders ? 503 : 200);
+        }
+        if (path === '/v2/workshop/resources') return json({
+            stations: [{ code: 'CUT', display_name: 'Débit', material: 'ALU', order_index: 1 }],
+            operators: [{ username: 'synthetic-cut', full_name: 'Opérateur débit fictif', stations: ['CUT'] },
+                { username: 'synthetic-fit', full_name: 'Opérateur montage fictif', stations: ['FIT'] }], teams: [],
+        });
+        if (path === '/v2/workshop-imports/synthetic/visual/0') {
+            state.visualHeaders = request.headers();
+            return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64') });
+        }
+        if (path === '/v2/workshop/tasks/921/assign' && request.method() === 'PATCH') {
+            const body = request.postDataJSON(); state.writes.push({ path, body });
+            Object.assign(state.orders[0].positions[0].operations[0], body);
+            state.orders[0].revision++;
+            return json(state.orders[0].positions[0].operations[0]);
+        }
+        if (path === '/v2/workshop/tasks/921/unblock' && request.method() === 'POST') {
+            const body = request.postDataJSON(); state.writes.push({ path, body });
+            if (state.unblockStatus) return json({ detail: 'Levée du blocage refusée' }, state.unblockStatus);
+            const operation = state.orders[0].positions[0].operations[0];
+            operation.status = 'PAUSED';
+            operation.issue_notes = `${operation.issue_notes || ''}\nRésolution synthétique : ${body.reason}`;
+            state.orders[0].revision++;
+            return json(operation);
+        }
+        if (path === '/v2/workshop/orders/901' && request.method() === 'PATCH') {
+            const body = request.postDataJSON(); state.writes.push({ path, body });
+            if (state.conflict) return json({ detail: 'Révision périmée' }, 409);
+            Object.assign(state.orders[0], body, { revision: state.orders[0].revision + 1 });
+            return json(state.orders[0]);
+        }
+        if (path === '/v2/workshop/orders/902/release') {
+            state.writes.push({ path }); state.orders[1].status = 'TO_ASSIGN';
+            return json(state.orders[1]);
+        }
+        return json({ detail: 'API hors du scénario synthétique' }, 404);
+    });
+    await page.goto('/manager?view=workshop-dispatch');
+    await expect(page.getByRole('region', { name: 'Répartition des commandes', exact: true }).getByRole('heading', { name: 'Répartition des commandes', level: 2, exact: true })).toBeVisible();
+    return state;
+}
+
+test('tous les dossiers arrivent, groupes bureau/répartition et quantités par poste', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await mockWorkshop(page);
+    await expect(page.getByRole('heading', { name: 'Commandes atelier', level: 1, exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'À valider au bureau', exact: true }).getByText('AT-SYN-902')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'À répartir', exact: true }).getByText('AT-SYN-901')).toBeVisible();
+    await expect(page.getByText('3 / 8 unités réalisées · 40 min estimées')).toBeVisible();
+    await expect(page.getByText('Temps actif enregistré : 2 min')).toBeVisible();
+    const accessory = page.getByRole('article', { name: 'Position ACC-SYN-01', exact: true });
+    await expect(accessory.getByText('Largeur × hauteur (mm)')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Agrandir le schéma' })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('dispatch-desktop.png'), fullPage: true });
+    await page.getByLabel('Rechercher', { exact: true }).fill('introuvable');
+    await expect(page.getByText('Aucun dossier ne correspond aux filtres.')).toBeVisible();
+    await page.getByLabel('Rechercher', { exact: true }).clear();
+    await page.getByLabel('État', { exact: true }).selectOption('DRAFT');
+    await expect(page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true })).toHaveCount(0);
+});
+
+test('répartition responsive mobile', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockWorkshop(page);
+    await expect(page.getByRole('heading', { name: 'Commandes atelier', level: 1, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Agrandir le schéma' })).toBeVisible();
+    await expect(page.getByLabel('Opérateur autorisé')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('dispatch-mobile.png'), fullPage: true });
+});
+
+test('affectation habilitée, priorité numérique et estimation explicite', async ({ page }) => {
+    const state = await mockWorkshop(page);
+    const form = page.getByRole('form', { name: 'Affectation Débit' });
+    await expect(form.getByLabel('Opérateur autorisé')).toBeEnabled();
+    await expect(form.getByRole('option', { name: 'Opérateur montage fictif' })).toHaveCount(0);
+    await form.getByLabel('Opérateur autorisé').selectOption('synthetic-cut');
+    await form.getByLabel('Équipe', { exact: true }).fill('Équipe synthétique');
+    await form.getByLabel('Priorité opération').selectOption('50');
+    await form.getByLabel('Estimation totale (min)').fill('60');
+    await form.getByRole('button', { name: 'Enregistrer l’affectation' }).click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    expect(state.writes[0].body).toEqual({ assigned_to: 'synthetic-cut', team: 'Équipe synthétique', priority: 50, estimated_minutes: 60 });
+    await expect(form.getByText('Affectation enregistrée')).toBeVisible();
+});
+
+test('notes bureau, conflit de révision et release dédié', async ({ page }) => {
+    const state = await mockWorkshop(page, { conflict: true });
+    await page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true }).getByRole('button', { name: 'Notes bureau et révision' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Dossier AT-SYN-901' });
+    await expect(dialog.getByText('Notes bureau · Révision 3')).toBeVisible();
+    await dialog.getByLabel('Notes bureau', { exact: true }).fill('Nouvelle note synthétique');
+    await dialog.getByLabel('Priorité dossier').selectOption('100');
+    await dialog.getByRole('button', { name: 'Enregistrer le dossier' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('modifié au bureau');
+    expect(state.writes[0].body).toMatchObject({ expected_revision: 3, priority: 100 });
+    await expect(dialog.getByRole('button', { name: 'Enregistrer le dossier' })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Recharger la version actuelle' }).click();
+    await page.getByRole('button', { name: 'Valider et mettre à répartir' }).click();
+    await expect(page.getByRole('region', { name: 'À répartir', exact: true }).getByText('AT-SYN-902')).toBeVisible();
+    expect(state.writes.some(write => write.path.endsWith('/902/release'))).toBe(true);
+});
+
+test('lecture seule et bureau sans droit d’affectation', async ({ page }) => {
+    await mockWorkshop(page, { permissions: ['PROD_VIEW', 'SALES_EDIT'] });
+    await expect(page.getByRole('button', { name: 'Valider et mettre à répartir' })).toBeVisible();
+    await expect(page.getByLabel('Opérateur autorisé')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Enregistrer l’affectation' })).toBeDisabled();
+});
+
+test('consultation seule sans actions bureau ni import', async ({ page }) => {
+    await mockWorkshop(page, { permissions: ['PROD_VIEW'] });
+    await expect(page.getByRole('heading', { name: 'Commandes atelier', level: 1, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Valider et mettre à répartir' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Importer un PDF' })).toHaveCount(0);
+    await page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true }).getByRole('button', { name: 'Notes bureau et révision' }).click();
+    await expect(page.getByRole('dialog').getByLabel('Notes bureau', { exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Enregistrer le dossier' })).toHaveCount(0);
+});
+
+test('enregistrement bureau transmet zéro et la révision attendue', async ({ page }) => {
+    const state = await mockWorkshop(page);
+    await page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true }).getByRole('button', { name: 'Notes bureau et révision' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Dossier AT-SYN-901' });
+    await dialog.getByLabel('Notes bureau', { exact: true }).fill('Note bureau synthétique enregistrée');
+    await dialog.getByRole('button', { name: 'Enregistrer le dossier' }).click();
+    await expect(dialog).not.toBeVisible();
+    expect(state.writes[0].body).toEqual({ expected_revision: 3, priority: 0, due_date: '2026-12-01', notes: 'Note bureau synthétique enregistrée' });
+    await expect(page.getByText('Bureau : Note bureau synthétique enregistrée', { exact: true })).toBeVisible();
+});
+
+test('schéma privé authentifié, zoom, Escape et libération du blob', async ({ page }) => {
+    const state = await mockWorkshop(page);
+    const position = page.getByRole('article', { name: 'Position P-SYN-01', exact: true });
+    await position.getByRole('button', { name: 'Agrandir le schéma' }).click();
+    expect(state.visualHeaders?.authorization).toBe('Bearer synthetic-workshop-token');
+    const dialog = page.getByRole('dialog', { name: 'Schéma P-SYN-01', exact: true });
+    await expect(dialog.getByRole('img')).toBeVisible();
+    await dialog.getByLabel('Zoom').selectOption('2');
+    await expect(dialog.getByRole('img')).toHaveAttribute('style', /200%/);
+    await page.keyboard.press('Escape');
+    await expect(dialog).not.toBeVisible();
+    expect(await page.evaluate(() => window.__workshopBlobs.created.length)).toBe(1);
+    await page.getByLabel('Rechercher', { exact: true }).fill('introuvable');
+    await expect.poll(() => page.evaluate(() => window.__workshopBlobs.revoked.length)).toBe(1);
+});
+
+test('polling bureau conserve le brouillon local ouvert', async ({ page }) => {
+    const state = await mockWorkshop(page);
+    await page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true }).getByRole('button', { name: 'Notes bureau et révision' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Dossier AT-SYN-901' });
+    await dialog.getByLabel('Notes bureau', { exact: true }).fill('Brouillon local');
+    state.orders[0].notes = 'Modification bureau reçue'; state.orders[0].revision = 4;
+    await expect(page.getByText('Bureau : Modification bureau reçue', { exact: true })).toBeVisible({ timeout: 12000 });
+    await expect(dialog.getByLabel('Notes bureau', { exact: true })).toHaveValue('Brouillon local');
+    await expect(dialog.getByText('Notes bureau · Révision 3')).toBeVisible();
+});
+
+test('erreur de chargement récupérable et état vide', async ({ page }) => {
+    const state = await mockWorkshop(page, { failOrders: true });
+    await expect(page.getByRole('button', { name: 'Réessayer les commandes' })).toBeVisible({ timeout: 15000 });
+    state.failOrders = false; state.orders = [];
+    await page.getByRole('button', { name: 'Réessayer les commandes' }).click();
+    await expect(page.getByText('Aucune commande atelier reçue pour le moment.')).toBeVisible();
+});
+
+for (const status of ['ISSUE', 'BLOCKED']) {
+    test(`levée ${status} avec motif obligatoire et historique conservé`, async ({ page }) => {
+        const orders = makeOrders();
+        Object.assign(orders[0].positions[0].operations[0], { status, issue_notes: 'Contrôle synthétique nécessaire' });
+        const state = await mockWorkshop(page, { orders, permissions: ['PROD_VIEW', 'planning:unblock'] });
+        const position = page.getByRole('article', { name: 'Position P-SYN-01', exact: true });
+        await position.getByRole('button', { name: 'Lever le blocage', exact: true }).click();
+        const form = position.getByRole('form', { name: 'Levée du blocage Débit' });
+        await expect(form.getByRole('button', { name: 'Confirmer la levée du blocage' })).toBeDisabled();
+        await form.getByLabel('Motif de levée du blocage').fill('   ');
+        await expect(form.getByRole('button', { name: 'Confirmer la levée du blocage' })).toBeDisabled();
+        await form.getByLabel('Motif de levée du blocage').fill('  Contrôle synthétique terminé  ');
+        await form.getByRole('button', { name: 'Confirmer la levée du blocage' }).click();
+        await expect(position.getByText('Blocage levé. La reprise reste une action opérateur.', { exact: true })).toBeVisible();
+        await expect(position.getByText('Incident précédent : Contrôle synthétique nécessaire', { exact: true })).toBeVisible();
+        await expect(position.getByText('Motif de levée : Contrôle synthétique terminé', { exact: true })).toBeVisible();
+        await expect(position.getByRole('button', { name: 'Lever le blocage', exact: true })).toHaveCount(0);
+        await expect(position.getByText('En pause', { exact: true })).toBeVisible();
+        expect(state.writes).toHaveLength(1);
+        expect(state.writes[0].path).toBe('/v2/workshop/tasks/921/unblock');
+        expect(state.writes[0].body.reason).toBe('Contrôle synthétique terminé');
+        expect(state.writes[0].body.request_id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i);
+    });
+}
+
+test('levée interdite sans permission, même pour le bureau commercial', async ({ page }) => {
+    const orders = makeOrders();
+    Object.assign(orders[0].positions[0].operations[0], { status: 'ISSUE', issue_notes: 'Incident synthétique conservé' });
+    await mockWorkshop(page, { orders, permissions: ['PROD_VIEW', 'SALES_EDIT', 'planning:assign'] });
+    await expect(page.getByText('Incident : Incident synthétique conservé', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Lever le blocage', exact: true })).toHaveCount(0);
+});
+
+test('erreur de levée affichée, contexte conservé et même request_id au nouvel essai', async ({ page }) => {
+    const orders = makeOrders();
+    Object.assign(orders[0].positions[0].operations[0], { status: 'BLOCKED', issue_notes: 'Vérification synthétique' });
+    const state = await mockWorkshop(page, { orders, unblockStatus: 503 });
+    await page.getByRole('button', { name: 'Lever le blocage', exact: true }).click();
+    const form = page.getByRole('form', { name: 'Levée du blocage Débit' });
+    await form.getByLabel('Motif de levée du blocage').fill('Résolution synthétique');
+    await form.getByRole('button', { name: 'Confirmer la levée du blocage' }).click();
+    await expect(form.getByRole('alert')).toContainText('Levée du blocage refusée');
+    await expect(page.getByText('Incident : Vérification synthétique', { exact: true })).toBeVisible();
+    state.unblockStatus = null;
+    await form.getByRole('button', { name: 'Confirmer la levée du blocage' }).click();
+    await expect(page.getByText('Blocage levé. La reprise reste une action opérateur.', { exact: true })).toBeVisible();
+    expect(state.writes).toHaveLength(2);
+    expect(state.writes[1].body.request_id).toBe(state.writes[0].body.request_id);
+});

@@ -1,0 +1,156 @@
+"""Authenticated workshop tracking API. No legacy launch or stock operation."""
+import logging
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import Session
+
+from ..core.security import get_current_user
+from ..core.websocket import manager
+from ..database import get_db
+from ..services import workshop_execution as service
+
+router = APIRouter(prefix="/v2/workshop", tags=["workshop"])
+logger = logging.getLogger(__name__)
+def view(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+    user = service.actor(db, current_user)
+    service.require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
+    return current_user
+
+
+class Request(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+
+
+class OrderPatch(Request):
+    priority: StrictInt | None = Field(default=None, ge=0, le=100)
+    due_date: str | None = Field(default=None, max_length=40)
+    notes: str | None = Field(default=None, max_length=20000)
+    expected_revision: StrictInt = Field(ge=1)
+
+    @field_validator("due_date")
+    @classmethod
+    def valid_date(cls, v):
+        if v is not None:
+            datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return v
+
+    @model_validator(mode="after")
+    def nonnull_priority(self):
+        if "priority" in self.model_fields_set and self.priority is None:
+            raise ValueError("priority ne peut pas être null")
+        return self
+
+
+class Assignment(Request):
+    assigned_to: str | None = Field(default=None, min_length=1, max_length=200)
+    team: str | None = Field(default=None, min_length=1, max_length=200)
+    priority: StrictInt | None = Field(default=None, ge=0, le=100)
+    estimated_minutes: float | None = Field(default=None, ge=0, le=1000000)
+
+    @model_validator(mode="after")
+    def nonnull_priority(self):
+        if "priority" in self.model_fields_set and self.priority is None:
+            raise ValueError("priority ne peut pas être null")
+        return self
+
+
+class Action(Request):
+    request_id: str = Field(min_length=1, max_length=128)
+
+
+class ReasonAction(Action):
+    reason: str = Field(min_length=1, max_length=4000)
+
+
+class CompleteAction(Action):
+    quantity: StrictInt = Field(gt=0, le=1000000)
+
+
+async def mutate(db, call):
+    try:
+        result = call()
+        db.commit()
+    except (IntegrityError, OperationalError):
+        db.rollback()
+        raise HTTPException(409, "Modification concurrente : réessayez avec le même request_id")
+    except Exception:
+        db.rollback()
+        raise
+    # A notification failure must never turn a committed action into an HTTP failure.
+    try:
+        await manager.broadcast("refresh")
+    except Exception:
+        logger.warning("Workshop refresh notification failed after commit", exc_info=True)
+    return result
+
+
+@router.get("/orders")
+def orders(db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.list_orders(db, current_user)
+
+
+@router.get("/orders/{order_id}")
+def order(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.get_workshop_order(db, order_id, current_user)
+
+
+@router.get("/tasks")
+def tasks(mine: bool = True, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.list_tasks(db, current_user, mine=mine)
+
+
+@router.get("/resources")
+def resources(db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.resources(db, current_user)
+
+
+@router.patch("/orders/{order_id}")
+async def patch_order(order_id: int, payload: OrderPatch, db: Session = Depends(get_db),
+                      current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.update_order(
+        db, order_id, payload.model_dump(exclude_unset=True), current_user))
+
+
+@router.post("/orders/{order_id}/release")
+async def release(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.release_order(db, order_id, current_user))
+
+
+@router.patch("/tasks/{task_id}/assign")
+async def assign(task_id: int, payload: Assignment, db: Session = Depends(get_db),
+                 current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.assign_task(
+        db, task_id, payload.model_dump(exclude_unset=True), current_user))
+
+
+@router.post("/tasks/{task_id}/start")
+async def start(task_id: int, payload: Action, db: Session = Depends(get_db),
+                current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.execute_task(db, task_id, "start", payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/pause")
+async def pause(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
+                current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.execute_task(db, task_id, "pause", payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/complete")
+async def complete(task_id: int, payload: CompleteAction, db: Session = Depends(get_db),
+                   current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.execute_task(db, task_id, "complete", payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/issue")
+async def issue(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
+                current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.execute_task(db, task_id, "issue", payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/unblock")
+async def unblock(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
+                  current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.unblock_task(db, task_id, payload.model_dump(), current_user))

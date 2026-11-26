@@ -44,8 +44,9 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
                     label: 'Atelier & Production',
                     icon: Factory,
                     type: 'internal',
-                    matchViews: ['dashboard', 'orders', 'workshop_supervisor', 'live', 'analytics_atelier'],
+                    matchViews: ['dashboard', 'orders', 'workshop-dispatch', 'workshop_supervisor', 'live', 'analytics_atelier'],
                     subItems: [
+                        { id: 'workshop-dispatch', label: 'Commandes atelier', icon: ClipboardList, anyPermission: ['PROD_VIEW', 'SALES_EDIT', 'planning:assign'] },
                         { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
                         { id: 'orders', label: 'Suivi commandes', icon: ClipboardList },
                         { id: 'workshop_supervisor', label: "Chef d'atelier", icon: Users },

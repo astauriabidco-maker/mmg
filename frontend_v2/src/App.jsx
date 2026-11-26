@@ -7,6 +7,7 @@ import { getDefaultManagerView, getDefaultPathForUser, userHasAnyRole } from './
 
 const Login = lazy(() => import('./pages/Login'));
 const OperatorDashboard = lazy(() => import('./pages/OperatorDashboard'));
+const WorkshopTasksPage = lazy(() => import('./pages/WorkshopTasksPage'));
 const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard'));
 const CRMWorkspacePage = lazy(() => import('./pages/CRMWorkspacePage'));
 const SaleDetailPage = lazy(() => import('./pages/SaleDetailPage'));
@@ -92,6 +93,14 @@ export default function App() {
                                     <ProtectedRoute>
                                         <OperatorDashboard />
                                     </ProtectedRoute>
+                                }
+                            />
+                            <Route
+                                path="/workshop/tasks"
+                                element={
+                                    <PermissionRoute permission="PROD_VIEW">
+                                        <WorkshopTasksPage />
+                                    </PermissionRoute>
                                 }
                             />
                             <Route

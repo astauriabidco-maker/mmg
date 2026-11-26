@@ -160,6 +160,9 @@ export default function OperatorDashboard() {
                     <div className="flex items-center justify-between mb-2">
                         <span className="text-[10px] text-slate-400 font-black tracking-widest uppercase">Poste Actuel</span>
                         <div className="flex gap-2">
+                            <button onClick={() => navigate('/workshop/tasks')} className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white hover:bg-blue-800">
+                                Mes tâches
+                            </button>
                             <button onClick={logout} className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg transition-colors" title="Déconnexion">
                                 <LogOut className="w-4 h-4" />
                             </button>

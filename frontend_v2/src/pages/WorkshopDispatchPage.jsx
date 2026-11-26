@@ -1,0 +1,190 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, RefreshCw, Search, X } from 'lucide-react';
+import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { userHasPermission } from '../utils/roleNavigation';
+import WorkshopPositionCard, { workshopStatusLabel } from '../components/WorkshopPositionCard';
+import WorkshopImportDialog from '../components/WorkshopImportDialog';
+
+const inputClass = 'w-full rounded-lg border border-slate-300 bg-white p-2 text-sm disabled:bg-slate-100';
+const buttonClass = 'rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
+const priorities = [0, 25, 50, 100];
+const priorityLabel = value => ({ 0: 'Basse', 25: 'Normale', 50: 'Haute', 100: 'Urgente' }[value] ?? (value == null ? 'Non renseignée' : String(value)));
+function ErrorMessage({ error }) {
+    if (!error) return null;
+    const status = error.response?.status;
+    const detail = error.response?.data?.detail;
+    return <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{status === 409 ? 'Ce dossier a été modifié au bureau. Rechargez la version actuelle avant de réessayer.' : status === 403 ? 'Vous ne disposez pas du droit nécessaire pour cette action.' : typeof detail === 'string' ? detail : 'Action impossible. Vérifiez la connexion puis réessayez.'}</p>;
+}
+
+function AssignmentForm({ operation, resources, disabled, onSaved }) {
+    const [draft, setDraft] = useState(() => ({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '' }));
+    const [dirty, setDirty] = useState(false);
+    useEffect(() => {
+        if (!dirty) setDraft({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '' });
+    }, [operation.assigned_to, operation.team, operation.priority, operation.estimated_minutes, dirty]);
+    const operators = (resources?.operators || []).filter(operator => (operator.stations || []).includes(operation.station));
+    const eligible = !draft.assigned_to || operators.some(operator => operator.username === draft.assigned_to);
+    const mutation = useMutation({
+        mutationFn: async () => api.patch(`/v2/workshop/tasks/${encodeURIComponent(operation.id)}/assign`, {
+            assigned_to: draft.assigned_to || null, team: draft.team.trim() || null,
+            priority: draft.priority, estimated_minutes: draft.estimated_minutes === '' ? null : Number(draft.estimated_minutes),
+        }),
+        onSuccess: async () => { await onSaved(); setDirty(false); },
+    });
+    const change = (field, value) => { setDirty(true); setDraft(v => ({ ...v, [field]: value })); mutation.reset(); };
+    return <form className="mt-3 space-y-3" aria-label={`Affectation ${operation.station_name || operation.station}`} onSubmit={event => { event.preventDefault(); if (!disabled && eligible && !mutation.isPending) mutation.mutate(); }}>
+        <fieldset disabled={disabled || mutation.isPending} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <label className="text-xs font-semibold text-slate-600">Opérateur autorisé<select aria-label="Opérateur autorisé" className={inputClass} value={draft.assigned_to} onChange={e => change('assigned_to', e.target.value)}>
+                <option value="">Sans opérateur</option>
+                {!eligible && <option value={draft.assigned_to} disabled>{draft.assigned_to} (habilitation à vérifier)</option>}
+                {operators.map(operator => <option key={operator.username} value={operator.username}>{operator.full_name || operator.username}</option>)}
+            </select></label>
+            <label className="text-xs font-semibold text-slate-600">Équipe<input className={inputClass} value={draft.team} maxLength={120} onChange={e => change('team', e.target.value)} placeholder="Équipe (facultatif)" /></label>
+            <label className="text-xs font-semibold text-slate-600">Priorité opération<select aria-label="Priorité opération" className={inputClass} value={draft.priority} onChange={e => change('priority', Number(e.target.value))}>{!priorities.includes(draft.priority) && <option value={draft.priority}>{priorityLabel(draft.priority)}</option>}{priorities.map(value => <option key={value} value={value}>{priorityLabel(value)}</option>)}</select></label>
+            <label className="text-xs font-semibold text-slate-600">Estimation totale (min)<input type="number" className={inputClass} min="0" step="1" value={draft.estimated_minutes} onChange={e => change('estimated_minutes', e.target.value)} /></label>
+        </fieldset>
+        {!eligible && <p className="text-sm text-amber-800">Choisissez un opérateur habilité pour ce poste ou retirez l’affectation.</p>}
+        <ErrorMessage error={mutation.error} />
+        <button className={buttonClass} disabled={disabled || !dirty || !eligible || mutation.isPending}>{mutation.isPending ? 'Affectation en cours…' : 'Enregistrer l’affectation'}</button>
+        {mutation.isSuccess && <span role="status" className="ml-3 text-sm text-emerald-700">Affectation enregistrée</span>}
+    </form>;
+}
+
+function UnblockForm({ operation, canUnblock, onSaved }) {
+    const [open, setOpen] = useState(false);
+    const [reason, setReason] = useState('');
+    const [notice, setNotice] = useState(null);
+    const request = useRef(null);
+    const blocked = ['ISSUE', 'BLOCKED'].includes(operation.status);
+    const mutation = useMutation({
+        mutationFn: payload => api.post(`/v2/workshop/tasks/${encodeURIComponent(operation.id)}/unblock`, { reason: payload.reason, request_id: payload.request_id }),
+        onSuccess: async (_response, payload) => {
+            setNotice({ previous: payload.previous, reason: payload.reason });
+            setOpen(false);
+            setReason('');
+            request.current = null;
+            await onSaved();
+        },
+    });
+    const submit = event => {
+        event.preventDefault();
+        const trimmed = reason.trim();
+        if (!canUnblock || !blocked || !trimmed || mutation.isPending) return;
+        // Keep the id for a retry after a lost response, until the reason changes.
+        if (!request.current || request.current.reason !== trimmed) request.current = { reason: trimmed, request_id: crypto.randomUUID(), previous: operation.issue_notes || '' };
+        mutation.mutate(request.current);
+    };
+    return <div className="mt-3 space-y-3">
+        {notice && <div role="status" className="space-y-1 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><p className="font-semibold">Blocage levé. La reprise reste une action opérateur.</p>{notice.previous && <p className="whitespace-pre-wrap break-words">Incident précédent : {notice.previous}</p>}<p className="whitespace-pre-wrap break-words">Motif de levée : {notice.reason}</p></div>}
+        {blocked && canUnblock && !open && <button type="button" className={buttonClass} disabled={mutation.isPending} onClick={() => { mutation.reset(); setOpen(true); }}>Lever le blocage</button>}
+        {blocked && canUnblock && open && <form aria-label={`Levée du blocage ${operation.station_name || operation.station}`} className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3" onSubmit={submit}>
+            <p className="text-sm text-amber-950">La levée ne démarre pas l’opération. Le motif documente la résolution de l’incident.</p>
+            <label className="block text-sm font-semibold">Motif de levée du blocage<textarea className={inputClass} required maxLength={4000} rows={3} value={reason} disabled={mutation.isPending} onChange={event => { setReason(event.target.value); mutation.reset(); }} /></label>
+            <ErrorMessage error={mutation.error} />
+            <div className="flex flex-wrap gap-2"><button className={buttonClass} disabled={!reason.trim() || mutation.isPending}>{mutation.isPending ? 'Levée en cours…' : 'Confirmer la levée du blocage'}</button><button type="button" className={buttonClass} disabled={mutation.isPending} onClick={() => setOpen(false)}>Annuler</button></div>
+        </form>}
+    </div>;
+}
+
+function OrderDialog({ order, canEdit, onClose, onSaved }) {
+    const dialog = useRef(null);
+    // Keep the revision captured when opening; polling must not silently overwrite a bureau edit.
+    const [draft, setDraft] = useState({ priority: order.priority ?? 0, due_date: order.due_date?.slice(0, 10) || '', notes: order.notes || '' });
+    useEffect(() => { dialog.current.showModal(); }, []);
+    const mutation = useMutation({
+        mutationFn: () => api.patch(`/v2/workshop/orders/${encodeURIComponent(order.id)}`, { ...draft, due_date: draft.due_date || null, expected_revision: order.revision }),
+        onSuccess: async () => { await onSaved(); onClose(); },
+    });
+    return <dialog ref={dialog} onCancel={event => { event.preventDefault(); if (!mutation.isPending) onClose(); }} className="w-[min(95vw,640px)] rounded-2xl p-6 shadow-xl backdrop:bg-slate-950/50" aria-labelledby="workshop-order-title">
+        <div className="flex justify-between gap-3"><h2 id="workshop-order-title" className="text-xl font-bold">Dossier {order.reference}</h2><button type="button" aria-label="Fermer le dossier" disabled={mutation.isPending} onClick={onClose}><X /></button></div>
+        <p className="my-3 text-sm text-slate-500">Notes bureau · Révision {order.revision ?? 'non fournie'}</p>
+        <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (canEdit && order.revision != null && !mutation.isPending) mutation.mutate(); }}>
+            <fieldset disabled={!canEdit || mutation.isPending} className="space-y-4">
+                <label className="block text-sm font-semibold">Priorité dossier<select aria-label="Priorité dossier" className={inputClass} value={draft.priority} onChange={e => setDraft(v => ({ ...v, priority: Number(e.target.value) }))}>{!priorities.includes(draft.priority) && <option value={draft.priority}>{priorityLabel(draft.priority)}</option>}{priorities.map(value => <option key={value} value={value}>{priorityLabel(value)}</option>)}</select></label>
+                <label className="block text-sm font-semibold">Date attendue<input type="date" className={inputClass} value={draft.due_date} onChange={e => setDraft(v => ({ ...v, due_date: e.target.value }))} /></label>
+                <label className="block text-sm font-semibold">Notes bureau<textarea aria-label="Notes bureau" className={inputClass} rows={6} value={draft.notes} onChange={e => setDraft(v => ({ ...v, notes: e.target.value }))} /></label>
+            </fieldset>
+            <ErrorMessage error={mutation.error} />
+            {order.revision == null && <p role="alert" className="text-sm text-amber-800">Révision manquante : modification indisponible.</p>}
+            {mutation.error?.response?.status === 409 && <button type="button" className={buttonClass} onClick={async () => { await onSaved(); onClose(); }}>Recharger la version actuelle</button>}
+            {canEdit && <button disabled={mutation.isPending || order.revision == null || mutation.error?.response?.status === 409} className={buttonClass}>{mutation.isPending ? 'Enregistrement…' : 'Enregistrer le dossier'}</button>}
+        </form>
+    </dialog>;
+}
+
+export default function WorkshopDispatchPage() {
+    const { user } = useAuth();
+    const client = useQueryClient();
+    const canView = userHasPermission(user, 'PROD_VIEW') || userHasPermission(user, 'SALES_EDIT');
+    const canEdit = userHasPermission(user, 'PROD_EDIT') || userHasPermission(user, 'SALES_EDIT');
+    const canAssign = userHasPermission(user, 'planning:assign');
+    const canUnblock = userHasPermission(user, 'planning:unblock') || userHasPermission(user, 'PROD_EDIT');
+    const [search, setSearch] = useState('');
+    const [status, setStatus] = useState('ALL');
+    const [selected, setSelected] = useState(null);
+    const [importOpen, setImportOpen] = useState(false);
+    const ordersQuery = useQuery({ queryKey: ['workshop-orders'], queryFn: async () => (await api.get('/v2/workshop/orders')).data, enabled: canView, refetchInterval: 5000, retry: 1 });
+    const resourcesQuery = useQuery({ queryKey: ['workshop-resources'], queryFn: async () => (await api.get('/v2/workshop/resources')).data, enabled: canView, refetchInterval: 30000, retry: 1 });
+    const refresh = () => Promise.all([
+        client.invalidateQueries({ queryKey: ['workshop-orders'] }),
+        client.invalidateQueries({ queryKey: ['workshop-tasks'] }),
+    ]);
+    const release = useMutation({ mutationFn: id => api.post(`/v2/workshop/orders/${encodeURIComponent(id)}/release`), onSuccess: refresh });
+    if (!canView) return <p role="alert" className="p-6 text-slate-700">L’accès aux dossiers atelier nécessite PROD_VIEW ou SALES_EDIT.</p>;
+    const orders = Array.isArray(ordersQuery.data) ? ordersQuery.data : [];
+    const query = search.trim().toLocaleLowerCase('fr');
+    const filtered = orders.filter(order => (status === 'ALL' || order.status === status) && (!query || [order.reference, order.client_name, order.notes, ...(order.positions || []).flatMap(position => [position.reference, position.description, position.material])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query)));
+    const groups = [
+        { title: 'À valider au bureau', description: 'Dossiers reçus, en attente de validation.', items: filtered.filter(order => order.status === 'DRAFT') },
+        { title: 'À répartir', description: 'Dossiers validés par le bureau.', items: filtered.filter(order => order.status === 'TO_ASSIGN') },
+        { title: 'En atelier et historique', description: 'Suivi des dossiers affectés, en cours et terminés.', items: filtered.filter(order => !['DRAFT', 'TO_ASSIGN'].includes(order.status)) },
+    ];
+    const allOperations = orders.flatMap(order => (order.positions || []).flatMap(position => position.operations || []));
+    const stations = [...new Set(allOperations.map(operation => operation.station))];
+    const stationResources = resourcesQuery.data?.stations || [];
+    return <section aria-labelledby="workshop-dispatch-title" className="min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+            <div><p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Atelier · Répartition</p><h2 id="workshop-dispatch-title" className="mt-1 text-2xl font-bold">Répartition des commandes</h2><p className="mt-2 text-sm text-slate-600">Du dossier validé aux postes de fabrication.</p></div>
+            <div className="flex flex-wrap gap-2"><button className={`${buttonClass} flex items-center gap-2`} onClick={() => { ordersQuery.refetch(); resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</button>{canEdit && <button className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white" onClick={() => setImportOpen(true)}><Plus size={16} />Importer un PDF</button>}</div>
+        </header>
+        <div className="flex flex-wrap gap-3 text-xs text-slate-500" aria-live="polite"><span>{orders.length} dossier(s) reçu(s)</span><span>Actualisation automatique : 5 s</span><span>{ordersQuery.isFetching ? 'Synchronisation…' : ordersQuery.dataUpdatedAt ? `Dernière réception : ${new Date(ordersQuery.dataUpdatedAt).toLocaleTimeString('fr-FR')}` : 'En attente de réception'}</span>{!canAssign && <span>Répartition en lecture seule</span>}</div>
+        <ErrorMessage error={ordersQuery.error} />
+        {ordersQuery.isError && <button className={buttonClass} onClick={() => ordersQuery.refetch()}>Réessayer les commandes</button>}
+        {resourcesQuery.isPending && <p role="status" className="text-sm text-slate-500">Chargement des postes et des opérateurs habilités…</p>}
+        {resourcesQuery.isError && <div className="space-y-2"><p role="alert" className="text-sm text-amber-800">Ressources indisponibles : les affectations sont suspendues.</p><button className={buttonClass} onClick={() => resourcesQuery.refetch()}>Réessayer les ressources</button></div>}
+        <section aria-label="Charge par poste" className="rounded-2xl border border-slate-200 bg-white p-5">
+            <h2 className="font-bold">Charge par poste</h2><p className="mt-1 text-xs text-slate-500">Tous les dossiers reçus. Estimations totales saisies ; quantités réalisées par opération. Aucun temps restant déduit.</p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">{stations.map(station => {
+                const operations = allOperations.filter(operation => operation.station === station && !['CANCELLED', 'DONE', 'COMPLETED'].includes(operation.status));
+                const estimated = operations.filter(operation => operation.estimated_minutes != null);
+                const minutes = estimated.reduce((sum, operation) => sum + Number(operation.estimated_minutes), 0);
+                return <div key={station} className="rounded-xl bg-slate-50 p-3"><h3 className="text-sm font-bold">{stationResources.find(resource => resource.code === station)?.display_name || station}</h3><p className="mt-1 text-sm">{operations.length} opération(s) ouverte(s)</p><p className="text-sm text-slate-600">{estimated.length ? `${Math.round(minutes)} min estimées au total` : 'Estimation non renseignée'}{estimated.length < operations.length && estimated.length > 0 ? ' (partielle)' : ''}</p></div>;
+            })}</div>{!stations.length && <p className="mt-3 text-sm text-slate-500">Aucune opération reçue.</p>}
+        </section>
+        <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-[1fr_240px]">
+            <label className="text-sm font-semibold"><span className="mb-1 flex items-center gap-2"><Search size={16} />Rechercher</span><input type="search" className={inputClass} value={search} onChange={event => setSearch(event.target.value)} placeholder="Référence, client, position, matière…" /></label>
+            <label className="text-sm font-semibold">État<select aria-label="État" className={`${inputClass} mt-1`} value={status} onChange={event => setStatus(event.target.value)}><option value="ALL">Tous les états</option>{[...new Set(['DRAFT', 'TO_ASSIGN', ...orders.map(order => order.status)])].filter(Boolean).map(value => <option key={value} value={value}>{workshopStatusLabel(value)}</option>)}</select></label>
+        </div>
+        {ordersQuery.isPending && <p role="status" className="p-8 text-center">Chargement des commandes atelier…</p>}
+        {!ordersQuery.isPending && !ordersQuery.isError && filtered.length === 0 && <p role="status" className="rounded-2xl bg-white p-8 text-center text-slate-500">{orders.length ? 'Aucun dossier ne correspond aux filtres.' : 'Aucune commande atelier reçue pour le moment.'}</p>}
+        {groups.map(group => <section key={group.title} aria-label={group.title} className="space-y-4">
+            <div><h2 className="text-xl font-bold">{group.title} <span className="text-sm text-slate-500">({group.items.length})</span></h2><p className="text-sm text-slate-500">{group.description}</p></div>
+            {group.items.map(order => <article key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
+                <div className="flex flex-wrap justify-between gap-4"><div><h3 className="text-lg font-bold">{order.reference}</h3><p className="text-sm text-slate-600">{order.client_name}</p><div className="mt-2 flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-indigo-50 px-3 py-1 text-indigo-800">{workshopStatusLabel(order.status)}</span><span className="rounded-full bg-amber-50 px-3 py-1 text-amber-900">Priorité : {priorityLabel(order.priority)}</span><span className="px-1 py-1">Date attendue : {order.due_date?.slice(0, 10) || 'Non renseignée'}</span></div></div>
+                    <div className="flex flex-wrap items-start gap-2"><button className={buttonClass} onClick={() => setSelected(order)}>Notes bureau et révision</button>{order.status === 'DRAFT' && canEdit && <button className={buttonClass} disabled={release.isPending || !order.positions?.length} onClick={() => release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : 'Valider et mettre à répartir'}</button>}</div>
+                </div>
+                {release.variables === order.id && <div className="mt-3"><ErrorMessage error={release.error} /></div>}
+                {order.notes && <p className="mt-4 whitespace-pre-wrap break-words rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Bureau : {order.notes}</p>}
+                <div className="mt-4 grid items-start gap-4 2xl:grid-cols-2">{(order.positions || []).map(position => <WorkshopPositionCard key={position.id} position={position} renderOperation={operation => <>
+                    <AssignmentForm operation={operation} resources={resourcesQuery.data} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
+                    <UnblockForm operation={operation} canUnblock={canUnblock} onSaved={refresh} />
+                </>} />)}</div>
+                {!order.positions?.length && <p className="mt-4 text-sm text-slate-500">Aucune position reçue. Le bureau doit compléter le dossier.</p>}
+            </article>)}
+        </section>)}
+        {selected && <OrderDialog key={selected.id} order={selected} canEdit={canEdit} onClose={() => setSelected(null)} onSaved={refresh} />}
+        {importOpen && <WorkshopImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={() => { setImportOpen(false); refresh(); }} />}
+    </section>;
+}
