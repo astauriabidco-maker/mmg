@@ -14,6 +14,7 @@ from ..core.security import get_current_user, roles_have_permission
 from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..database import get_db
 from ..services.workshop_pdf_import import MAX_POSITIONS, create_preview, resolve_preview
+from .v2_workshop import BureauReview
 
 router = APIRouter(prefix="/v2/workshop-imports", tags=["Workshop imports"])
 
@@ -79,6 +80,7 @@ class ConfirmImport(BaseModel):
     notes: str | None = Field(default=None, max_length=10000)
     priority: int = Field(default=25, ge=0, le=100, strict=True)
     due_date: date | None = None
+    bureau_review: BureauReview | None = None
 
 
 def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
@@ -111,7 +113,9 @@ def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
                               if index in resolved["visual_paths"] else None)
         positions.append(data)
     payload = item.model_dump(mode="json", exclude={"positions"})
-    payload.update(positions=positions, source_path=resolved["source_path"])
+    payload.update(positions=positions, source_path=resolved["source_path"], bureau_control_required=True,
+        bureau_source={"warnings": resolved["preview"].get("warnings", []),
+                       "positions": {p["reference"]: {"warnings": p.get("warnings", []), "page": p.get("source_page")} for p in originals}})
     return payload
 
 

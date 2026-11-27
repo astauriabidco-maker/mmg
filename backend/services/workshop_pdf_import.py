@@ -79,6 +79,8 @@ def _page_text(page):
 def _anchors(text):
     explicit = list(_EXPLICIT.finditer(text))
     found = [(m.start(), m.end(), re.sub(r"\s+", " ", m.group(1).strip()), _number(m.group(2))) for m in explicit]
+    if explicit:
+        return sorted(found)  # Nested glazing/ventilator quantities are not positions.
     for match in _PIECES.finditer(text):
         if any(start <= match.start() < end for start, end, _, _ in found):
             continue
@@ -144,7 +146,7 @@ def _annex_reference(text):
     for index, line in enumerate(lines):
         match = re.match(r"(?i)^\s*Pos\s*\.\s*(.+?)\s*$", line)
         if match:
-            reference = match.group(1)
+            reference = re.split(r"(?i),?\s*Quantit[eé]\s*:", match.group(1), maxsplit=1)[0].strip()
             if index + 1 < len(lines) and re.fullmatch(r"(?i)\s*(gauche|droit[e]?)\s*", lines[index + 1]):
                 reference += " " + lines[index + 1].strip()
             return re.sub(r"\s+", " ", reference).strip()
@@ -195,11 +197,14 @@ def parse_workshop_pdf(content: bytes) -> dict:
                 # PVC places dimensions after Quantite on the header line;
                 # do not discard the rest of that line.
                 section = text[section_start:stop].strip()
+                # Commercial prices share the anchor row; remove only that
+                # numeric tail before looking for a wrapped Droit/Gauche suffix.
+                section = re.sub(r"^[\d .,\-]+\n", "", section, count=1).lstrip()
                 # Legal clauses on the same page do not belong to a position.
                 legal = re.search(r"(?im)^[ \t]*(?:conditions g[eé]n[eé]rales|CGV|total (?:ht|ttc))\b", text[section_start:stop])
                 if legal:
                     stop = section_start + legal.start()
-                    section = text[section_start:stop].strip()
+                    section = re.sub(r"^[\d .,\-]+\n", "", text[section_start:stop].strip(), count=1).lstrip()
                 suffix = re.match(r"(?i)^(gauche|droit[e]?)[ \t]*(?:\n|$)", section)
                 if suffix:
                     position_ref += " " + suffix.group(1)
@@ -211,6 +216,8 @@ def parse_workshop_pdf(content: bytes) -> dict:
                 title = article or (section.splitlines()[0] if section else position_ref)
                 accessory = bool(re.search(r"\b(corniere|accessoires?)\b", _fold(title)))
                 position_type = "ACCESSORY" if accessory else "FABRICATION"
+                if accessory:
+                    width, height = None, None
                 if width is None or height is None:
                     position_warnings.append("Dimensions absentes : vérifier s'il s'agit d'un accessoire ; ne pas inventer de mesures.")
                 if accessory:
@@ -257,22 +264,14 @@ def parse_workshop_pdf(content: bytes) -> dict:
                 continue
             index = seen[key]
             positions[index]["warnings"].append(f"Plan annexe associé au repère exact page {page_index + 1}.")
-            # Keep the crop from the actual position page when it already has
-            # a diagram. Otherwise use this exact (including handedness) plan,
-            # clipped below its repère, never the last page of the document.
-            source_page = doc[crops[index]["page"]]
-            source_rect = fitz.Rect(crops[index]["rect"])
-            drawings = source_page.get_drawings()
-            has_drawing = any(_overlap_area(item["rect"], source_rect) > 100 for item in drawings)
-            has_image = any(_overlap_area(item["bbox"], source_rect) > 100 for item in source_page.get_image_info())
-            if not has_drawing and not has_image:
-                page = doc[page_index]
-                pos_offset = next((offset for offset, _ in offsets if re.match(r"(?i)\s*Pos\s*\.", text[offset:])), 0)
-                top = next((y for offset, y in reversed(offsets) if offset <= pos_offset), 0)
-                # Trim commercial/legal footers on the plan as well.
-                footer = re.search(r"(?im)^[ \t]*(?:conditions g[eé]n[eé]rales|CGV|total (?:ht|ttc))\b", text)
-                bottom = next((y for offset, y in offsets if footer and offset >= footer.start()), page.rect.height)
-                crops[index] = {"page": page_index, "rect": [0, max(0, top - 4), page.rect.width, bottom - 2]}
+            # An exact full technical annex is more useful than the commercial
+            # thumbnail. Preserve its header and point of view; never mirror it.
+            page = doc[page_index]
+            pos_offset = next((offset for offset, _ in offsets if re.match(r"(?i)\s*Pos\s*\.", text[offset:])), 0)
+            top = next((y for offset, y in reversed(offsets) if offset <= pos_offset), 0)
+            footer = re.search(r"(?im)^[ \t]*(?:conditions g[eé]n[eé]rales|CGV|total (?:ht|ttc))\b", text)
+            bottom = next((y for offset, y in offsets if footer and offset >= footer.start()), page.rect.height)
+            crops[index] = {"page": page_index, "rect": [0, max(0, top - 4), page.rect.width, bottom - 2]}
         if not positions:
             warnings.append("Aucune position texte reconnue. PDF scanné ou format non reconnu ; aucun dossier ne sera créé automatiquement.")
         if not reference:

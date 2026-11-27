@@ -324,9 +324,52 @@ def test_operator_crop_requires_assignment_and_station(private_storage, monkeypa
         assert exc.value.status_code == 403
 
 
-def test_crop_keeps_actual_position_page_when_it_has_a_drawing():
+def test_crop_prefers_exact_technical_annex_even_when_commercial_page_has_a_drawing():
     with fitz.open(stream=pdf_bytes("F-A 1 Pce\nFenetre PVC\n1200 x 1400 mm", "Pos.F-A\nPlan annexe"), filetype="pdf") as document:
         document[0].draw_rect(fitz.Rect(100, 100, 250, 250), color=(1, 0, 0))
         result = service.parse_workshop_pdf(document.tobytes())
-    assert result["_crops"][0]["page"] == 0
+    assert result["_crops"][0]["page"] == 1
     assert result["positions"][0]["source_page"] == 1
+
+
+def test_explicit_positions_ignore_nested_ventilator_quantity_and_accessory_section_dimensions():
+    result = service.parse_workshop_pdf(pdf_bytes('''Offre PVC99999999-DEMO
+Client : CLIENT SYNTHETIQUE
+KOMMERLING 76
+Position : 1 Quantite : 2 Largeur 1265 mm Hauteur 400 mm
+Article : Fenetre
+Elements supplementaires :
+Aerateur fictif
+1 PIECES Montage Non
+Position : 4 Quantite : 1
+Article : Corniere 100x100mm
+1 LARGEUR POUR POS 1
+'''))
+    assert [p['reference'] for p in result['positions']] == ['1', '4']
+    assert result['positions'][1]['width'] is None and result['positions'][1]['height'] is None
+    assert result['positions'][1]['position_type'] == 'ACCESSORY'
+
+
+def test_wrapped_handed_reference_after_prices_and_annex_quantity_suffix():
+    result = service.parse_workshop_pdf(pdf_bytes('''Commande MMG99999999-DEMO
+Client : CLIENT SYNTHETIQUE
+Aluminium
+BAT B - Etage 1 Pce 2 000,00 2 000,00
+Gauche
+Vue interieure
+chassis 920 mm x 2090 mm
+BAT B - Etage 1 Pce 2 000,00 2 000,00
+Droit
+Vue interieure
+chassis 920 mm x 2090 mm
+''', '''Pos. BAT B - Etage Gauche, Quantité: 1
+Commande: DEMO
+Vue exterieure
+Plan technique fictif
+''', '''Pos. BAT B - Etage Droit, Quantité: 1
+Commande: DEMO
+Vue exterieure
+Plan technique fictif
+'''))
+    assert [p['reference'] for p in result['positions']] == ['BAT B - Etage Gauche', 'BAT B - Etage Droit']
+    assert [crop['page'] for crop in result['_crops']] == [1, 2]

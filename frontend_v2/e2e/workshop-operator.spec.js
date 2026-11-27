@@ -27,7 +27,7 @@ async function session(page, username = 'operator-a', granted = permissions) {
 }
 
 async function mockWorkshop(page, tasks, options = {}) {
-    const state = { tasks: structuredClone(tasks), commands: [], reads: 0, failOnce: options.failOnce, validation: options.validation, sockets: [] };
+    const state = { tasks: structuredClone(tasks), commands: [], reads: 0, failOnce: options.failOnce, validation: options.validation, sockets: [], responses: new Map(), loseAfterCommit: options.loseAfterCommit };
     // Simulate the existing refresh protocol without connecting to a real websocket.
     await page.routeWebSocket(/\/ws\//, socket => { state.sockets.push(socket); if (options.closeSockets) socket.close(); });
     await page.route('**/api/**', async route => {
@@ -46,6 +46,7 @@ async function mockWorkshop(page, tasks, options = {}) {
             if (options.holdMutation) await options.holdMutation;
             if (state.validation) return json(route, { detail: [{ loc: ['body', 'quantity'], msg: 'Quantité supérieure au disponible', type: 'value_error' }] }, 422);
             if (state.failOnce) { state.failOnce = false; return json(route, { detail: 'Connexion interrompue, réessayez.' }, 503); }
+            if (state.responses.has(body.request_id)) return json(route, state.responses.get(body.request_id));
             const task = state.tasks.find(item => item.id === Number(action[1]));
             if (action[2] === 'join') {
                 task.active_operators.push({ username: 'operator-a', responsible: false });
@@ -70,13 +71,20 @@ async function mockWorkshop(page, tasks, options = {}) {
                 task.active_operator = null;
                 task.completed_quantity += body.quantity;
                 task.available_quantity -= body.quantity;
-                task.status = task.completed_quantity === task.quantity ? 'DONE' : 'PAUSED';
+                task.scrap_quantity = (task.scrap_quantity || 0) + (body.scrap_quantity || 0);
+                if (body.scrap_quantity) {
+                    task.last_scrap = { quantity: body.scrap_quantity, reason: body.scrap_reason, by: 'operator-a', at: new Date().toISOString() };
+                    task.issue_notes = `${body.scrap_quantity} rebut(s) : ${body.scrap_reason}`;
+                }
+                task.status = body.scrap_quantity ? 'ISSUE' : task.completed_quantity === task.quantity ? 'DONE' : 'PAUSED';
                 task.active_seconds = 125;
             }
             if (['pause', 'issue', 'complete', 'machine-start'].includes(action[2]) && task.active_operators) {
                 task.active_operators = [];
                 task.operator_times = task.operator_times.map(person => ({ ...person, running: false }));
             }
+            state.responses.set(body.request_id, structuredClone(task));
+            if (state.loseAfterCommit) { state.loseAfterCommit = false; return json(route, { detail: 'Réponse perdue après enregistrement fictif' }, 503); }
             return json(route, task);
         }
         // No legacy stop/stock consumption request is expected from this screen.
@@ -428,4 +436,85 @@ test('la déconnexion arrête polling et reconnexion même après un événement
     await page.clock.runFor(65000);
     expect(state.reads).toBe(reads);
     expect(state.sockets).toHaveLength(sockets);
+});
+
+
+test('alerte chronomètre persistante hors filtre sans arrêt ni quantité automatiques', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a', active_seconds: 8000,
+        timer_monitors: [{ kind: 'operator', username: 'operator-a', due_at: '2020-01-01T00:00:00Z', threshold_seconds: 7200 }],
+    }), makeTask({ id: 102, position_reference: 'POS-TEST-B', station: 'ASSEMBLY', station_name: 'Assemblage' })]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await expect(page.getByRole('alert').filter({ hasText: 'Chronomètre à vérifier' })).toContainText('operator-a');
+    await page.getByRole('combobox', { name: 'Poste', exact: true }).selectOption('ASSEMBLY');
+    await expect(page.getByRole('alert').filter({ hasText: 'Chronomètre à vérifier' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('alert').filter({ hasText: 'Chronomètre à vérifier' })).toBeVisible();
+    expect(state.commands).toHaveLength(0);
+    expect(state.tasks[0].completed_quantity).toBe(0);
+});
+
+test('nouvelle consigne bureau signalée sans effacer le brouillon de quantité', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-11-27T10:00:00Z') });
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a' })], { closeSockets: true });
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
+    await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
+    state.tasks[0].order_notes = 'Consigne changée par le bureau fictif';
+    await page.clock.runFor(16000);
+    await expect(selected(page).getByRole('alert')).toContainText('Consignes modifiées');
+    await expect(selected(page).getByLabel('Quantité terminée maintenant', { exact: false })).toHaveValue('2');
+    await selected(page).getByRole('button', { name: 'Consignes relues' }).click();
+    await expect(selected(page).getByRole('alert')).toHaveCount(0);
+    expect(state.commands).toHaveLength(0);
+});
+
+
+test('réponse perdue après enregistrement : même requête, pièces comptées une seule fois', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a' })], { loseAfterCommit: true });
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
+    await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('Réponse perdue');
+    await page.getByRole('button', { name: 'Réessayer la même action' }).click();
+    await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+    expect(state.commands).toHaveLength(2);
+    expect(state.commands[1]).toEqual(state.commands[0]);
+    expect(state.tasks[0].completed_quantity).toBe(2);
+    await page.reload();
+    await choose(page, 'POS-TEST-A');
+    await expect(selected(page).getByText('Réalisé : 2 / 5 pièces')).toBeVisible();
+});
+
+
+test('clôture qualité : bonnes, rebut motivé et reste séparés sans double déclaration', async ({ page }, testInfo) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a' })]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    const next = selected(page).getByRole('region', { name: 'Prochaine action', exact: true });
+    await next.getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
+    const form = selected(page).getByRole('group', { name: 'Déclaration de production' });
+    await form.getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
+    await form.getByLabel('Rebuts de cette déclaration').fill('1');
+    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true })).toBeDisabled();
+    await form.getByLabel('Motif du rebut').fill('Défaut fictif de soudure');
+    await expect(form).toContainText('3 pièce(s) bonne(s) restant à produire');
+    await page.screenshot({ path: testInfo.outputPath('operator-quality-report.png'), fullPage: true });
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(selected(page).getByText('Le chef d’atelier doit lever ce blocage avant reprise.')).toBeVisible();
+    expect(state.commands).toHaveLength(1);
+    expect(state.commands[0].body).toMatchObject({ quantity: 2, scrap_quantity: 1, scrap_reason: 'Défaut fictif de soudure' });
+    await page.reload();
+    await choose(page, 'POS-TEST-A');
+    await expect(selected(page).getByLabel('Bilan de production')).toContainText('Pièces bonnes');
+    expect(state.tasks[0].completed_quantity).toBe(2);
+    expect(state.tasks[0].scrap_quantity).toBe(1);
+    await expect(selected(page).getByRole('region', { name: 'Prochaine action', exact: true })).toContainText('Attendre le contrôle du chef');
 });

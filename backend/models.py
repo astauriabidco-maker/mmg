@@ -862,6 +862,8 @@ class WorkshopBatch(Base):
     client_name = Column(String, nullable=True)
     source_id = Column(String, nullable=False, unique=True)
     payload_hash = Column(String(64), nullable=False)
+    bureau_control_required = Column(Boolean, nullable=False, default=False, server_default="0")
+    bureau_review = Column(JSON, nullable=True)
     status = Column(String, nullable=False, default="DRAFT")
     priority = Column(Integer, nullable=False, default=0)
     due_date = Column(DateTime, nullable=True)

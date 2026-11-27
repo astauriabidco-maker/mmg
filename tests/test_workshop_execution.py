@@ -603,3 +603,286 @@ def test_http_schema_validation_and_postcommit_notification_failure(db, monkeypa
         assert client.post(endpoint + "/complete", json={"request_id": "http-complete", "quantity": 1}).status_code == 200
         assert client.post(endpoint + "/complete", json={"request_id": "http-complete", "quantity": 1}).status_code == 200
     assert db.get(models.Planning, first["id"]).completed_quantity == 1
+
+
+def test_timer_monitors_use_continuous_individual_time_and_machine_clock(db, monkeypatch):
+    clock = [datetime(2026, 11, 27, 8)]
+    monkeypatch.setattr(workshop, 'utcnow', lambda: clock[0])
+    first = released(db)['positions'][0]['operations'][0]
+    assign(db, first, participant_usernames=['bob'], estimated_minutes=5, autonomous_allowed=True)
+    action(db, first, 'start', 'timer-start')
+    clock[0] += timedelta(minutes=29)
+    action(db, first, 'join', 'timer-join', who=BOB)
+    clock[0] += timedelta(minutes=2)
+    task = workshop.list_tasks(db, ALICE)[0]
+    timers = {t['username']: t for t in task['timer_monitors']}
+    assert timers['alice']['threshold_seconds'] == 1800
+    assert timers['alice']['due_at'] == '2026-11-27T08:30:00Z'
+    assert timers['bob']['due_at'] == '2026-11-27T08:59:00Z'
+    assert task['completed_quantity'] == 0  # Reading an alert never pauses or produces.
+    action(db, first, 'leave', 'timer-leave', who=BOB, reason='Essai fictif')
+    machine = action(db, first, 'machine-start', 'timer-machine', machine_name='FICTIF-01')
+    assert len(machine['timer_monitors']) == 1
+    assert machine['timer_monitors'][0]['kind'] == 'machine'
+    assert machine['timer_monitors'][0]['threshold_seconds'] == 14400
+    clock[0] += timedelta(hours=5)
+    snapshot = workshop.list_tasks(db, ALICE)[0]
+    assert snapshot['active_seconds'] == machine['active_seconds']
+    assert snapshot['machine_seconds'] == 18000
+
+
+@pytest.mark.parametrize('machine', [False, True])
+def test_chief_timer_stop_is_audited_idempotent_and_never_changes_quantity(db, monkeypatch, machine):
+    clock = [datetime(2026, 11, 27, 8)]
+    monkeypatch.setattr(workshop, 'utcnow', lambda: clock[0])
+    first = released(db)['positions'][0]['operations'][0]
+    assign(db, first, participant_usernames=[] if machine else ['bob'], autonomous_allowed=machine)
+    action(db, first, 'start', 'review-start')
+    if machine:
+        action(db, first, 'machine-start', 'review-machine', machine_name='FICTIF-01')
+    else:
+        action(db, first, 'join', 'review-helper', who=BOB)
+    request = {'request_id': 'review-stop', 'reason': 'Chronomètre fictif oublié, vérifié par le chef'}
+    reject(db, lambda: workshop.stop_forgotten_timer(db, first['id'], request, ALICE), 403)
+    reject(db, lambda: workshop.stop_forgotten_timer(db, first['id'], {**request, 'reason': ' '}, ADMIN), 422)
+    clock[0] += timedelta(hours=3)
+    stopped = workshop.stop_forgotten_timer(db, first['id'], request, ADMIN)
+    db.commit()
+    assert stopped['status'] == 'PAUSED' and stopped['completed_quantity'] == 0
+    assert stopped['timer_monitors'] == []
+    assert stopped['machine_seconds'] == (10800 if machine else 0)
+    assert stopped['active_seconds'] == (0 if machine else 21600)
+    assert stopped['timer_review']['by'] == 'bureau'
+    assert stopped['timer_review']['reason'] == request['reason']
+    assert workshop.stop_forgotten_timer(db, first['id'], request, ADMIN) == stopped
+    reject(db, lambda: workshop.stop_forgotten_timer(db, first['id'], {**request, 'reason': 'Autre'}, ADMIN))
+    db.expire_all()
+    assert workshop.list_tasks(db, ALICE)[0]['timer_review'] == stopped['timer_review']
+    assert workshop.list_orders(db, ADMIN)[0]['positions'][0]['operations'][0]['timer_review'] == stopped['timer_review']
+    assert db.query(models.WorkshopSession).filter_by(ended_at=None).count() == 0
+    assert db.query(models.WorkshopMachineCycle).filter_by(ended_at=None).count() == 0
+    reject(db, lambda: action(db, first, 'complete', 'without-resume', quantity=3))
+    action(db, first, 'start', 'after-review')
+    action(db, first, 'complete', 'after-review-count', quantity=3)
+    assert db.query(models.WorkshopEvent).filter_by(action='timer-stop').count() == 1
+
+
+def test_changes_during_work_keep_quantities_crew_and_revision_protection(db):
+    first = released(db)['positions'][0]['operations'][0]
+    assign(db, first)
+    action(db, first, 'start', 'change-start')
+    before = workshop.get_workshop_order(db, db.get(models.Planning, first['id']).order.batch_id, ADMIN)
+    workshop.update_order(db, before['id'], {'expected_revision': before['revision'], 'notes': 'Nouvelle urgence fictive', 'priority': 100}, ADMIN)
+    db.commit()
+    reject(db, lambda: workshop.update_order(db, before['id'], {'expected_revision': before['revision'], 'notes': 'Écriture périmée'}, ADMIN))
+    reject(db, lambda: assign(db, first, 'bob'))
+    current = workshop.list_tasks(db, ALICE)[0]
+    assert current['order_notes'] == 'Nouvelle urgence fictive'
+    assert current['order_priority'] == 100 and current['completed_quantity'] == 0
+    assert current['active_operator'] == 'alice'
+    change = db.query(models.WorkshopEvent).filter_by(action='bureau-update').one()
+    assert change.response['before']['notes'] == 'Note bureau fictive'
+    assert change.response['after']['notes'] == 'Nouvelle urgence fictive'
+    assert change.response['by'] == 'bureau'
+    reject(db, lambda: action(db, first, 'complete', 'scrap-not-good', quantity=-1), 422)
+    action(db, first, 'issue', 'scrap-issue', reason='Rebut fictif : contrôle chef requis, aucune pièce bonne déclarée')
+    assert workshop.list_tasks(db, ALICE)[0]['completed_quantity'] == 0
+
+
+@pytest.mark.parametrize('estimate, expected', [(None, 7200), (0, 7200), (1, 1800), (60, 7200), (999999, 14400)])
+def test_timer_alert_threshold_is_bounded_not_a_production_limit(db, estimate, expected):
+    first = released(db)['positions'][0]['operations'][0]
+    assign(db, first, estimated_minutes=estimate)
+    started = action(db, first, 'start', 'bounded-start')
+    assert started['timer_monitors'][0]['threshold_seconds'] == expected
+    assert started['status'] == 'IN_PROGRESS' and started['completed_quantity'] == 0
+
+
+def test_timer_stop_http_schema_authorization_and_committed_retry(db):
+    first = released(db)['positions'][0]['operations'][0]
+    assign(db, first)
+    action(db, first, 'start', 'http-review-start')
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    identity = [ALICE]
+    app.dependency_overrides[get_current_user] = lambda: identity[0]
+    endpoint = f"/v2/workshop/tasks/{first['id']}/timer-stop"
+    with TestClient(app) as client:
+        request = {'request_id': 'http-review-stop', 'reason': 'Essai fictif'}
+        assert client.post(endpoint, json=request).status_code == 403
+        identity[0] = ADMIN
+        assert client.post(endpoint, json={**request, 'reason': ' '}).status_code == 422
+        assert client.post(endpoint, json={**request, 'ended_at': '2020-01-01'}).status_code == 422
+        first_response = client.post(endpoint, json=request)
+        assert first_response.status_code == 200
+        assert client.post(endpoint, json=request).json() == first_response.json()
+        assert client.post(endpoint, json={**request, 'request_id': 'new-review'}).status_code == 409
+    assert db.get(models.Planning, first['id']).completed_quantity == 0
+
+
+def test_scrap_is_separate_blocks_rework_and_only_good_pieces_flow_downstream(db):
+    first, second = released(db)['positions'][0]['operations']
+    assign(db, first)
+    assign(db, second, 'bob')
+    action(db, first, 'start', 'quality-start')
+    report = action(db, first, 'complete', 'quality-report', quantity=1, scrap_quantity=1, scrap_reason='Défaut fictif de coupe')
+    assert report['status'] == 'ISSUE'
+    assert report['completed_quantity'] == 1 and report['scrap_quantity'] == 1 and report['remaining_quantity'] == 2
+    assert report['active_operators'] == []
+    assert action(db, first, 'complete', 'quality-report', quantity=1, scrap_quantity=1, scrap_reason='Défaut fictif de coupe') == report
+    db.expire_all()
+    task = workshop.list_tasks(db, ALICE)[0]
+    assert task['scrap_quantity'] == 1 and task['last_scrap']['reason'] == 'Défaut fictif de coupe'
+    assert workshop.serialize_task(db, db.get(models.Planning, second['id']))['available_quantity'] == 1
+    reject(db, lambda: action(db, first, 'start', 'quality-premature-rework'))
+    workshop.unblock_task(db, first['id'], {'request_id': 'quality-review', 'reason': 'Chef : défaut contrôlé et remplacement fictif prêt'}, ADMIN)
+    db.commit()
+    action(db, first, 'start', 'quality-rework')
+    done = action(db, first, 'complete', 'quality-good', quantity=2)
+    assert done['completed_quantity'] == 3 and done['scrap_quantity'] == 1 and done['remaining_quantity'] == 0
+    assert done['status'] == 'DONE'
+    assert workshop.list_orders(db, ADMIN)[0]['positions'][0]['operations'][0]['scrap_quantity'] == 1
+    assert db.query(models.StockMove).count() == 0
+
+
+@pytest.mark.parametrize('quantity,scrap,reason,status', [
+    (1, 3, 'Défaut fictif', 409), (0, 1, ' ', 422),
+    (1, -1, 'Défaut fictif', 422), (1, True, 'Défaut fictif', 422),
+    (0, 0, None, 422), (0, 0.5, 'Défaut fictif', 422),
+])
+def test_invalid_quality_report_never_changes_good_scrap_or_session(db, quantity, scrap, reason, status):
+    first = released(db)['positions'][0]['operations'][0]
+    assign(db, first)
+    action(db, first, 'start', 'quality-invalid-start')
+    reject(db, lambda: action(db, first, 'complete', 'quality-invalid', quantity=quantity, scrap_quantity=scrap, scrap_reason=reason), status)
+    current = workshop.list_tasks(db, ALICE)[0]
+    assert current['completed_quantity'] == current['scrap_quantity'] == 0
+    assert current['active_operator'] == 'alice'
+    assert db.query(models.WorkshopEvent).filter_by(action='complete').count() == 0
+
+
+def test_scrap_only_http_report_needs_reason_and_survives_retry(db):
+    first = released(db)['positions'][0]['operations'][0]
+    assign(db, first)
+    action(db, first, 'start', 'quality-http-start')
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: ALICE
+    with TestClient(app) as client:
+        endpoint = f"/v2/workshop/tasks/{first['id']}/complete"
+        report = {'request_id': 'quality-http', 'quantity': 0, 'scrap_quantity': 1}
+        assert client.post(endpoint, json=report).status_code == 422
+        report['scrap_reason'] = 'Défaut fictif'
+        result = client.post(endpoint, json=report)
+        assert result.status_code == 200
+        assert client.post(endpoint, json=report).json() == result.json()
+        assert result.json()['completed_quantity'] == 0 and result.json()['remaining_quantity'] == 3
+        assert result.json()['scrap_quantity'] == 1 and result.json()['status'] == 'ISSUE'
+
+
+def bureau_payload():
+    data = payload(bureau_control_required=True, bureau_source={'positions': {'P1': {'warnings': []}}, 'warnings': []})
+    data['positions'][0].update(system_type='SYSTEME FICTIF', color='BLANC FICTIF')
+    return data
+
+
+def valid_bureau_review():
+    return {'document': {'authorized': True, 'version_checked': True, 'counts_checked': True},
+        'document_resolution': '', 'positions': [{'reference': 'P1',
+            'checks': {key: True for key in ('quantity', 'dimensions', 'configuration', 'visual', 'opening')},
+            'opening': 'Fictif OF droite, vue intérieure', 'technical_document': 'Plan fictif page 1',
+            'accessory_preparation': '', 'resolution': ''}]}
+
+
+def test_bureau_release_requires_explicit_complete_review_and_keeps_proof(db):
+    batch = create(db, bureau_payload())
+    assert batch['bureau_blockers']
+    reject(db, lambda: workshop.release_order(db, batch['id'], ADMIN), 422)
+    reject(db, lambda: workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': valid_bureau_review()}, ALICE), 403)
+    saved = workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': valid_bureau_review()}, ADMIN)
+    db.commit()
+    assert saved['bureau_blockers'] == []
+    assert saved['bureau_review']['by'] == 'bureau'
+    assert db.query(models.WorkshopEvent).filter_by(action='bureau-review').count() == 1
+    reject(db, lambda: workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': valid_bureau_review()}, ADMIN))
+    released_order = workshop.release_order(db, batch['id'], ADMIN)
+    db.commit()
+    assert released_order['status'] == 'TO_ASSIGN'
+    task = released_order['positions'][0]['operations'][0]
+    assign(db, task)
+    assert workshop.list_tasks(db, ALICE)[0]['bureau_spec']['opening'].startswith('Fictif')
+    reject(db, lambda: workshop.review_bureau_order(db, batch['id'], {'expected_revision': released_order['revision'], 'review': valid_bureau_review()}, ADMIN))
+
+
+@pytest.mark.parametrize('missing', ['authorized', 'counts_checked', 'visual', 'opening', 'technical_document'])
+def test_incomplete_review_can_be_saved_but_never_released(db, missing):
+    batch = create(db, bureau_payload())
+    review = valid_bureau_review()
+    if missing in review['document']: review['document'][missing] = False
+    elif missing in review['positions'][0]['checks']: review['positions'][0]['checks'][missing] = False
+    else: review['positions'][0][missing] = ''
+    result = workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': review}, ADMIN)
+    db.commit()
+    assert result['bureau_blockers']
+    reject(db, lambda: workshop.release_order(db, batch['id'], ADMIN), 422)
+    assert db.get(models.WorkshopBatch, batch['id']).status == 'DRAFT'
+
+
+def test_accessory_requires_preparation_not_fake_two_dimensional_section(db):
+    data = bureau_payload()
+    data['positions'][0].update(position_type='ACCESSORY', width=None, height=None)
+    batch = create(db, data)
+    review = valid_bureau_review()
+    review['positions'][0]['checks']['accessories'] = True
+    result = workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': review}, ADMIN)
+    db.commit()
+    assert any('longueurs' in error for error in result['bureau_blockers'])
+    review['positions'][0]['accessory_preparation'] = 'FICTIF : 3 coupes de 500 mm pour 3 ouvrages P1'
+    result = workshop.review_bureau_order(db, batch['id'], {'expected_revision': result['revision'], 'review': review}, ADMIN)
+    db.commit()
+    assert result['bureau_blockers'] == []
+
+
+def test_correction_of_draft_fields_updates_operation_target_without_losing_checks(db):
+    batch = create(db, bureau_payload()); pos = batch['positions'][0]
+    specs = {key: pos.get(key) for key in ('id','quantity','width','height','system_type','color','notes')}
+    specs.update(quantity=4, color='GRIS FICTIF')
+    result = workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': valid_bureau_review(), 'position_specs': [specs]}, ADMIN)
+    db.commit()
+    assert result['positions'][0]['quantity'] == 4
+    assert all(db.get(models.Planning, task['id']).workshop_quantity == 4 for task in result['positions'][0]['operations'])
+    assert result['bureau_blockers'] == []
+
+
+def test_bureau_review_retains_original_and_corrected_specs_and_rejects_outside_ids(db):
+    batch = create(db, bureau_payload()); position = batch['positions'][0]
+    specs = {key: position.get(key) for key in ('id','quantity','width','height','system_type','color','notes')}
+    reject(db, lambda: workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': valid_bureau_review(), 'position_specs': [{**specs, 'id': 999999}]}, ADMIN), 422)
+    result = workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': valid_bureau_review(), 'position_specs': [specs]}, ADMIN)
+    db.commit()
+    specs['notes'] = 'Nouvelle précision fictive'
+    again = workshop.review_bureau_order(db, batch['id'], {'expected_revision': result['revision'], 'review': valid_bureau_review(), 'position_specs': [specs]}, ADMIN)
+    db.commit()
+    event = db.query(models.WorkshopEvent).filter_by(action='bureau-review').order_by(models.WorkshopEvent.id.desc()).first()
+    assert event.response['before']['validated_positions'][0]['notes'] is None
+    assert event.response['after']['validated_positions'][0]['notes'] == 'Nouvelle précision fictive'
+    db.get(models.Order, position['id']).width = 901  # A stale approval cannot cover a different technical dossier.
+    db.commit()
+    reject(db, lambda: workshop.release_order(db, batch['id'], ADMIN), 409)
+
+
+def test_bureau_schema_rejects_forged_attestation_and_extra_source_fields(db):
+    batch = create(db, bureau_payload())
+    app = FastAPI(); app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: ADMIN
+    with TestClient(app) as client:
+        endpoint = f"/v2/workshop/orders/{batch['id']}/bureau-review"
+        review = valid_bureau_review()
+        review['document']['authorized'] = 'true'
+        assert client.post(endpoint, json={'expected_revision': batch['revision'], 'review': review}).status_code == 422
+        review['document']['authorized'] = True
+        review['by'] = 'faux-validateur'
+        assert client.post(endpoint, json={'expected_revision': batch['revision'], 'review': review}).status_code == 422

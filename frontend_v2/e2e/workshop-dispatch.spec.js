@@ -53,11 +53,32 @@ async function mockWorkshop(page, options = {}) {
             state.visualHeaders = request.headers();
             return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64') });
         }
+        if (path === '/v2/workshop/orders/901/bureau-review' && request.method() === 'POST') {
+            const body = request.postDataJSON(); state.writes.push({ path, body });
+            const order = state.orders[0];
+            if (body.expected_revision !== order.revision) return json({ detail: 'Révision périmée' }, 409);
+            order.bureau_review = { review: body.review, by: 'chef-synthetique', at: new Date().toISOString() };
+            order.bureau_blockers = Object.values(body.review.document).every(Boolean) && body.review.positions.every(row =>
+                row.checks.quantity && row.checks.configuration && (row.checks.accessories ? row.accessory_preparation : row.checks.visual && row.checks.dimensions && row.checks.opening && row.opening && row.technical_document)) ? [] : ['Contrôles incomplets'];
+            order.revision++;
+            return json(order);
+        }
+        if (path === '/v2/workshop/orders/901/release') {
+            state.writes.push({ path });
+            if (state.orders[0].bureau_blockers?.length) return json({ detail: 'Contrôle bureau incomplet' }, 422);
+            state.orders[0].status = 'TO_ASSIGN'; return json(state.orders[0]);
+        }
         if (path === '/v2/workshop/tasks/921/assign' && request.method() === 'PATCH') {
             const body = request.postDataJSON(); state.writes.push({ path, body });
             Object.assign(state.orders[0].positions[0].operations[0], body);
             state.orders[0].revision++;
             return json(state.orders[0].positions[0].operations[0]);
+        }
+        if (path === '/v2/workshop/tasks/921/timer-stop' && request.method() === 'POST') {
+            const body = request.postDataJSON(); state.writes.push({ path, body });
+            const operation = state.orders[0].positions[0].operations[0];
+            Object.assign(operation, { status: 'PAUSED', timer_monitors: [], timer_review: { by: 'chef-synthetique', at: new Date().toISOString(), reason: body.reason } });
+            return json(operation);
         }
         if (path === '/v2/workshop/tasks/921/unblock' && request.method() === 'POST') {
             const body = request.postDataJSON(); state.writes.push({ path, body });
@@ -269,4 +290,75 @@ test('erreur de levée affichée, contexte conservé et même request_id au nouv
     await expect(page.getByText('Blocage levé. La reprise reste une action opérateur.', { exact: true })).toBeVisible();
     expect(state.writes).toHaveLength(2);
     expect(state.writes[1].body.request_id).toBe(state.writes[0].body.request_id);
+});
+
+
+test('le chef voit une session longue et peut arrêter avec motif sans toucher aux pièces', async ({ page }) => {
+    const orders = makeOrders();
+    Object.assign(orders[0].positions[0].operations[0], {
+        status: 'IN_PROGRESS', active_operator: 'synthetic-cut',
+        timer_monitors: [{ kind: 'operator', username: 'synthetic-cut', due_at: '2020-01-01T00:00:00Z', threshold_seconds: 7200 }],
+    });
+    const state = await mockWorkshop(page, { orders });
+    await expect(page.getByRole('alert').filter({ hasText: 'Chronomètre à vérifier' })).toBeVisible();
+    await page.getByRole('button', { name: 'Vérifier et arrêter le chronomètre' }).click();
+    const form = page.getByRole('form', { name: 'Arrêt justifié du chronomètre' });
+    await expect(form.getByRole('button', { name: 'Confirmer l’arrêt justifié' })).toBeDisabled();
+    await form.getByLabel('Motif de vérification').fill('Oubli fictif contrôlé par le chef');
+    await form.getByRole('button', { name: 'Confirmer l’arrêt justifié' }).click();
+    await expect(page.getByLabel('Dernière vérification du chronomètre')).toContainText('Oubli fictif contrôlé par le chef');
+    expect(state.orders[0].positions[0].operations[0].completed_quantity).toBe(3);
+    expect(state.writes.filter(write => write.path.endsWith('/timer-stop'))).toHaveLength(1);
+    await page.reload();
+    await expect(page.getByLabel('Dernière vérification du chronomètre')).toContainText('Temps conservés');
+    await expect(page.getByText('Chronomètre à vérifier', { exact: true })).toHaveCount(0);
+});
+
+
+test('grand écran chef : retard, blocage, machine et retour au dossier', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const orders = makeOrders();
+    orders[0].due_date = '2020-01-01';
+    orders[0].status = 'IN_PROGRESS';
+    const operation = orders[0].positions[0].operations[0];
+    Object.assign(operation, { status: 'ISSUE', issue_notes: 'Défaut fictif à contrôler', available_quantity: 5 });
+    orders[0].positions[0].operations.push({ ...operation, id: 922, station: 'FIT', station_name: 'Assemblage', status: 'IN_PROGRESS', machine_running: true, machine_name: 'SYN-MACHINE', machine_operator: 'synthetic-fit', machine_seconds: 120, issue_notes: null });
+    await mockWorkshop(page, { orders });
+    const board = page.getByRole('region', { name: 'Pilotage atelier en direct', exact: true });
+    await board.getByRole('button', { name: 'Vue grand écran' }).click();
+    await expect(board.getByRole('button', { name: 'Quitter le grand écran' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(board.getByRole('region', { name: 'Retards à traiter' })).toContainText('AT-SYN-901');
+    await expect(board.getByRole('region', { name: 'Blocages à lever' })).toContainText('Défaut fictif à contrôler');
+    await expect(board.getByRole('region', { name: 'Machines autonomes' })).toContainText('SYN-MACHINE');
+    await page.screenshot({ path: testInfo.outputPath('workshop-large-screen.png'), fullPage: true });
+    await page.keyboard.press('Escape');
+    await expect(board.getByRole('button', { name: 'Vue grand écran' })).toBeVisible();
+    await board.getByRole('region', { name: 'Blocages à lever' }).getByRole('button').click();
+    await expect(page.getByLabel('Rechercher', { exact: true })).toHaveValue('AT-SYN-901');
+    await expect(page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true })).toBeVisible();
+});
+
+
+test('contrôle bureau : brouillon conservé et transmission bloquée avant validation de chaque position', async ({ page }) => {
+    const orders = makeOrders();
+    orders[0].status = 'DRAFT'; orders[0].bureau_control_required = true;
+    orders[0].positions = [orders[0].positions[0]];
+    orders[0].bureau_blockers = ['Contrôles incomplets'];
+    const state = await mockWorkshop(page, { orders });
+    await page.getByRole('button', { name: 'Contrôle bureau (1 blocage(s))' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Contrôle bureau AT-SYN-901' });
+    await expect(dialog.getByRole('button', { name: 'Valider et transmettre à l’atelier' })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Enregistrer les contrôles' }).click();
+    await expect(dialog).toContainText('point(s) bloquant(s)');
+    expect(state.writes.some(write => write.path.endsWith('/release'))).toBe(false);
+    const group = dialog.getByRole('group', { name: /Contrôle bureau/ });
+    for (const checkbox of await group.getByRole('checkbox').all()) await checkbox.check();
+    await group.getByLabel('Ouverture et vue de référence').fill('Fictif extérieur DIN G, vue extérieure');
+    await group.getByLabel('Plan ou document technique vérifié').fill('Plan fictif page 1');
+    await dialog.getByRole('button', { name: 'Enregistrer les contrôles' }).click();
+    await expect(dialog.getByRole('button', { name: 'Valider et transmettre à l’atelier' })).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Valider et transmettre à l’atelier' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(state.orders[0].status).toBe('TO_ASSIGN');
+    expect(state.writes.filter(write => write.path.endsWith('/release'))).toHaveLength(1);
 });

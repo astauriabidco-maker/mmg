@@ -6,6 +6,9 @@ import { useAuth } from '../context/AuthContext';
 import { userHasPermission } from '../utils/roleNavigation';
 import WorkshopPositionCard, { workshopStatusLabel } from '../components/WorkshopPositionCard';
 import WorkshopImportDialog from '../components/WorkshopImportDialog';
+import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
+import WorkshopOverview from '../components/WorkshopOverview';
+import WorkshopBureauDialog from '../components/WorkshopBureauDialog';
 
 const inputClass = 'w-full rounded-lg border border-slate-300 bg-white p-2 text-sm disabled:bg-slate-100';
 const buttonClass = 'rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -85,11 +88,51 @@ function UnblockForm({ operation, canUnblock, onSaved }) {
         {notice && <div role="status" className="space-y-1 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><p className="font-semibold">Blocage levé. La reprise reste une action opérateur.</p>{notice.previous && <p className="whitespace-pre-wrap break-words">Incident précédent : {notice.previous}</p>}<p className="whitespace-pre-wrap break-words">Motif de levée : {notice.reason}</p></div>}
         {blocked && canUnblock && !open && <button type="button" className={buttonClass} disabled={mutation.isPending} onClick={() => { mutation.reset(); setOpen(true); }}>Lever le blocage</button>}
         {blocked && canUnblock && open && <form aria-label={`Levée du blocage ${operation.station_name || operation.station}`} className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3" onSubmit={submit}>
-            <p className="text-sm text-amber-950">La levée ne démarre pas l’opération. Le motif documente la résolution de l’incident.</p>
+            <p className="text-sm text-amber-950">La levée ne démarre pas l’opération. Vérifiez le défaut, les pièces à refaire et leur disponibilité avant d’autoriser la reprise. Le motif documente cette décision.</p>
             <label className="block text-sm font-semibold">Motif de levée du blocage<textarea className={inputClass} required maxLength={4000} rows={3} value={reason} disabled={mutation.isPending} onChange={event => { setReason(event.target.value); mutation.reset(); }} /></label>
             <ErrorMessage error={mutation.error} />
             <div className="flex flex-wrap gap-2"><button className={buttonClass} disabled={!reason.trim() || mutation.isPending}>{mutation.isPending ? 'Levée en cours…' : 'Confirmer la levée du blocage'}</button><button type="button" className={buttonClass} disabled={mutation.isPending} onClick={() => setOpen(false)}>Annuler</button></div>
         </form>}
+    </div>;
+}
+
+function TimerReviewForm({ operation, canReview, onSaved }) {
+    const [open, setOpen] = useState(false);
+    const [reason, setReason] = useState('');
+    const request = useRef(null);
+    const busy = useRef(false);
+    const [uncertain, setUncertain] = useState(false);
+    const mutation = useMutation({
+        mutationFn: async body => {
+            try { return await api.post(`/v2/workshop/tasks/${encodeURIComponent(operation.id)}/timer-stop`, body); }
+            finally { busy.current = false; }
+        },
+        onError: error => {
+            const status = error?.response?.status;
+            const definitive = status >= 400 && status < 500 && ![408, 429].includes(status);
+            setUncertain(!definitive);
+            if (definitive) request.current = null;
+        },
+        onSuccess: async () => { request.current = null; setUncertain(false); setOpen(false); setReason(''); await onSaved(); },
+    });
+    return <div>
+        <WorkshopTimerAlerts task={operation} />
+        {canReview && Boolean(operation.timer_monitors?.length) && <>
+            {!open ? <button className={buttonClass} onClick={() => setOpen(true)}>Vérifier et arrêter le chronomètre</button> :
+                <form aria-label="Arrêt justifié du chronomètre" onSubmit={event => {
+                    event.preventDefault();
+                    if (!reason.trim() || mutation.isPending || busy.current) return;
+                    busy.current = true;
+                    if (!request.current || request.current.reason !== reason.trim()) request.current = { reason: reason.trim(), request_id: crypto.randomUUID() };
+                    mutation.mutate(request.current);
+                }} className="my-3 space-y-3 rounded-xl border p-3">
+                    <p className="text-sm">Cet arrêt enregistre l’heure actuelle et arrête tous les participants ou le cycle machine. Les temps déjà enregistrés et les quantités restent conservés.</p>
+                    <label className="block">Motif de vérification<textarea required maxLength={4000} className={inputClass} value={reason} disabled={mutation.isPending || uncertain} onChange={event => setReason(event.target.value)} /></label>
+                    <ErrorMessage error={mutation.error} />
+                    <button className={buttonClass} disabled={mutation.isPending || !reason.trim()}>Confirmer l’arrêt justifié</button>
+                    <button type="button" className={buttonClass} disabled={mutation.isPending || uncertain} onClick={() => setOpen(false)}>Annuler</button>
+                </form>}
+        </>}
     </div>;
 }
 
@@ -130,11 +173,13 @@ export default function WorkshopDispatchPage() {
     const [status, setStatus] = useState('ALL');
     const [selected, setSelected] = useState(null);
     const [importOpen, setImportOpen] = useState(false);
+    const [bureauOrder, setBureauOrder] = useState(null);
     const ordersQuery = useQuery({ queryKey: ['workshop-orders'], queryFn: async () => (await api.get('/v2/workshop/orders')).data, enabled: canView, refetchInterval: 5000, retry: 1 });
     const resourcesQuery = useQuery({ queryKey: ['workshop-resources'], queryFn: async () => (await api.get('/v2/workshop/resources')).data, enabled: canView, refetchInterval: 30000, retry: 1 });
     const refresh = () => Promise.all([
         client.invalidateQueries({ queryKey: ['workshop-orders'] }),
         client.invalidateQueries({ queryKey: ['workshop-tasks'] }),
+        client.invalidateQueries({ queryKey: ['workshop'] }),
     ]);
     const release = useMutation({ mutationFn: id => api.post(`/v2/workshop/orders/${encodeURIComponent(id)}/release`), onSuccess: refresh });
     if (!canView) return <p role="alert" className="p-6 text-slate-700">L’accès aux dossiers atelier nécessite PROD_VIEW ou SALES_EDIT.</p>;
@@ -146,9 +191,6 @@ export default function WorkshopDispatchPage() {
         { title: 'À répartir', description: 'Dossiers validés par le bureau.', items: filtered.filter(order => order.status === 'TO_ASSIGN') },
         { title: 'En atelier et historique', description: 'Suivi des dossiers affectés, en cours et terminés.', items: filtered.filter(order => !['DRAFT', 'TO_ASSIGN'].includes(order.status)) },
     ];
-    const allOperations = orders.flatMap(order => (order.positions || []).flatMap(position => position.operations || []));
-    const stations = [...new Set(allOperations.map(operation => operation.station))];
-    const stationResources = resourcesQuery.data?.stations || [];
     return <section aria-labelledby="workshop-dispatch-title" className="min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8">
         <header className="flex flex-wrap items-start justify-between gap-4">
             <div><p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Atelier · Répartition</p><h2 id="workshop-dispatch-title" className="mt-1 text-2xl font-bold">Répartition des commandes</h2><p className="mt-2 text-sm text-slate-600">Du dossier validé aux postes de fabrication.</p></div>
@@ -159,15 +201,10 @@ export default function WorkshopDispatchPage() {
         {ordersQuery.isError && <button className={buttonClass} onClick={() => ordersQuery.refetch()}>Réessayer les commandes</button>}
         {resourcesQuery.isPending && <p role="status" className="text-sm text-slate-500">Chargement des postes et des opérateurs habilités…</p>}
         {resourcesQuery.isError && <div className="space-y-2"><p role="alert" className="text-sm text-amber-800">Ressources indisponibles : les affectations sont suspendues.</p><button className={buttonClass} onClick={() => resourcesQuery.refetch()}>Réessayer les ressources</button></div>}
-        <section aria-label="Charge par poste" className="rounded-2xl border border-slate-200 bg-white p-5">
-            <h2 className="font-bold">Charge par poste</h2><p className="mt-1 text-xs text-slate-500">Tous les dossiers reçus. Estimations totales saisies ; quantités réalisées par opération. Aucun temps restant déduit.</p>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">{stations.map(station => {
-                const operations = allOperations.filter(operation => operation.station === station && !['CANCELLED', 'DONE', 'COMPLETED'].includes(operation.status));
-                const estimated = operations.filter(operation => operation.estimated_minutes != null);
-                const minutes = estimated.reduce((sum, operation) => sum + Number(operation.estimated_minutes), 0);
-                return <div key={station} className="rounded-xl bg-slate-50 p-3"><h3 className="text-sm font-bold">{stationResources.find(resource => resource.code === station)?.display_name || station}</h3><p className="mt-1 text-sm">{operations.length} opération(s) ouverte(s)</p><p className="text-sm text-slate-600">{estimated.length ? `${Math.round(minutes)} min estimées au total` : 'Estimation non renseignée'}{estimated.length < operations.length && estimated.length > 0 ? ' (partielle)' : ''}</p></div>;
-            })}</div>{!stations.length && <p className="mt-3 text-sm text-slate-500">Aucune opération reçue.</p>}
-        </section>
+        <WorkshopOverview orders={orders} stale={ordersQuery.isError} onReveal={order => {
+            setSearch(order.reference); setStatus('ALL');
+            window.requestAnimationFrame(() => document.getElementById(`workshop-order-${order.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+        }} />
         <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-[1fr_240px]">
             <label className="text-sm font-semibold"><span className="mb-1 flex items-center gap-2"><Search size={16} />Rechercher</span><input type="search" className={inputClass} value={search} onChange={event => setSearch(event.target.value)} placeholder="Référence, client, position, matière…" /></label>
             <label className="text-sm font-semibold">État<select aria-label="État" className={`${inputClass} mt-1`} value={status} onChange={event => setStatus(event.target.value)}><option value="ALL">Tous les états</option>{[...new Set(['DRAFT', 'TO_ASSIGN', ...orders.map(order => order.status)])].filter(Boolean).map(value => <option key={value} value={value}>{workshopStatusLabel(value)}</option>)}</select></label>
@@ -176,20 +213,22 @@ export default function WorkshopDispatchPage() {
         {!ordersQuery.isPending && !ordersQuery.isError && filtered.length === 0 && <p role="status" className="rounded-2xl bg-white p-8 text-center text-slate-500">{orders.length ? 'Aucun dossier ne correspond aux filtres.' : 'Aucune commande atelier reçue pour le moment.'}</p>}
         {groups.map(group => <section key={group.title} aria-label={group.title} className="space-y-4">
             <div><h2 className="text-xl font-bold">{group.title} <span className="text-sm text-slate-500">({group.items.length})</span></h2><p className="text-sm text-slate-500">{group.description}</p></div>
-            {group.items.map(order => <article key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
+            {group.items.map(order => <article id={`workshop-order-${order.id}`} key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
                 <div className="flex flex-wrap justify-between gap-4"><div><h3 className="text-lg font-bold">{order.reference}</h3><p className="text-sm text-slate-600">{order.client_name}</p><div className="mt-2 flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-indigo-50 px-3 py-1 text-indigo-800">{workshopStatusLabel(order.status)}</span><span className="rounded-full bg-amber-50 px-3 py-1 text-amber-900">Priorité : {priorityLabel(order.priority)}</span><span className="px-1 py-1">Date attendue : {order.due_date?.slice(0, 10) || 'Non renseignée'}</span></div></div>
-                    <div className="flex flex-wrap items-start gap-2"><button className={buttonClass} onClick={() => setSelected(order)}>Notes bureau et révision</button>{order.status === 'DRAFT' && canEdit && <button className={buttonClass} disabled={release.isPending || !order.positions?.length} onClick={() => release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : 'Valider et mettre à répartir'}</button>}</div>
+                    <div className="flex flex-wrap items-start gap-2"><button className={buttonClass} onClick={() => setSelected(order)}>Notes bureau et révision</button>{order.status === 'DRAFT' && canEdit && <button className={buttonClass} disabled={release.isPending || !order.positions?.length} onClick={() => order.bureau_control_required ? setBureauOrder(order) : release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : order.bureau_control_required ? `Contrôle bureau (${order.bureau_blockers?.length || 0} blocage(s))` : 'Valider et mettre à répartir'}</button>}</div>
                 </div>
                 {release.variables === order.id && <div className="mt-3"><ErrorMessage error={release.error} /></div>}
                 {order.notes && <p className="mt-4 whitespace-pre-wrap break-words rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Bureau : {order.notes}</p>}
                 <div className="mt-4 grid items-start gap-4 2xl:grid-cols-2">{(order.positions || []).map(position => <WorkshopPositionCard key={position.id} position={position} renderOperation={operation => <>
                     <AssignmentForm operation={operation} resources={resourcesQuery.data} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
+                    <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user, 'PROD_EDIT')} onSaved={refresh} />
                     <UnblockForm operation={operation} canUnblock={canUnblock} onSaved={refresh} />
                 </>} />)}</div>
                 {!order.positions?.length && <p className="mt-4 text-sm text-slate-500">Aucune position reçue. Le bureau doit compléter le dossier.</p>}
             </article>)}
         </section>)}
         {selected && <OrderDialog key={selected.id} order={selected} canEdit={canEdit} onClose={() => setSelected(null)} onSaved={refresh} />}
+        {bureauOrder && <WorkshopBureauDialog key={bureauOrder.id} order={bureauOrder} onClose={() => setBureauOrder(null)} onSaved={refresh} />}
         {importOpen && <WorkshopImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={() => { setImportOpen(false); refresh(); }} />}
     </section>;
 }

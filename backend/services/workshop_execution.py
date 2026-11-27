@@ -7,7 +7,7 @@ only the public import helper commits, so import confirmations are atomic.
 import hashlib
 import json
 import math
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -18,6 +18,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from .. import models as m
 from ..core.security import roles_have_permission
 from ..core.time import utcnow
+from .workshop_bureau import bureau_blockers, technical_snapshot
 
 
 def fail(detail, status=409):
@@ -114,11 +115,20 @@ def _load_execution_snapshot(db, position_ids):
     by_machine_task = {}
     for cycle in cycles:
         by_machine_task.setdefault(cycle.task_id, []).append(cycle)
+    reviews = db.query(m.WorkshopEvent).filter(
+        m.WorkshopEvent.task_id.in_([task.id for task in tasks]),
+        m.WorkshopEvent.action.in_(["timer-stop", "complete"])).order_by(m.WorkshopEvent.id).all()
+    scraps = {}
+    for event in reviews:
+        if event.action == "complete" and event.response.get("scrap_report"):
+            scraps.setdefault(event.task_id, []).append(event.response["scrap_report"])
     stations = db.query(m.Station).filter(m.Station.code.in_({task.station for task in tasks})).all()
     users = db.query(m.User.id, m.User.username).filter(m.User.id.in_(
         {session.user_id for session in sessions} | {cycle.user_id for cycle in cycles} |
         {member.user_id for task in tasks for member in task.workshop_members})).all()
     return {
+        "scrap_reports": scraps,
+        "timer_reviews": {event.task_id: event.response["timer_review"] for event in reviews if event.action == "timer-stop"},
         "operations": by_position,
         "sessions": by_task,
         "machine_cycles": by_machine_task,
@@ -182,7 +192,30 @@ def serialize_task(db, task, now=None, snapshot=None):
     state = ("block" if batch.status == "DRAFT" or status == "ISSUE" or
              (not available and status != "DONE") else
              "partial" if 0 < task.completed_quantity < task.order.quantity else "ready")
+    # Continuous wall-clock presence, never cumulative person-time: helpers have
+    # their own start. Alerts do not silently alter recorded work or quantities.
+    estimate = float(task.estimated_minutes or 0)
+    human_limit = min(14400, max(1800, int(estimate * 120))) if estimate > 0 else 7200
+    monitors = [{"kind": "operator", "username": username(s.user_id),
+                 "started_at": iso(s.started_at),
+                 "due_at": iso(s.started_at + timedelta(seconds=human_limit)),
+                 "threshold_seconds": human_limit} for s in sessions if s.ended_at is None]
+    if machine:
+        monitors.append({"kind": "machine", "username": machine_operator,
+                         "machine_name": machine.machine_key, "started_at": iso(machine.started_at),
+                         "due_at": iso(machine.started_at + timedelta(hours=4)), "threshold_seconds": 14400})
+    if snapshot is not None:
+        review = snapshot["timer_reviews"].get(task.id)
+    else:
+        event = db.query(m.WorkshopEvent).filter_by(task_id=task.id, action="timer-stop").order_by(m.WorkshopEvent.id.desc()).first()
+        review = event.response.get("timer_review") if event else None
+    reports = (snapshot["scrap_reports"].get(task.id, []) if snapshot is not None else
+        [event.response["scrap_report"] for event in db.query(m.WorkshopEvent).filter_by(task_id=task.id, action="complete").order_by(m.WorkshopEvent.id).all() if event.response.get("scrap_report")])
     return {"id": task.id, "station": task.station,
+            "scrap_quantity": sum(report["quantity"] for report in reports),
+            "last_scrap": reports[-1] if reports else None,
+            "remaining_quantity": max(0, task.order.quantity - task.completed_quantity),
+            "timer_monitors": monitors, "timer_review": review,
             "station_name": station.display_name if station else task.station,
             "status": status, "assigned_to": task.assigned_to, "team": task.team,
             "priority": task.priority, "quantity": task.order.quantity,
@@ -203,6 +236,12 @@ def serialize_task(db, task, now=None, snapshot=None):
             "server_time": iso(now)}
 
 
+def bureau_position_spec(batch, reference):
+    review = (batch.bureau_review or {}).get("review") or {}
+    row = next((row for row in review.get("positions", []) if row["reference"] == reference), {})
+    return {key: row.get(key, "") for key in ("opening", "technical_document", "accessory_preparation", "resolution")}
+
+
 def serialize_workshop_order(db, batch, snapshot=None):
     now = utcnow()
     if snapshot is None:
@@ -210,6 +249,7 @@ def serialize_workshop_order(db, batch, snapshot=None):
     positions = []
     for p in sorted(batch.positions, key=lambda p: p.id):
         positions.append({"id": p.id, "reference": p.position_reference,
+            "bureau_spec": bureau_position_spec(batch, p.position_reference),
             "position_type": p.position_type or "FABRICATION",
             "description": p.description, "quantity": p.quantity,
             "width": p.width, "height": p.height, "material": value(p.material),
@@ -217,7 +257,10 @@ def serialize_workshop_order(db, batch, snapshot=None):
             "source_page": p.source_page, "notes": p.notes,
             "operations": [serialize_task(db, task, now, snapshot) for task in operations(db, p.id, snapshot)]})
     tasks = [t for p in positions for t in p["operations"]]
-    return {"id": batch.id, "reference": batch.reference, "client_name": batch.client_name,
+    return {"id": batch.id, "source_id": batch.source_id, "reference": batch.reference, "client_name": batch.client_name,
+            "bureau_control_required": bool(batch.bureau_control_required),
+            "bureau_review": batch.bureau_review,
+            "bureau_blockers": bureau_blockers(batch.reference, batch.client_name, positions, batch.bureau_review) if batch.bureau_control_required else [],
             "status": batch.status, "priority": batch.priority, "due_date": iso(batch.due_date),
             "notes": batch.notes, "revision": batch.revision, "positions": positions,
             "created_at": iso(batch.created_at), "created_by": batch.created_by,
@@ -268,6 +311,7 @@ def list_tasks(db, current_user, mine=True):
         result.append({**serialize_task(db, task, now, snapshot), "order_id": p.batch_id,
             "order_reference": p.workshop_batch.reference, "position_id": p.id,
             "position_reference": p.position_reference, "description": p.description,
+            "bureau_spec": bureau_position_spec(p.workshop_batch, p.position_reference),
             "width": p.width, "height": p.height, "material": value(p.material),
             "color": p.color, "visual_url": p.visual_url, "notes": p.notes,
             "system_type": p.system_type, "source_page": p.source_page,
@@ -371,7 +415,10 @@ def create_workshop_order(db, payload, current_user):
     batch = m.WorkshopBatch(reference=reference, client_name=payload.get("client_name"),
         source_id=source, payload_hash=fingerprint, status="DRAFT", priority=priority,
         notes=payload.get("notes"), due_date=parse_date(payload.get("due_date")),
-        revision=1, created_by=user.username, updated_by=user.username)
+        revision=1, created_by=user.username, updated_by=user.username,
+        bureau_control_required=payload.get("bureau_control_required", False),
+        bureau_review={"source": payload.get("bureau_source", {}), "review": payload.get("bureau_review"),
+                       "by": user.username, "at": iso(utcnow())} if payload.get("bureau_control_required") else None)
     db.add(batch)
     try:
         db.flush()
@@ -389,6 +436,13 @@ def create_workshop_order(db, payload, current_user):
                     workshop_sequence=index, priority=priority, completed_quantity=0,
                     workshop_quantity=position.quantity,
                     status=m.PlanningStatus.PENDING))
+        if batch.bureau_control_required:
+            db.flush()
+            envelope = dict(batch.bureau_review)
+            checked_positions = serialize_workshop_order(db, batch)["positions"]
+            envelope["snapshot"] = technical_snapshot(checked_positions)
+            envelope["validated_positions"] = [{key: p.get(key) for key in ("reference", "quantity", "width", "height", "material", "position_type", "system_type", "color", "notes", "visual_url")} for p in checked_positions]
+            batch.bureau_review = envelope
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -403,11 +457,23 @@ def update_order(db, batch_id, payload, current_user):
     user = actor(db, current_user)
     require(db, user, "PROD_EDIT", "planning:assign", "SALES_EDIT")
     batch = batch_by_id(db, batch_id, lock=True)
+    before = {"revision": batch.revision, "priority": batch.priority,
+              "notes": batch.notes, "due_date": iso(batch.due_date)}
     touch(db, batch, payload["expected_revision"], username=user.username)
     for key in ("priority", "notes", "due_date"):
         if key in payload:
             setattr(batch, key, parse_date(payload[key]) if key == "due_date" else payload[key])
     db.flush()
+    # Preserve the previous bureau instructions even once operators have started.
+    first = next(iter(batch.positions), None)
+    task = next(iter(operations(db, first.id)), None) if first else None
+    if task:
+        db.add(m.WorkshopEvent(request_id="bureau-" + uuid4().hex,
+            task_id=task.id, user_id=user.id, action="bureau-update", payload_hash=digest(payload),
+            response={"before": before, "after": {"revision": batch.revision,
+                "priority": batch.priority, "notes": batch.notes, "due_date": iso(batch.due_date)},
+                "by": user.username, "at": iso(batch.updated_at)}))
+        db.flush()
     return serialize_workshop_order(db, batch)
 
 
@@ -416,6 +482,13 @@ def release_order(db, batch_id, current_user):
     require(db, user, "PROD_EDIT", "SALES_EDIT")
     batch = batch_by_id(db, batch_id, lock=True)
     if batch.status == "DRAFT":
+        if batch.bureau_control_required:
+            serialized = serialize_workshop_order(db, batch)
+            blockers = serialized["bureau_blockers"]
+            if blockers:
+                fail("Contrôle bureau incomplet : " + " ; ".join(blockers), 422)
+            if batch.bureau_review.get("snapshot") != technical_snapshot(serialized["positions"]):
+                fail("Dossier technique modifié depuis le contrôle bureau : nouvelle validation requise", 409)
         for p in batch.positions:
             if (p.position_type or "FABRICATION") == "FABRICATION" and (
                 not p.width or not p.height or p.width <= 0 or p.height <= 0
@@ -596,13 +669,20 @@ def execute_task(db, task_id, action, payload, current_user):
                 started_at=now, total_seconds=0))
             # The operator session closes below, but the task keeps running autonomously.
         elif action == "complete":
-            quantity = payload.get("quantity")
-            if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
-                fail("Quantité entière strictement positive requise", 422)
-            if quantity > available_quantity(db, task):
-                fail("Quantité supérieure à la quantité disponible")
+            quantity, scrap = payload.get("quantity"), payload.get("scrap_quantity", 0)
+            if any(isinstance(n, bool) or not isinstance(n, int) or n < 0 for n in (quantity, scrap)) or quantity + scrap <= 0:
+                fail("Pièces bonnes et rebuts : entiers positifs ou nuls, au moins une pièce déclarée", 422)
+            if quantity + scrap > available_quantity(db, task):
+                fail("Pièces bonnes et rebuts supérieurs à la quantité disponible")
+            if scrap:
+                reason = payload.get("scrap_reason")
+                if not isinstance(reason, str) or not reason.strip() or len(reason) > 4000:
+                    fail("Motif de rebut requis", 422)
+                reason = reason.strip()
+                task.issue_notes = f"{scrap} rebut(s) déclaré(s) par {user.username} : {reason}. Contrôle chef requis avant reprise."
             task.completed_quantity += quantity
-            task.status = m.PlanningStatus.DONE if task.completed_quantity == task.order.quantity else m.PlanningStatus.PAUSED
+            task.status = (m.PlanningStatus.ISSUE if scrap else
+                m.PlanningStatus.DONE if task.completed_quantity == task.order.quantity else m.PlanningStatus.PAUSED)
         else:
             task.status = m.PlanningStatus.ISSUE if action == "issue" else m.PlanningStatus.PAUSED
             if action == "issue":
@@ -614,6 +694,12 @@ def execute_task(db, task_id, action, payload, current_user):
     if all_tasks and all(value(t.status) == "DONE" for t in all_tasks):
         batch.status = "DONE"
     response = serialize_task(db, task, now)
+    if action == "complete" and payload.get("scrap_quantity", 0):
+        report = {"quantity": payload["scrap_quantity"], "reason": payload["scrap_reason"].strip(),
+                  "by": user.username, "at": iso(now)}
+        response["scrap_report"] = report
+        response["last_scrap"] = report
+        response["scrap_quantity"] += report["quantity"]
     db.add(m.WorkshopEvent(request_id=request_id, task_id=task.id, user_id=user.id,
         action=action, payload_hash=fingerprint, response=response))
     db.flush()
@@ -647,3 +733,86 @@ def unblock_task(db, task_id, payload, current_user):
         action="unblock", payload_hash=fingerprint, response=response))
     db.flush()
     return response
+
+
+def stop_forgotten_timer(db, task_id, payload, current_user):
+    """Chief stops recording now; never retroactively deletes time or counts pieces."""
+    user = actor(db, current_user)
+    require(db, user, "PROD_EDIT", "planning:assign")
+    task, batch = locked_task(db, task_id)
+    request_id, reason = payload.get("request_id"), payload.get("reason")
+    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
+        fail("request_id requis", 422)
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 4000:
+        fail("Motif de vérification requis", 422)
+    fingerprint = digest({"action": "timer-stop", "task_id": task_id, "user_id": user.id, "payload": payload})
+    existing = db.query(m.WorkshopEvent).filter_by(request_id=request_id).first()
+    if existing:
+        if existing.payload_hash != fingerprint:
+            fail("request_id déjà utilisé pour une autre action")
+        return existing.response
+    sessions = db.query(m.WorkshopSession).filter_by(task_id=task.id, ended_at=None).all()
+    machine = db.query(m.WorkshopMachineCycle).filter_by(active_task_id=task.id).first()
+    if value(task.status) != "IN_PROGRESS" or not (sessions or machine):
+        fail("Aucun chronomètre actif à vérifier")
+    touch(db, batch, username=user.username)
+    now = utcnow()
+    for session in sessions:
+        close_operator_session(db, session, now, reason.strip())
+    if machine:
+        machine.ended_at = now
+        machine.total_seconds = max(0, int((now - machine.started_at).total_seconds()))
+        machine.active_task_id = None
+        machine.active_machine_key = None
+    task.status = m.PlanningStatus.PAUSED
+    db.flush()
+    response = serialize_task(db, task, now)
+    response["timer_review"] = {"by": user.username, "at": iso(now), "reason": reason.strip(),
+                                "operator_sessions": len(sessions), "machine_stopped": bool(machine)}
+    db.add(m.WorkshopEvent(request_id=request_id, task_id=task.id, user_id=user.id,
+                          action="timer-stop", payload_hash=fingerprint, response=response))
+    db.flush()
+    return response
+
+
+def review_bureau_order(db, batch_id, payload, current_user):
+    user = actor(db, current_user)
+    require(db, user, "PROD_EDIT", "SALES_EDIT")
+    batch = batch_by_id(db, batch_id, lock=True)
+    if batch.status != "DRAFT":
+        fail("Le contrôle bureau doit précéder la diffusion : dossier déjà transmis")
+    if not batch.positions:
+        fail("Aucune position à contrôler", 422)
+    touch(db, batch, payload["expected_revision"], username=user.username)
+    updates = payload.get("position_specs")
+    if updates is not None:
+        by_id = {position.id: position for position in batch.positions}
+        if len(updates) != len(by_id) or {row["id"] for row in updates} != set(by_id):
+            fail("Corriger toutes les positions du brouillon, sans ajout ni suppression", 422)
+        for row in updates:
+            position = by_id[row["id"]]
+            if (row["width"] is None) != (row["height"] is None):
+                fail("Largeur et hauteur doivent être renseignées ensemble", 422)
+            if position.position_type != "ACCESSORY" and not row["width"]:
+                fail("Dimensions de fabrication requises", 422)
+            for key in ("quantity", "width", "height", "color", "system_type", "notes"):
+                setattr(position, key, row[key])
+            for task in operations(db, position.id):
+                if task.completed_quantity or value(task.status) != "PENDING":
+                    fail("Opération déjà engagée : correction de brouillon interdite")
+                task.workshop_quantity = position.quantity
+        db.flush()
+    before = batch.bureau_review or {}
+    envelope = {"source": before.get("source", {}), "review": payload["review"],
+                "by": user.username, "at": iso(utcnow())}
+    snapshot = serialize_workshop_order(db, batch)["positions"]
+    envelope["snapshot"] = technical_snapshot(snapshot)
+    envelope["validated_positions"] = [{key: p.get(key) for key in ("reference", "quantity", "width", "height", "material", "position_type", "system_type", "color", "notes", "visual_url")} for p in snapshot]
+    batch.bureau_review = envelope
+    batch.bureau_control_required = True
+    first_task = operations(db, batch.positions[0].id)[0]
+    db.add(m.WorkshopEvent(request_id="bureau-review-" + uuid4().hex, task_id=first_task.id,
+        user_id=user.id, action="bureau-review", payload_hash=digest(payload),
+        response={"before": before, "after": envelope, "batch_id": batch.id}))
+    db.flush()
+    return serialize_workshop_order(db, batch)

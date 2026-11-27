@@ -57,3 +57,13 @@ def test_workshop_migration_preserves_existing_position_and_planning(tmp_path, m
             assert connection.execute(text("SELECT reference FROM orders WHERE id=991")).scalar_one() == "LEGACY-FICTIF-991"
     finally:
         engine.dispose()
+
+    command.upgrade(config, "g6c0d4e8f132")
+    engine = create_engine(database_url)
+    try:
+        columns = {column["name"] for column in inspect(engine).get_columns("workshop_batches")}
+        assert {"bureau_control_required", "bureau_review"} <= columns
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT reference FROM orders WHERE id=991")).scalar_one() == "LEGACY-FICTIF-991"
+    finally:
+        engine.dispose()

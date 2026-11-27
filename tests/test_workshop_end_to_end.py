@@ -66,7 +66,8 @@ def test_pdf_to_assigned_partial_production_without_stock_movement(isolated_clie
     assert len(extracted["positions"]) == 1
     position = {key: value for key, value in extracted["positions"][0].items() if not key.startswith("_")}
     position.update(reference="FICTIF-01", description="Ouvrage de recette", quantity=3,
-                    width=900, height=1100, material="PVC", position_type="FABRICATION")
+                    width=900, height=1100, material="PVC", position_type="FABRICATION",
+                    color="BLANC FICTIF", system_type="PVC FICTIF")
     payload = {"source_id": extracted["source_id"], "reference": "PVC99999999-RECETTE",
                "client_name": "CLIENT FICTIF ATELIER", "positions": [position], "priority": 25}
     confirmed = client.post("/v2/workshop-imports/confirm", headers=bureau, json=payload)
@@ -75,6 +76,16 @@ def test_pdf_to_assigned_partial_production_without_stock_movement(isolated_clie
     duplicate = client.post("/v2/workshop-imports/confirm", headers=bureau, json=payload)
     assert duplicate.status_code in (200, 201), duplicate.text
     assert duplicate.json()["id"] == order["id"]
+    assert client.post(f"/v2/workshop/orders/{order['id']}/release", headers=bureau).status_code == 422
+    reviewed = client.post(f"/v2/workshop/orders/{order['id']}/bureau-review", headers=bureau, json={
+        "expected_revision": order["revision"], "review": {
+            "document": {"authorized": True, "version_checked": True, "counts_checked": True},
+            "document_resolution": "Repère de recette corrigé explicitement de 1 vers FICTIF-01",
+            "positions": [{"reference": "FICTIF-01", "checks": {key: True for key in
+                ("quantity", "dimensions", "configuration", "visual", "opening")},
+                "opening": "OF fictif, vue intérieure", "technical_document": "Plan synthétique page 1"}]}})
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["bureau_blockers"] == []
     assert client.post(f"/v2/workshop/orders/{order['id']}/release", headers=bureau).status_code == 200
     tasks = order["positions"][0]["operations"]
     first, second = tasks[:2]

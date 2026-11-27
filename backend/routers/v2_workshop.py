@@ -44,6 +44,52 @@ class OrderPatch(Request):
         return self
 
 
+class BureauDocumentChecks(Request):
+    authorized: StrictBool = False
+    version_checked: StrictBool = False
+    counts_checked: StrictBool = False
+
+
+class BureauPositionChecks(Request):
+    quantity: StrictBool = False
+    dimensions: StrictBool = False
+    configuration: StrictBool = False
+    visual: StrictBool = False
+    opening: StrictBool = False
+    accessories: StrictBool = False
+
+
+class BureauPositionReview(Request):
+    reference: str = Field(min_length=1, max_length=100)
+    checks: BureauPositionChecks = Field(default_factory=BureauPositionChecks)
+    opening: str = Field(default="", max_length=1000)
+    technical_document: str = Field(default="", max_length=2000)
+    accessory_preparation: str = Field(default="", max_length=4000)
+    resolution: str = Field(default="", max_length=4000)
+
+
+class BureauReview(Request):
+    document: BureauDocumentChecks = Field(default_factory=BureauDocumentChecks)
+    document_resolution: str = Field(default="", max_length=4000)
+    positions: list[BureauPositionReview] = Field(default_factory=list, max_length=500)
+
+
+class BureauPositionSpec(Request):
+    id: StrictInt = Field(gt=0)
+    quantity: StrictInt = Field(ge=1, le=1000000)
+    width: float | None = Field(default=None, gt=0, le=1000000)
+    height: float | None = Field(default=None, gt=0, le=1000000)
+    color: str | None = Field(default=None, max_length=500)
+    system_type: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class BureauReviewAction(Request):
+    expected_revision: StrictInt = Field(ge=1)
+    review: BureauReview
+    position_specs: list[BureauPositionSpec] | None = Field(default=None, max_length=500)
+
+
 class Assignment(Request):
     participant_usernames: list[str] = Field(default_factory=list, max_length=20)
     autonomous_allowed: StrictBool = False
@@ -68,7 +114,17 @@ class ReasonAction(Action):
 
 
 class CompleteAction(Action):
-    quantity: StrictInt = Field(gt=0, le=1000000)
+    quantity: StrictInt = Field(ge=0, le=1000000)
+    scrap_quantity: StrictInt = Field(default=0, ge=0, le=1000000)
+    scrap_reason: str | None = Field(default=None, max_length=4000)
+
+    @model_validator(mode="after")
+    def production_report(self):
+        if self.quantity + self.scrap_quantity <= 0:
+            raise ValueError("Déclarez au moins une pièce bonne ou un rebut")
+        if self.scrap_quantity and not self.scrap_reason:
+            raise ValueError("Motif de rebut requis")
+        return self
 
 
 class MachineAction(Action):
@@ -184,3 +240,15 @@ async def issue(task_id: int, payload: ReasonAction, db: Session = Depends(get_d
 async def unblock(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
                   current_user: dict = Depends(view)):
     return await mutate(db, lambda: service.unblock_task(db, task_id, payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/timer-stop")
+async def timer_stop(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
+                     current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.stop_forgotten_timer(db, task_id, payload.model_dump(), current_user))
+
+
+@router.post("/orders/{order_id}/bureau-review")
+async def bureau_review(order_id: int, payload: BureauReviewAction, db: Session = Depends(get_db),
+                        current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.review_bureau_order(db, order_id, payload.model_dump(), current_user))
