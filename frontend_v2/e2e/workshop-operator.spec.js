@@ -38,7 +38,7 @@ async function mockWorkshop(page, tasks, options = {}) {
             state.reads += 1;
             return json(route, state.tasks);
         }
-        const action = url.pathname.match(/^\/api\/v2\/workshop\/tasks\/(\d+)\/(start|pause|complete|issue)$/);
+        const action = url.pathname.match(/^\/api\/v2\/workshop\/tasks\/(\d+)\/(start|pause|complete|issue|machine-start|machine-stop|join|leave)$/);
         if (action && request.method() === 'POST') {
             const body = request.postDataJSON();
             state.commands.push({ id: Number(action[1]), action: action[2], body });
@@ -47,7 +47,23 @@ async function mockWorkshop(page, tasks, options = {}) {
             if (state.validation) return json(route, { detail: [{ loc: ['body', 'quantity'], msg: 'Quantité supérieure au disponible', type: 'value_error' }] }, 422);
             if (state.failOnce) { state.failOnce = false; return json(route, { detail: 'Connexion interrompue, réessayez.' }, 503); }
             const task = state.tasks.find(item => item.id === Number(action[1]));
+            if (action[2] === 'join') {
+                task.active_operators.push({ username: 'operator-a', responsible: false });
+                task.operator_times = [...(task.operator_times || []), { username: 'operator-a', active_seconds: 0, running: true }];
+            }
+            if (action[2] === 'leave') {
+                task.active_operators = task.active_operators.filter(person => person.username !== 'operator-a');
+                task.operator_times = task.operator_times.map(person => person.username === 'operator-a' ? { ...person, active_seconds: 10, running: false } : person);
+            }
             if (action[2] === 'start') { task.status = 'IN_PROGRESS'; task.active_operator = 'operator-a'; }
+            if (action[2] === 'machine-start') {
+                task.active_operator = null; task.active_seconds = 125;
+                task.machine_running = true; task.machine_seconds = 0;
+                task.machine_operator = 'operator-a'; task.machine_name = body.machine_name.trim().toUpperCase();
+            }
+            if (action[2] === 'machine-stop') {
+                task.machine_running = false; task.machine_seconds = 30; task.status = 'PAUSED';
+            }
             if (action[2] === 'pause') { task.active_operator = null; task.status = 'PAUSED'; task.active_seconds = 125; }
             if (action[2] === 'issue') { task.active_operator = null; task.status = 'ISSUE'; task.issue_notes = body.reason; }
             if (action[2] === 'complete') {
@@ -56,6 +72,10 @@ async function mockWorkshop(page, tasks, options = {}) {
                 task.available_quantity -= body.quantity;
                 task.status = task.completed_quantity === task.quantity ? 'DONE' : 'PAUSED';
                 task.active_seconds = 125;
+            }
+            if (['pause', 'issue', 'complete', 'machine-start'].includes(action[2]) && task.active_operators) {
+                task.active_operators = [];
+                task.operator_times = task.operator_times.map(person => ({ ...person, running: false }));
             }
             return json(route, task);
         }
@@ -68,6 +88,92 @@ async function mockWorkshop(page, tasks, options = {}) {
 
 const selected = page => page.getByRole('region', { name: 'Opération sélectionnée' });
 const choose = (page, reference) => page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', { name: new RegExp(reference) }).click();
+
+test('cycle autonome : temps séparés, autre commande possible et contrôle humain avant quantité', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-11-27T10:00:00Z') });
+    await session(page);
+    const state = await mockWorkshop(page, [
+        makeTask({ autonomous_allowed: true, status: 'IN_PROGRESS', active_operator: 'operator-a', active_seconds: 120 }),
+        makeTask({ id: 102, order_reference: 'AUTRE-COMMANDE', position_reference: 'POS-TEST-B' }),
+    ]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Lancer un cycle autonome' }).click();
+    await selected(page).getByLabel('Identifiant de la machine').fill('SOUDEUSE-TEST');
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(selected(page).getByText(/Cycle autonome en cours sur SOUDEUSE-TEST/)).toBeVisible();
+    await expect(selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' })).toBeDisabled();
+    await page.clock.runFor(3000);
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:05');
+    await expect(selected(page).getByLabel('Temps machine autonome', { exact: true })).toHaveText('00:00:03');
+    await choose(page, 'POS-TEST-B');
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeEnabled();
+    await selected(page).getByRole('button', { name: 'Démarrer', exact: true }).click();
+    await expect.poll(() => state.commands.length).toBe(2);
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Terminer le cycle machine' }).click();
+    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true })).toBeDisabled();
+    await expect(selected(page).getByText('Réalisé : 0 / 5 pièces')).toBeVisible();
+    await page.reload();
+    await choose(page, 'POS-TEST-A');
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:05');
+    await expect(selected(page).getByLabel('Temps machine autonome', { exact: true })).toHaveText('00:00:30');
+    expect(state.commands.map(command => command.action)).toEqual(['machine-start', 'start', 'machine-stop']);
+});
+
+test('aucune commande de cycle autonome sans habilitation de l’opération', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a' })]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await expect(selected(page).getByRole('button', { name: 'Lancer un cycle autonome' })).toHaveCount(0);
+    expect(state.commands).toEqual([]);
+});
+
+test('participant : rejoindre et quitter sans pouvoir doubler les pièces ou son temps', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [
+        makeTask({ assigned_to: 'operator-b', active_operator: 'operator-b', status: 'IN_PROGRESS',
+            participant_usernames: ['operator-a'], active_operators: [{ username: 'operator-b', responsible: true }],
+            operator_times: [{ username: 'operator-b', active_seconds: 60, running: true }] }),
+        makeTask({ id: 102, position_reference: 'POS-TEST-B' }),
+    ]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Rejoindre la tâche', exact: true }).click();
+    await expect(selected(page).getByRole('button', { name: 'Quitter la tâche', exact: true })).toBeEnabled();
+    await expect(selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Pause avec motif' })).toBeDisabled();
+    await choose(page, 'POS-TEST-B');
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeDisabled();
+    await choose(page, 'POS-TEST-A');
+    await selected(page).getByRole('button', { name: 'Quitter la tâche', exact: true }).click();
+    await selected(page).getByLabel('Motif de départ').fill('Aide terminée');
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(selected(page).getByRole('button', { name: 'Rejoindre la tâche', exact: true })).toBeEnabled();
+    await choose(page, 'POS-TEST-B');
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeEnabled();
+    expect(state.commands.map(command => command.action)).toEqual(['join', 'leave']);
+    expect(state.tasks[0].completed_quantity).toBe(0);
+});
+
+test('responsable : une seule déclaration ferme les chronomètres de toute l’équipe', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a',
+        autonomous_allowed: true, participant_usernames: ['operator-b'],
+        active_operators: [{ username: 'operator-a', responsible: true }, { username: 'operator-b', responsible: false }],
+        operator_times: [{ username: 'operator-a', active_seconds: 60, running: true }, { username: 'operator-b', active_seconds: 30, running: true }] })]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    await expect(selected(page).getByRole('button', { name: 'Lancer un cycle autonome' })).toBeDisabled();
+    await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
+    await expect(selected(page).getByText(/arrêtera les chronomètres de tous les participants/)).toBeVisible();
+    await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('5');
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(selected(page).getByText('Réalisé : 5 / 5 pièces')).toBeVisible();
+    expect(state.commands).toHaveLength(1);
+    expect(state.tasks[0].active_operators).toEqual([]);
+});
 
 test('deux opérateurs au même poste gardent leur identité, leur temps et leurs actions', async ({ browser }) => {
     const contexts = await Promise.all([browser.newContext(), browser.newContext()]);

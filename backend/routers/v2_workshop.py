@@ -3,7 +3,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -45,6 +45,8 @@ class OrderPatch(Request):
 
 
 class Assignment(Request):
+    participant_usernames: list[str] = Field(default_factory=list, max_length=20)
+    autonomous_allowed: StrictBool = False
     assigned_to: str | None = Field(default=None, min_length=1, max_length=200)
     team: str | None = Field(default=None, min_length=1, max_length=200)
     priority: StrictInt | None = Field(default=None, ge=0, le=100)
@@ -67,6 +69,10 @@ class ReasonAction(Action):
 
 class CompleteAction(Action):
     quantity: StrictInt = Field(gt=0, le=1000000)
+
+
+class MachineAction(Action):
+    machine_name: str = Field(min_length=1, max_length=120)
 
 
 async def mutate(db, call):
@@ -136,6 +142,30 @@ async def start(task_id: int, payload: Action, db: Session = Depends(get_db),
 async def pause(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
                 current_user: dict = Depends(view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "pause", payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/machine-start")
+async def machine_start(task_id: int, payload: MachineAction, db: Session = Depends(get_db),
+                        current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.execute_task(db, task_id, "machine-start", payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/join")
+async def join(task_id: int, payload: Action, db: Session = Depends(get_db),
+               current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.execute_task(db, task_id, "join", payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/leave")
+async def leave(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
+                current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.execute_task(db, task_id, "leave", payload.model_dump(), current_user))
+
+
+@router.post("/tasks/{task_id}/machine-stop")
+async def machine_stop(task_id: int, payload: Action, db: Session = Depends(get_db),
+                       current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.execute_task(db, task_id, "machine-stop", payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/complete")

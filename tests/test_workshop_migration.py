@@ -36,3 +36,24 @@ def test_workshop_migration_preserves_existing_position_and_planning(tmp_path, m
             assert tuple(row) == (0, None)
     finally:
         engine.dispose()
+
+    command.upgrade(config, "e4a8b2c6d910")
+    engine = create_engine(database_url)
+    try:
+        assert "workshop_machine_cycles" in inspect(engine).get_table_names()
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT autonomous_allowed FROM planning WHERE id=991")).scalar_one() == 0
+            assert connection.execute(text("SELECT reference FROM orders WHERE id=991")).scalar_one() == "LEGACY-FICTIF-991"
+            assert connection.execute(text("SELECT COUNT(*) FROM workshop_machine_cycles")).scalar_one() == 0
+    finally:
+        engine.dispose()
+
+    command.upgrade(config, "f5b9c3d7e021")
+    engine = create_engine(database_url)
+    try:
+        assert "workshop_task_members" in inspect(engine).get_table_names()
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT COUNT(*) FROM workshop_task_members")).scalar_one() == 0
+            assert connection.execute(text("SELECT reference FROM orders WHERE id=991")).scalar_one() == "LEGACY-FICTIF-991"
+    finally:
+        engine.dispose()

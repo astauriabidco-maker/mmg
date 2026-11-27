@@ -88,6 +88,267 @@ def reject(db, call, status=409):
     db.rollback()
 
 
+def test_team_individual_clocks_single_quantity_and_idempotence(db, monkeypatch):
+    clock = [datetime(2026, 11, 27, 12)]
+    monkeypatch.setattr(workshop, "utcnow", lambda: clock[0])
+    first = released(db)["positions"][0]["operations"][0]
+    assign(db, first, participant_usernames=["bob"])
+    assert [task["id"] for task in workshop.list_tasks(db, BOB)] == [first["id"]]
+    reject(db, lambda: action(db, first, "join", "no-leader", who=BOB))
+    reject(db, lambda: action(db, first, "start", "helper-start", who=BOB), 403)
+    action(db, first, "start", "lead-start")
+    clock[0] += timedelta(seconds=10)
+    joined = action(db, first, "join", "bob-join", who=BOB)
+    assert action(db, first, "join", "bob-join", who=BOB) == joined
+    assert joined["active_operator"] == "alice"
+    assert {p["username"] for p in joined["active_operators"]} == {"alice", "bob"}
+    assert len(db.query(models.WorkshopSession).filter_by(ended_at=None).all()) == 2
+    reject(db, lambda: action(db, first, "complete", "helper-count", who=BOB, quantity=3))
+    reject(db, lambda: action(db, first, "pause", "helper-pause-all", who=BOB, reason="Test"))
+    clock[0] += timedelta(seconds=20)
+    done = action(db, first, "complete", "lead-count", quantity=3)
+    assert done["completed_quantity"] == 3 and done["status"] == "DONE"
+    assert done["active_seconds"] == 50  # Alice 30s + Bob 20s; 3 pieces, never 6.
+    assert {row["username"]: row["active_seconds"] for row in done["operator_times"]} == {"alice": 30, "bob": 20}
+    assert done["active_operators"] == []
+    assert db.query(models.WorkshopSession).filter_by(ended_at=None).count() == 0
+    assert action(db, first, "complete", "lead-count", quantity=3) == done
+    db.expire_all()
+    assert workshop.list_tasks(db, BOB)[0]["active_seconds"] == 50
+
+
+def test_helper_leave_rejoin_and_global_busy_guard(db, monkeypatch):
+    clock = [datetime(2026, 11, 27, 12)]
+    monkeypatch.setattr(workshop, "utcnow", lambda: clock[0])
+    first = released(db)["positions"][0]["operations"][0]
+    other = released(db, payload(source_id="b" * 64, reference="FICTIF-EQUIPE"))["positions"][0]["operations"][0]
+    assign(db, first, participant_usernames=["bob"])
+    assign(db, other, "bob")
+    action(db, first, "start", "lead")
+    action(db, other, "start", "bob-other", who=BOB)
+    reject(db, lambda: action(db, first, "join", "bob-busy", who=BOB))
+    action(db, other, "pause", "bob-free", who=BOB, reason="Aide au vitrage")
+    action(db, first, "join", "bob-join", who=BOB)
+    reject(db, lambda: action(db, other, "start", "bob-double", who=BOB))
+    reject(db, lambda: action(db, first, "leave", "empty-reason", who=BOB, reason=" "), 422)
+    clock[0] += timedelta(seconds=10)
+    left = action(db, first, "leave", "bob-leave", who=BOB, reason="Autre poste")
+    assert left["active_operator"] == "alice" and left["status"] == "IN_PROGRESS"
+    assert len(left["active_operators"]) == 1
+    clock[0] += timedelta(seconds=5)
+    action(db, first, "join", "bob-rejoin", who=BOB)
+    clock[0] += timedelta(seconds=5)
+    paused = action(db, first, "pause", "lead-pause", reason="Réglage commun")
+    assert paused["status"] == "PAUSED" and paused["active_operators"] == []
+    assert {row["username"]: row["active_seconds"] for row in paused["operator_times"]}["bob"] == 15
+    action(db, other, "start", "bob-released-by-leader", who=BOB)
+
+
+def test_team_machine_transition_requires_helpers_to_leave(db):
+    first = released(db)["positions"][0]["operations"][0]
+    assign(db, first, participant_usernames=["bob"], autonomous_allowed=True)
+    action(db, first, "start", "lead-start")
+    action(db, first, "join", "helper-join", who=BOB)
+    reject(db, lambda: action(db, first, "machine-start", "crew-on-machine", machine_name="TEST"))
+    action(db, first, "leave", "helper-leave", who=BOB, reason="Cycle automatique")
+    action(db, first, "machine-start", "machine-ready", machine_name="TEST")
+    reject(db, lambda: action(db, first, "join", "join-machine", who=BOB))
+    action(db, first, "machine-stop", "machine-finished")
+    action(db, first, "start", "control")
+    action(db, first, "join", "help-control", who=BOB)
+    result = action(db, first, "issue", "problem", reason="Défaut commun")
+    assert result["status"] == "ISSUE" and result["active_operators"] == []
+
+
+@pytest.mark.parametrize("participants", [["alice"], ["bob", "bob"], ["missing"], ["alu"], [" "], [None], "bob"])
+def test_team_assignment_rejects_invalid_or_unqualified_helpers(db, participants):
+    first = released(db)["positions"][0]["operations"][0]
+    reject(db, lambda: assign(db, first, participant_usernames=participants), 422)
+
+
+def test_only_dispatcher_can_assign_helpers_and_cannot_change_active_crew(db):
+    first = released(db)["positions"][0]["operations"][0]
+    reject(db, lambda: workshop.assign_task(db, first["id"], {"assigned_to": "alice", "participant_usernames": ["bob"]}, ALICE), 403)
+    reject(db, lambda: assign(db, first, None, participant_usernames=["bob"]), 422)
+    assign(db, first, participant_usernames=["bob"])
+    action(db, first, "start", "lead")
+    reject(db, lambda: assign(db, first, participant_usernames=[]))
+    bob = db.query(models.User).filter_by(username="bob").one()
+    bob.stations = []
+    db.commit()
+    reject(db, lambda: action(db, first, "join", "revoked-helper", who=BOB), 403)
+
+
+def test_team_join_requires_explicit_assignment_not_just_same_team(db):
+    first = released(db)["positions"][0]["operations"][0]
+    bob = db.query(models.User).filter_by(username="bob").one()
+    bob.team = "EQUIPE-A"
+    db.commit()
+    assign(db, first, None, team="EQUIPE-A")
+    action(db, first, "start", "lead")
+    reject(db, lambda: action(db, first, "join", "unassigned-helper", who=BOB), 403)
+
+
+def test_team_http_membership_and_responsible_quantity_permissions(db):
+    first = released(db)["positions"][0]["operations"][0]
+    who = [ADMIN]
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: who[0]
+    endpoint = f"/v2/workshop/tasks/{first['id']}"
+    with TestClient(app) as client:
+        response = client.patch(endpoint + "/assign", json={"assigned_to": "alice", "participant_usernames": ["bob"]})
+        assert response.status_code == 200 and response.json()["participant_usernames"] == ["bob"]
+        who[0] = ALICE
+        assert client.post(endpoint + "/start", json={"request_id": "team-http-start"}).status_code == 200
+        who[0] = BOB
+        assert client.post(endpoint + "/join", json={"request_id": "team-http-join", "quantity": 3}).status_code == 422
+        joined = client.post(endpoint + "/join", json={"request_id": "team-http-join"})
+        assert joined.status_code == 200 and len(joined.json()["active_operators"]) == 2
+        assert client.post(endpoint + "/complete", json={"request_id": "helper-http-count", "quantity": 3}).status_code == 409
+        assert client.post(endpoint + "/leave", json={"request_id": "team-http-leave", "reason": "Aide terminée"}).status_code == 200
+        who[0] = ALICE
+        done = client.post(endpoint + "/complete", json={"request_id": "team-http-done", "quantity": 3})
+        assert done.status_code == 200 and done.json()["completed_quantity"] == 3
+
+
+def test_machine_cycle_releases_operator_without_double_counting(db, monkeypatch):
+    clock = [datetime(2026, 11, 27, 10)]
+    monkeypatch.setattr(workshop, "utcnow", lambda: clock[0])
+    first_order = released(db)
+    first = first_order["positions"][0]["operations"][0]
+    other_order = released(db, payload(source_id="b" * 64, reference="FICTIF-PARALLELE"))
+    other = other_order["positions"][0]["operations"][0]
+    assign(db, first, autonomous_allowed=True)
+    assign(db, other)
+    action(db, first, "start", "human-start")
+    clock[0] += timedelta(seconds=10)
+    automated = action(db, first, "machine-start", "machine-start", machine_name="  soudeuse-01  ")
+    assert automated["machine_running"] and automated["machine_name"] == "SOUDEUSE-01"
+    assert automated["active_operator"] is None
+    assert automated["machine_operator"] == "alice"
+    assert automated["active_seconds"] == 10
+    assert action(db, first, "machine-start", "machine-start", machine_name="  soudeuse-01  ") == automated
+    assert db.query(models.WorkshopMachineCycle).count() == 1
+    action(db, other, "start", "parallel-human")
+    clock[0] += timedelta(seconds=30)
+    current = workshop.serialize_task(db, db.get(models.Planning, first["id"]))
+    assert current["active_seconds"] == 10 and current["machine_seconds"] == 30
+    reject(db, lambda: action(db, first, "complete", "too-early-machine", quantity=1))
+    stopped = action(db, first, "machine-stop", "machine-stop")
+    assert stopped["status"] == "PAUSED" and stopped["completed_quantity"] == 0
+    assert stopped["machine_seconds"] == 30 and stopped["active_seconds"] == 10
+    assert action(db, first, "machine-stop", "machine-stop") == stopped
+    # Finishing the autonomous cycle does not free or steal the other human task.
+    reject(db, lambda: action(db, first, "start", "human-still-busy"))
+    action(db, other, "pause", "pause-other", reason="Contrôle des pièces")
+    action(db, first, "start", "human-control")
+    clock[0] += timedelta(seconds=5)
+    done = action(db, first, "complete", "finish-first", quantity=3)
+    assert done["active_seconds"] == 15 and done["machine_seconds"] == 30
+    assert done["completed_quantity"] == 3 and done["status"] == "DONE"
+    db.expire_all()
+    reloaded = workshop.list_tasks(db, ALICE)
+    assert next(t for t in reloaded if t["id"] == first["id"])["machine_seconds"] == 30
+    # Production logs remain human time only; machine time has its own ledger.
+    task = db.get(models.Planning, first["id"])
+    logs = db.query(models.ProductionLog).filter_by(order_id=task.order_id).all()
+    assert sum(log.duration_seconds for log in logs) == 15
+
+
+def test_machine_requires_dispatcher_authorization_and_active_owned_session(db):
+    order = released(db)
+    first = order["positions"][0]["operations"][0]
+    assign(db, first)
+    reject(db, lambda: action(db, first, "machine-start", "no-human", machine_name="TEST-01"))
+    action(db, first, "start", "start-human")
+    reject(db, lambda: action(db, first, "machine-start", "not-enabled", machine_name="TEST-01"), 403)
+    reject(db, lambda: workshop.assign_task(db, first["id"], {"autonomous_allowed": True}, ALICE), 403)
+    action(db, first, "pause", "pause-authorize", reason="Réglage")
+    assign(db, first, autonomous_allowed=True)
+    action(db, first, "start", "resume-authorized")
+    action(db, first, "machine-start", "run-authorized", machine_name="TEST-01")
+    reject(db, lambda: action(db, first, "machine-stop", "foreign-stop", who=BOB), 403)
+    reject(db, lambda: action(db, first, "pause", "pause-machine", reason="Motif"))
+    reject(db, lambda: workshop.assign_task(db, first["id"], {"assigned_to": "bob"}, ADMIN))
+
+
+def test_machine_is_exclusive_across_orders_and_can_be_reused_after_stop(db):
+    one = released(db)["positions"][0]["operations"][0]
+    two = released(db, payload(source_id="c" * 64, reference="FICTIF-SECOND"))["positions"][0]["operations"][0]
+    assign(db, one, autonomous_allowed=True)
+    assign(db, two, autonomous_allowed=True)
+    action(db, one, "start", "first-human")
+    action(db, one, "machine-start", "first-machine", machine_name="test  01")
+    action(db, two, "start", "second-human")
+    reject(db, lambda: action(db, two, "machine-start", "occupied", machine_name=" TEST 01 "))
+    assert db.query(models.WorkshopSession).filter_by(active_user_id=db.query(models.User).filter_by(username="alice").one().id).count() == 1
+    action(db, one, "machine-stop", "free-machine")
+    action(db, two, "machine-start", "reuse-machine", machine_name="TEST 01")
+    assert db.query(models.WorkshopMachineCycle).filter(models.WorkshopMachineCycle.ended_at.is_(None)).count() == 1
+
+
+def test_two_distinct_machine_cycles_can_run_for_one_operator(db):
+    one = released(db)["positions"][0]["operations"][0]
+    two = released(db, payload(source_id="d" * 64, reference="FICTIF-THIRD"))["positions"][0]["operations"][0]
+    for task in (one, two):
+        assign(db, task, autonomous_allowed=True)
+        action(db, task, "start", f"human-{task['id']}")
+        action(db, task, "machine-start", f"machine-{task['id']}", machine_name=f"TEST-{task['id']}")
+    assert db.query(models.WorkshopSession).filter(models.WorkshopSession.ended_at.is_(None)).count() == 0
+    assert db.query(models.WorkshopMachineCycle).filter(models.WorkshopMachineCycle.ended_at.is_(None)).count() == 2
+    reject(db, lambda: action(db, one, "start", "manual-during-cycle"))
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 121, None, 123])
+def test_invalid_machine_identifier_does_not_close_human_session(db, name):
+    first = released(db)["positions"][0]["operations"][0]
+    assign(db, first, autonomous_allowed=True)
+    action(db, first, "start", "human")
+    reject(db, lambda: action(db, first, "machine-start", "invalid-machine", machine_name=name), 422)
+    assert db.query(models.WorkshopSession).filter(models.WorkshopSession.ended_at.is_(None)).count() == 1
+
+
+@pytest.mark.parametrize("collision", ["task", "machine"])
+def test_database_guards_against_concurrent_machine_cycles(db, collision):
+    first, second = released(db)["positions"][0]["operations"]
+    user_id = db.query(models.User).filter_by(username="alice").one().id
+    db.add(models.WorkshopMachineCycle(task_id=first["id"], active_task_id=first["id"],
+        user_id=user_id, machine_key="TEST-01", active_machine_key="TEST-01"))
+    db.commit()
+    task_id = first["id"] if collision == "task" else second["id"]
+    key = "TEST-02" if collision == "task" else "TEST-01"
+    db.add(models.WorkshopMachineCycle(task_id=task_id, active_task_id=task_id,
+        user_id=user_id, machine_key=key, active_machine_key=key))
+    with pytest.raises(IntegrityError):
+        db.flush()
+    db.rollback()
+    assert db.query(models.WorkshopMachineCycle).count() == 1
+
+
+def test_machine_http_validation_idempotence_and_quantity_guard(db):
+    first = released(db)["positions"][0]["operations"][0]
+    assign(db, first, autonomous_allowed=True)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: ALICE
+    endpoint = f"/v2/workshop/tasks/{first['id']}"
+    with TestClient(app) as client:
+        assert client.post(endpoint + "/start", json={"request_id": "http-human"}).status_code == 200
+        for invalid in ("", "  ", "x" * 121, None, 23):
+            assert client.post(endpoint + "/machine-start", json={"request_id": "bad", "machine_name": invalid}).status_code == 422
+        body = {"request_id": "http-machine", "machine_name": "TEST-01"}
+        started = client.post(endpoint + "/machine-start", json=body)
+        assert started.status_code == 200 and started.json()["machine_running"]
+        assert client.post(endpoint + "/machine-start", json=body).json() == started.json()
+        assert client.post(endpoint + "/complete", json={"request_id": "no-count", "quantity": 3}).status_code == 409
+        assert client.post(endpoint + "/machine-stop", json={"request_id": "http-stop"}).status_code == 200
+        assert client.post(endpoint + "/start", json={"request_id": "http-control"}).status_code == 200
+        assert client.post(endpoint + "/complete", json={"request_id": "http-done", "quantity": 3}).json()["status"] == "DONE"
+
+
 def test_dashboard_refresh_queries_do_not_grow_per_position(db):
     create(db)
     statements = []

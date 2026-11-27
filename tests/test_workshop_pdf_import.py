@@ -294,17 +294,19 @@ def test_private_routes_require_authentication_and_full_pdf_requires_bureau(priv
         assert client.get(f"/v2/workshop-imports/{preview['source_id']}/source").status_code == 403
 
 
-@pytest.mark.parametrize("assigned_to,team,user_team,station,permitted", [
-    ("operator", None, None, "PVC_DEBIT", True),
-    ("other", "TEAM-A", "TEAM-A", "PVC_DEBIT", False),
-    (None, "TEAM-A", "TEAM-A", "PVC_DEBIT", True),
-    (None, None, None, "PVC_DEBIT", False),
-    ("operator", None, None, "OTHER_STATION", False),
+@pytest.mark.parametrize("assigned_to,team,user_team,station,permitted,helper", [
+    ("operator", None, None, "PVC_DEBIT", True, False),
+    ("other", "TEAM-A", "TEAM-A", "PVC_DEBIT", False, False),
+    (None, "TEAM-A", "TEAM-A", "PVC_DEBIT", True, False),
+    (None, None, None, "PVC_DEBIT", False, False),
+    ("operator", None, None, "OTHER_STATION", False, False),
+    ("other", None, None, "PVC_DEBIT", True, True),
+    ("other", None, None, "OTHER_STATION", False, True),
 ])
-def test_operator_crop_requires_assignment_and_station(private_storage, monkeypatch, assigned_to, team, user_team, station, permitted):
+def test_operator_crop_requires_assignment_and_station(private_storage, monkeypatch, assigned_to, team, user_team, station, permitted, helper):
     preview = service.create_preview(pdf_bytes(PVC), "bureau-test")
-    task = SimpleNamespace(assigned_to=assigned_to, team=team, station=station)
-    user = SimpleNamespace(username="operator", team=user_team, stations=[SimpleNamespace(code="PVC_DEBIT")])
+    task = SimpleNamespace(assigned_to=assigned_to, team=team, station=station, workshop_members=[SimpleNamespace(user_id=1)] if helper else [])
+    user = SimpleNamespace(id=1, username="operator", team=user_team, stations=[SimpleNamespace(code="PVC_DEBIT")])
     class Query:
         def query(self, *args): return self
         def join(self, *args): return self

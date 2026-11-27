@@ -64,8 +64,9 @@ def station_codes(user):
 
 def own_task(user, task):
     # An explicitly assigned operator takes precedence over a team label.
-    return (task.assigned_to == user.username if task.assigned_to else
-            bool(task.team and user.team == task.team))
+    return (user.id in {member.user_id for member in task.workshop_members} or
+            (task.assigned_to == user.username if task.assigned_to else
+             bool(task.team and user.team == task.team)))
 
 
 def batch_by_id(db, batch_id, lock=False):
@@ -96,7 +97,8 @@ def _load_execution_snapshot(db, position_ids):
     """Load one consistent set of counters for a dashboard refresh."""
     tasks = (
         db.query(m.Planning)
-        .options(joinedload(m.Planning.order).joinedload(m.Order.workshop_batch))
+        .options(joinedload(m.Planning.order).joinedload(m.Order.workshop_batch),
+                 selectinload(m.Planning.workshop_members))
         .filter(m.Planning.order_id.in_(position_ids), m.Planning.workshop_sequence.isnot(None))
         .order_by(m.Planning.workshop_sequence)
         .all()
@@ -108,11 +110,18 @@ def _load_execution_snapshot(db, position_ids):
     by_task = {}
     for session in sessions:
         by_task.setdefault(session.task_id, []).append(session)
+    cycles = db.query(m.WorkshopMachineCycle).filter(m.WorkshopMachineCycle.task_id.in_([task.id for task in tasks])).all()
+    by_machine_task = {}
+    for cycle in cycles:
+        by_machine_task.setdefault(cycle.task_id, []).append(cycle)
     stations = db.query(m.Station).filter(m.Station.code.in_({task.station for task in tasks})).all()
-    users = db.query(m.User.id, m.User.username).filter(m.User.id.in_({session.user_id for session in sessions})).all()
+    users = db.query(m.User.id, m.User.username).filter(m.User.id.in_(
+        {session.user_id for session in sessions} | {cycle.user_id for cycle in cycles} |
+        {member.user_id for task in tasks for member in task.workshop_members})).all()
     return {
         "operations": by_position,
         "sessions": by_task,
+        "machine_cycles": by_machine_task,
         "stations": {station.code: station for station in stations},
         "users": {user.id: user.username for user in users},
     }
@@ -144,7 +153,23 @@ def serialize_task(db, task, now=None, snapshot=None):
                 else db.query(m.WorkshopSession).filter_by(task_id=task.id).all())
     seconds = sum(s.total_seconds if s.ended_at else
                   max(0, int((now - s.started_at).total_seconds())) for s in sessions)
-    active = next((s for s in sessions if s.ended_at is None), None)
+    active = next((s for s in sessions if s.ended_at is None and s.active_task_id == task.id), None)
+    def username(user_id):
+        return (snapshot["users"].get(user_id) if snapshot is not None else db.get(m.User, user_id).username)
+    operator_times = []
+    for user_id in sorted({s.user_id for s in sessions}):
+        own_sessions = [s for s in sessions if s.user_id == user_id]
+        operator_times.append({"username": username(user_id),
+            "active_seconds": sum(s.total_seconds if s.ended_at else
+                max(0, int((now - s.started_at).total_seconds())) for s in own_sessions),
+            "running": any(s.ended_at is None for s in own_sessions)})
+    cycles = (snapshot["machine_cycles"].get(task.id, []) if snapshot is not None
+              else db.query(m.WorkshopMachineCycle).filter_by(task_id=task.id).all())
+    machine = next((c for c in cycles if c.ended_at is None), None)
+    machine_seconds = sum(c.total_seconds if c.ended_at else
+                          max(0, int((now - c.started_at).total_seconds())) for c in cycles)
+    machine_operator = ((snapshot["users"].get(machine.user_id) if snapshot is not None
+                         else db.get(m.User, machine.user_id).username) if machine else None)
     station = (snapshot["stations"].get(task.station) if snapshot is not None
                else db.query(m.Station).filter_by(code=task.station).first())
     available = available_quantity(db, task, snapshot)
@@ -163,9 +188,18 @@ def serialize_task(db, task, now=None, snapshot=None):
             "priority": task.priority, "quantity": task.order.quantity,
             "completed_quantity": task.completed_quantity, "available_quantity": available,
             "active_seconds": seconds, "estimated_minutes": task.estimated_minutes,
+            "autonomous_allowed": bool(task.autonomous_allowed),
+            "machine_seconds": machine_seconds, "machine_running": machine is not None,
+            "machine_name": machine.machine_key if machine else None,
+            "machine_operator": machine_operator,
+            "machine_started_at": iso(machine.started_at) if machine else None,
             "issue_notes": task.issue_notes, "state": state,
             "started_at": iso(active.started_at) if active else None,
             "active_operator": active_operator,
+            "participant_usernames": [username(member.user_id) for member in task.workshop_members],
+            "active_operators": [{"username": username(s.user_id), "responsible": s.active_task_id == task.id}
+                                 for s in sessions if s.ended_at is None],
+            "operator_times": operator_times,
             "server_time": iso(now)}
 
 
@@ -189,6 +223,7 @@ def serialize_workshop_order(db, batch, snapshot=None):
             "created_at": iso(batch.created_at), "created_by": batch.created_by,
             "updated_at": iso(batch.updated_at), "updated_by": batch.updated_by,
             "active_seconds": sum(t["active_seconds"] for t in tasks),
+            "machine_seconds": sum(t["machine_seconds"] for t in tasks),
             "state": "block" if batch.status == "DRAFT" or any(t["status"] == "ISSUE" for t in tasks)
                      else "partial" if any(t["completed_quantity"] for t in tasks) and batch.status != "DONE"
                      else "ready"}
@@ -218,7 +253,7 @@ def list_tasks(db, current_user, mine=True):
     require(db, user, "PROD_VIEW")
     restricted = mine or not dispatcher(db, user)
     tasks = db.query(m.Planning).join(m.Order).join(m.WorkshopBatch).options(
-        joinedload(m.Planning.order).joinedload(m.Order.workshop_batch)
+        joinedload(m.Planning.order).joinedload(m.Order.workshop_batch), selectinload(m.Planning.workshop_members)
     ).filter(
         m.Planning.workshop_sequence.isnot(None), m.WorkshopBatch.status != "DRAFT"
     ).order_by(m.Planning.priority.desc(), m.Planning.id).all()
@@ -422,18 +457,64 @@ def assign_task(db, task_id, payload, current_user):
         members = db.query(m.User).filter_by(team=team, is_active=True).all()
         if not any(task.station in station_codes(u) and permitted(db, u, "planning:start") for u in members):
             fail("Équipe inconnue ou sans opérateur autorisé sur ce poste", 422)
+    if "participant_usernames" in payload:
+        names = payload["participant_usernames"]
+        if (not isinstance(names, list) or len(names) > 20 or
+                any(not isinstance(name, str) or not name.strip() or len(name) > 200 for name in names) or
+                len(set(names)) != len(names)):
+            fail("Liste de participants invalide (20 maximum, sans doublon)", 422)
+        participants = db.query(m.User).filter(m.User.username.in_(names), m.User.is_active.is_(True)).all()
+        if names and (not target or target in names):
+            fail("Choisissez un responsable distinct des participants", 422)
+        if len(participants) != len(names) or any(task.station not in station_codes(u) or
+                not permitted(db, u, "planning:start") for u in participants):
+            fail("Participant inactif ou non habilité sur ce poste", 422)
+    elif task.workshop_members and (not target or any(
+            db.get(m.User, member.user_id).username == target for member in task.workshop_members)):
+        fail("Conservez un responsable distinct des participants", 422)
     touch(db, batch, username=user.username)
-    for key in ("assigned_to", "team", "priority", "estimated_minutes"):
+    if "autonomous_allowed" in payload and not isinstance(payload["autonomous_allowed"], bool):
+        fail("Autorisation cycle autonome invalide", 422)
+    for key in ("assigned_to", "team", "priority", "estimated_minutes", "autonomous_allowed"):
         if key in payload:
             setattr(task, key, payload[key])
+    if "participant_usernames" in payload:
+        existing_ids = {member.user_id for member in task.workshop_members}
+        wanted_ids = {u.id for u in participants}
+        task.workshop_members[:] = [member for member in task.workshop_members if member.user_id in wanted_ids]
+        task.workshop_members.extend(m.WorkshopTaskMember(user_id=uid) for uid in wanted_ids - existing_ids)
     db.flush()
     return serialize_task(db, task)
+
+
+def open_operator_session(db, task, user, now, responsible):
+    if db.query(m.WorkshopSession).filter_by(active_user_id=user.id).first():
+        fail("Cet opérateur a déjà une session active sur une autre opération")
+    log = m.ProductionLog(order_id=task.order_id, station=task.station,
+        material=value(task.order.material), operator_name=user.username, start_time=now)
+    db.add(log)
+    db.flush()
+    db.add(m.WorkshopSession(task_id=task.id, active_task_id=task.id if responsible else None,
+        user_id=user.id, active_user_id=user.id, production_log_id=log.id, started_at=now, total_seconds=0))
+
+
+def close_operator_session(db, session, now, reason=None):
+    session.ended_at = now
+    session.active_task_id = None
+    session.active_user_id = None
+    session.total_seconds = max(0, int((now - session.started_at).total_seconds()))
+    session.reason = reason
+    log = db.get(m.ProductionLog, session.production_log_id)
+    log.end_time = now
+    log.duration_seconds = session.total_seconds
 
 
 def execute_task(db, task_id, action, payload, current_user):
     user = actor(db, current_user)
     permission = {"start": "planning:start", "pause": "planning:pause",
-                  "complete": "planning:stop", "issue": "planning:report_issue"}.get(action)
+                  "complete": "planning:stop", "issue": "planning:report_issue",
+                  "machine-start": "planning:start", "machine-stop": "planning:stop",
+                  "join": "planning:start", "leave": "planning:pause"}.get(action)
     if not permission:
         fail("Action inconnue", 422)
     require(db, user, permission)
@@ -452,21 +533,42 @@ def execute_task(db, task_id, action, payload, current_user):
     touch(db, batch, username=user.username)
     now = utcnow()
     session = db.query(m.WorkshopSession).filter_by(active_task_id=task.id).first()
+    machine = db.query(m.WorkshopMachineCycle).filter_by(active_task_id=task.id).first()
+    helpers = db.query(m.WorkshopSession).filter_by(task_id=task.id, ended_at=None, active_task_id=None).all()
     status = value(task.status)
-    if action == "start":
+    if action == "join":
+        if machine or not session or status != "IN_PROGRESS" or session.user_id == user.id:
+            fail("Un responsable doit être en cours sur cette tâche avant de la rejoindre")
+        if user.id not in {member.user_id for member in task.workshop_members}:
+            fail("Participation non affectée par le chef d’atelier", 403)
+        open_operator_session(db, task, user, now, responsible=False)
+    elif action == "leave":
+        own = next((s for s in helpers if s.user_id == user.id), None)
+        reason = payload.get("reason")
+        if not own or not session or status != "IN_PROGRESS":
+            fail("Participation active requise")
+        if not isinstance(reason, str) or not reason.strip():
+            fail("Motif requis", 422)
+        close_operator_session(db, own, now, reason)
+    elif action == "machine-stop":
+        if not machine or machine.user_id != user.id or session or status != "IN_PROGRESS":
+            fail("Cycle machine actif nominatif requis")
+        machine.ended_at = now
+        machine.total_seconds = max(0, int((now - machine.started_at).total_seconds()))
+        machine.active_task_id = None
+        machine.active_machine_key = None
+        # Stopping a machine never declares pieces or charges operator time.
+        task.status = m.PlanningStatus.PAUSED
+    elif machine:
+        fail("Terminez le cycle machine avant de reprendre le travail ou déclarer une quantité")
+    elif action == "start":
         if session or status not in ("PENDING", "PAUSED"):
             fail("Cette opération ne peut pas démarrer")
-        if db.query(m.WorkshopSession).filter_by(active_user_id=user.id).first():
-            fail("Cet opérateur a déjà une session active sur une autre opération")
+        if task.workshop_members and task.assigned_to != user.username:
+            fail("Seul le responsable affecté peut démarrer cette tâche collective", 403)
         if available_quantity(db, task) <= 0:
             fail("Aucune quantité disponible au poste amont")
-        log = m.ProductionLog(order_id=task.order_id, station=task.station,
-            material=value(task.order.material), operator_name=user.username, start_time=now)
-        db.add(log)
-        db.flush()
-        db.add(m.WorkshopSession(task_id=task.id, active_task_id=task.id,
-            user_id=user.id, active_user_id=user.id,
-            production_log_id=log.id, started_at=now, total_seconds=0))
+        open_operator_session(db, task, user, now, responsible=True)
         task.status = m.PlanningStatus.IN_PROGRESS
         task.issue_notes = None
         batch.status = "IN_PROGRESS"
@@ -476,7 +578,24 @@ def execute_task(db, task_id, action, payload, current_user):
         reason = payload.get("reason")
         if action in ("pause", "issue") and (not isinstance(reason, str) or not reason.strip()):
             fail("Motif requis", 422)
-        if action == "complete":
+        if action == "machine-start":
+            if helpers:
+                fail("Les participants doivent quitter la tâche avant le cycle autonome")
+            name = payload.get("machine_name")
+            if not task.autonomous_allowed:
+                fail("Cycle autonome non autorisé par le chef d’atelier", 403)
+            if not isinstance(name, str) or not name.strip() or len(name) > 120:
+                fail("Identifiant machine requis (1 à 120 caractères)", 422)
+            key = " ".join(name.split()).upper()
+            if len(key) > 120:
+                fail("Identifiant machine normalisé trop long", 422)
+            if db.query(m.WorkshopMachineCycle).filter_by(active_machine_key=key).first():
+                fail("Cette machine a déjà un cycle en cours")
+            db.add(m.WorkshopMachineCycle(task_id=task.id, active_task_id=task.id,
+                user_id=user.id, machine_key=key, active_machine_key=key,
+                started_at=now, total_seconds=0))
+            # The operator session closes below, but the task keeps running autonomously.
+        elif action == "complete":
             quantity = payload.get("quantity")
             if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
                 fail("Quantité entière strictement positive requise", 422)
@@ -488,14 +607,8 @@ def execute_task(db, task_id, action, payload, current_user):
             task.status = m.PlanningStatus.ISSUE if action == "issue" else m.PlanningStatus.PAUSED
             if action == "issue":
                 task.issue_notes = reason
-        session.ended_at = now
-        session.active_task_id = None
-        session.active_user_id = None
-        session.total_seconds = max(0, int((now - session.started_at).total_seconds()))
-        session.reason = reason
-        log = db.get(m.ProductionLog, session.production_log_id)
-        log.end_time = now
-        log.duration_seconds = session.total_seconds
+        for active_session in [session, *helpers]:
+            close_operator_session(db, active_session, now, reason)
     db.flush()
     all_tasks = db.query(m.Planning).join(m.Order).filter(m.Order.batch_id == batch.id).all()
     if all_tasks and all(value(t.status) == "DONE" for t in all_tasks):

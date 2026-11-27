@@ -13,7 +13,7 @@ const owner = task => Object.prototype.hasOwnProperty.call(task, 'active_operato
     : task.active_username ?? task.active_user?.username ?? (typeof task.active_user === 'string' ? task.active_user : null) ?? task.active_session?.username ?? task.assigned_to;
 const available = task => Math.max(0, Math.min(Number(task.quantity) - Number(task.completed_quantity || 0), Number(task.available_quantity ?? 0)));
 const statusLabels = { PENDING: 'À faire', READY: 'À faire', RUNNING: 'En cours', IN_PROGRESS: 'En cours', PAUSED: 'En pause', ISSUE: 'Bloqué', BLOCKED: 'Bloqué', DONE: 'Terminé', COMPLETED: 'Terminé', CANCELLED: 'Annulé' };
-const actionPermissions = { start: 'planning:start', pause: 'planning:pause', complete: 'planning:stop', issue: 'planning:report_issue' };
+const actionPermissions = { start: 'planning:start', pause: 'planning:pause', complete: 'planning:stop', issue: 'planning:report_issue', 'machine-start': 'planning:start', 'machine-stop': 'planning:stop', join: 'planning:start', leave: 'planning:pause' };
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3 font-bold disabled:opacity-40 disabled:cursor-not-allowed';
 
 function errorText(error) {
@@ -48,6 +48,7 @@ export default function WorkshopTasksPage() {
     const [dialog, setDialog] = useState(null);
     const [reason, setReason] = useState('');
     const [quantity, setQuantity] = useState('');
+    const [machineName, setMachineName] = useState('');
     const [pending, setPending] = useState(false);
     const [failure, setFailure] = useState(null);
     const [notice, setNotice] = useState('');
@@ -121,12 +122,18 @@ export default function WorkshopTasksPage() {
     const tasks = tasksQuery.data?.tasks || [];
     const visibleTasks = tasks.filter(task => (!station || task.station === station) && (!team || task.team === team));
     const selected = tasks.find(task => task.id === selectedId);
-    const ownActive = selected && running(selected) && owner(selected) === user?.username;
-    const ownOtherActive = tasks.some(task => running(task) && owner(task) === user?.username && task.id !== selectedId);
-    const foreignActive = selected && running(selected) && !ownActive;
+    const ownActive = selected && !selected.machine_running && running(selected) && owner(selected) === user?.username;
+    const ownParticipation = selected?.active_operators?.some(person => person.username === user?.username && !person.responsible);
+    const assignedParticipant = selected?.participant_usernames?.includes(user?.username);
+    const ownOtherActive = tasks.some(task => !task.machine_running && running(task) && (owner(task) === user?.username || task.active_operators?.some(person => person.username === user?.username)) && task.id !== selectedId);
+    const ownMachine = selected?.machine_running && selected.machine_operator === user?.username;
+    const foreignActive = selected && running(selected) && !ownActive && !ownMachine;
+    const machineElapsed = selected?.machine_running ? Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
     const terminal = selected && finished(selected);
     const blocked = selected && ['ISSUE', 'BLOCKED'].includes(selected.status);
-    const elapsed = ownActive ? Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
+    const activePeople = selected?.active_operators?.length ?? (selected && running(selected) && !selected.machine_running ? 1 : 0);
+    const elapsed = activePeople ? activePeople * Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
+    const canJoin = assignedParticipant && !ownParticipation && !ownOtherActive && running(selected) && !selected.machine_running && Boolean(owner(selected));
     const firstStation = user?.stations?.[0];
     const firstStationCode = (typeof firstStation === 'string' ? firstStation : firstStation?.code) || 'PVC_DEBIT';
     const disabled = pending || !online || tasksQuery.isError || Boolean(attempt.current);
@@ -146,6 +153,7 @@ export default function WorkshopTasksPage() {
             setDialog(null);
             setReason('');
             setQuantity('');
+            setMachineName('');
             setNotice('Action enregistrée.');
             await queryClient.invalidateQueries({ queryKey: ['workshop'] });
         } catch (error) {
@@ -162,11 +170,18 @@ export default function WorkshopTasksPage() {
     };
 
     const submit = action => {
-        if (!selected || disabled || terminal || foreignActive || !can(actionPermissions[action])) return;
-        if (action === 'start' && (blocked || ownOtherActive || running(selected) || available(selected) <= 0)) return;
-        if (['pause', 'complete', 'issue'].includes(action) && !ownActive) return;
+        if (!selected || disabled || terminal || (foreignActive && !['join', 'leave'].includes(action)) || !can(actionPermissions[action])) return;
+        if (action === 'start' && (blocked || assignedParticipant || ownOtherActive || running(selected) || available(selected) <= 0)) return;
+        if (['pause', 'complete', 'issue', 'machine-start'].includes(action) && !ownActive) return;
+        if (action === 'machine-stop' && !ownMachine) return;
+        if (action === 'join' && !canJoin) return;
+        if (action === 'leave' && !ownParticipation) return;
         const body = {};
-        if (['pause', 'issue'].includes(action)) {
+        if (action === 'machine-start') {
+            if (!selected.autonomous_allowed || !machineName.trim()) return;
+            body.machine_name = machineName.trim();
+        }
+        if (['pause', 'issue', 'leave'].includes(action)) {
             if (!reason.trim()) return;
             body.reason = reason.trim();
         }
@@ -196,6 +211,11 @@ export default function WorkshopTasksPage() {
             {tasksQuery.isError && <p role="alert" className="bg-red-50 p-4 mb-4 text-red-800">Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser.</p>}
             {failure && <div role="alert" className="bg-red-50 p-4 mb-4 text-red-800"><p>{failure}</p>{attempt.current && <button className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</button>}</div>}
             {notice && <p role="status" className="p-3 text-emerald-800">{notice}</p>}
+            {tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+                <h2 className="font-bold">Cycles machine en cours</h2>
+                <p className="text-sm mb-2">Ces cycles continuent pendant votre travail sur une autre commande.</p>
+                <div className="flex flex-wrap gap-2">{tasks.filter(task => task.machine_running).map(task => <button key={task.id} className={`${buttonStyle} bg-white text-indigo-900`} disabled={disabled} onClick={() => { setSelectedId(task.id); setDialog(null); setStation(''); setTeam(''); setNotice(''); setFailure(null); }}>{task.machine_name} · {task.order_reference} / {task.position_reference}</button>)}</div>
+            </section>}
             <div className="flex flex-wrap gap-4 mb-5">
                 <label>Poste<select aria-label="Poste" className="block min-h-12 rounded-lg p-3" value={station} onChange={event => setStation(event.target.value)}><option value="">Tous mes postes</option>{[...new Set(tasks.map(task => task.station).filter(Boolean))].map(code => <option key={code} value={code}>{tasks.find(task => task.station === code)?.station_name || code}</option>)}</select></label>
                 <label>Équipe<select aria-label="Équipe" className="block min-h-12 rounded-lg p-3" value={team} onChange={event => setTeam(event.target.value)}><option value="">Toutes mes équipes</option>{[...new Set(tasks.map(task => task.team).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select></label>
@@ -207,7 +227,7 @@ export default function WorkshopTasksPage() {
                     {visibleTasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-pressed={task.id === selectedId} onClick={() => { setSelectedId(task.id); setDialog(null); setReason(''); setQuantity(''); setNotice(''); setFailure(null); }} className={`w-full text-left rounded-xl border-2 p-4 bg-white ${task.id === selectedId ? 'border-blue-600' : 'border-slate-200'}`}>
                         <span className="block font-bold text-xl">{task.order_reference} / {task.position_reference}</span>
                         <span className="block">{task.station_name || task.station} · {task.team || 'Sans équipe'}</span>
-                        <span className="block">{statusLabels[task.status] || task.status} · {task.completed_quantity || 0} / {task.quantity} pièces</span>
+                        <span className="block">{task.machine_running ? `Cycle machine · ${task.machine_name}` : statusLabels[task.status] || task.status} · {task.completed_quantity || 0} / {task.quantity} pièces</span>
                         <span className="block text-sm">Affecté à : {task.assigned_to || 'équipe'} · Priorité opération {task.priority ?? '—'}</span>
                         <span className="block text-sm font-semibold">Priorité commande {task.order_priority ?? '—'} · Date attendue : {formatDate(task.due_date)}</span>
                     </button>)}
@@ -231,17 +251,34 @@ export default function WorkshopTasksPage() {
                         <p>Disponible en amont : {selected.available_quantity == null ? 'en attente de synchronisation' : `${available(selected)} pièce(s)`}</p>
                         <p className="text-4xl font-mono my-5" aria-label="Temps actif">{formatTime(Number(selected.active_seconds || 0) + elapsed)}</p>
                         <p className="text-sm text-slate-500 mb-4">Temps cumulé serveur{ownActive ? ' + session en cours' : ''}{!online || tasksQuery.isError ? ' · estimation depuis la dernière synchronisation' : ''}</p>
-                        {foreignActive && <p className="mb-3 text-amber-800">En cours par {owner(selected) || 'un autre opérateur'}.</p>}
+                        <p className="text-xl font-mono" aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds || 0) + machineElapsed)}</p>
+                        <p className="text-sm text-slate-500 mb-4">Temps machine autonome, séparé du temps opérateur.</p>
+                        {selected.machine_running && <p role="status" className="mb-4 rounded-xl bg-indigo-50 p-4 text-indigo-900">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Vous pouvez travailler sur une autre tâche. La fin du cycle ne valide aucune pièce automatiquement.</p>}
+                        {selected.participant_usernames?.length > 0 && <section aria-label="Travail en équipe" className="mb-4 rounded-xl border border-blue-200 p-4">
+                            <h3 className="font-bold">Travail en équipe</h3><p>Responsable : {owner(selected) || selected.assigned_to}. Seul le responsable déclare les pièces produites.</p>
+                            <p>Participants affectés : {selected.participant_usernames.join(', ')}</p>
+                            <p>Au travail : {selected.active_operators?.map(person => person.username).join(', ') || 'personne'}</p>
+                            <p className="text-sm">Le temps cumulé représente la main-d’œuvre : 2 personnes × 10 minutes = 20 minutes. Les pièces restent comptées une seule fois.</p>
+                            <ul>{selected.operator_times?.map(person => <li key={person.username}>{person.username} : {formatTime(person.active_seconds + (person.running ? Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0))}{person.running ? ' · en cours' : ''}</li>)}</ul>
+                            {assignedParticipant && <div className="flex flex-wrap gap-3 mt-3"><button className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || !canJoin || !can('planning:start')} onClick={() => submit('join')}>Rejoindre la tâche</button><button className={`${buttonStyle} bg-amber-100`} disabled={disabled || !ownParticipation || !can('planning:pause')} onClick={() => { setDialog('leave'); setReason(''); }}>Quitter la tâche</button></div>}
+                        </section>}
+                        {foreignActive && !ownParticipation && <p className="mb-3 text-amber-800">En cours par {owner(selected) || 'un autre opérateur'}.</p>}
                         {ownOtherActive && <p className="mb-3 text-amber-800">Une autre tâche est déjà en cours pour vous.</p>}
                         <div className="grid sm:grid-cols-2 gap-3">
-                            <button className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || terminal || blocked || running(selected) || ownOtherActive || available(selected) <= 0 || !can('planning:start')} onClick={() => submit('start')}>{selected.status === 'PAUSED' || blocked ? 'Reprendre' : 'Démarrer'}</button>
+                            <button className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || terminal || blocked || running(selected) || assignedParticipant || ownOtherActive || available(selected) <= 0 || !can('planning:start')} onClick={() => submit('start')}>{selected.status === 'PAUSED' || blocked ? 'Reprendre' : 'Démarrer'}</button>
                             <button className={`${buttonStyle} bg-amber-100`} disabled={disabled || !ownActive || !can('planning:pause')} onClick={() => { setDialog('pause'); setReason(''); }}>Pause avec motif</button>
                             <button className={`${buttonStyle} bg-emerald-700 text-white`} disabled={disabled || !ownActive || available(selected) <= 0 || !can('planning:stop')} onClick={() => { setDialog('complete'); setQuantity(''); }}>Déclarer une quantité terminée</button>
                             <button className={`${buttonStyle} bg-red-100 text-red-900`} disabled={disabled || !ownActive || !can('planning:report_issue')} onClick={() => { setDialog('issue'); setReason(''); }}>Signaler un blocage</button>
                         </div>
+                        {selected.autonomous_allowed && <div className="mt-3 grid sm:grid-cols-2 gap-3">
+                            <button className={`${buttonStyle} bg-indigo-700 text-white`} disabled={disabled || !ownActive || activePeople > 1 || !can('planning:start')} onClick={() => { setDialog('machine-start'); setMachineName(''); }}>Lancer un cycle autonome</button>
+                            <button className={`${buttonStyle} bg-indigo-100`} disabled={disabled || !ownMachine || !can('planning:stop')} onClick={() => submit('machine-stop')}>Terminer le cycle machine</button>
+                        </div>}
+                        {ownMachine && <p className="mt-2 text-sm">Après le cycle : reprenez le travail opérateur pour contrôler les pièces puis déclarer la quantité terminée.</p>}
                         {dialog && <form className="mt-5 border rounded-xl p-4" onSubmit={event => { event.preventDefault(); submit(dialog); }}>
-                            {dialog === 'complete' ? <label className="block font-bold">Quantité terminée maintenant<input className="block border rounded-lg p-3 mt-2 w-full min-h-14" type="number" min="1" max={available(selected)} step="1" required value={quantity} disabled={pending || Boolean(attempt.current)} onChange={event => setQuantity(event.target.value)} /><span className="block text-sm font-normal mt-2">Ajout au réalisé existant. Une quantité partielle ne termine pas toute l’opération.</span></label> : <label className="block font-bold">{dialog === 'pause' ? 'Motif de pause' : 'Raison du blocage'}<textarea className="block border rounded-lg p-3 mt-2 w-full" required value={reason} disabled={pending || Boolean(attempt.current)} onChange={event => setReason(event.target.value)} /></label>}
-                            <div className="flex flex-wrap gap-3 mt-4"><button className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || !ownActive || (dialog === 'complete' ? !Number.isInteger(Number(quantity)) || Number(quantity) <= 0 || Number(quantity) > available(selected) : !reason.trim())} type="submit">{pending ? 'Enregistrement…' : 'Confirmer'}</button><button className={buttonStyle} type="button" disabled={pending || Boolean(attempt.current)} onClick={() => setDialog(null)}>Annuler</button></div>
+                            {dialog === 'machine-start' ? <label className="block font-bold">Identifiant de la machine<input className="block border rounded-lg p-3 mt-2 w-full min-h-14" required maxLength={120} value={machineName} disabled={pending || Boolean(attempt.current)} onChange={event => setMachineName(event.target.value)} /><span className="block text-sm font-normal mt-2">Utilisez toujours le même identifiant physique, par exemple SOUDEUSE-01. Votre chronomètre opérateur s’arrêtera ; seul le temps machine continuera.</span></label> : dialog === 'complete' ? <label className="block font-bold">Quantité terminée maintenant<input className="block border rounded-lg p-3 mt-2 w-full min-h-14" type="number" min="1" max={available(selected)} step="1" required value={quantity} disabled={pending || Boolean(attempt.current)} onChange={event => setQuantity(event.target.value)} /><span className="block text-sm font-normal mt-2">Ajout au réalisé existant. Une quantité partielle ne termine pas toute l’opération.</span></label> : <label className="block font-bold">{dialog === 'leave' ? 'Motif de départ' : dialog === 'pause' ? 'Motif de pause' : 'Raison du blocage'}<textarea className="block border rounded-lg p-3 mt-2 w-full" required value={reason} disabled={pending || Boolean(attempt.current)} onChange={event => setReason(event.target.value)} /></label>}
+                            {['pause', 'complete', 'issue'].includes(dialog) && activePeople > 1 && <p className="mt-3 text-sm text-amber-900">Cette action arrêtera les chronomètres de tous les participants. La quantité sera déclarée une seule fois.</p>}
+                            <div className="flex flex-wrap gap-3 mt-4"><button className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || (dialog === 'leave' ? !ownParticipation : !ownActive) || (dialog === 'complete' ? !Number.isInteger(Number(quantity)) || Number(quantity) <= 0 || Number(quantity) > available(selected) : dialog === 'machine-start' ? !machineName.trim() : !reason.trim())} type="submit">{pending ? 'Enregistrement…' : 'Confirmer'}</button><button className={buttonStyle} type="button" disabled={pending || Boolean(attempt.current)} onClick={() => setDialog(null)}>Annuler</button></div>
                         </form>}
                     </>}
                 </section>

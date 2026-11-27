@@ -168,9 +168,8 @@ def position_visual(source_id: str, position_index: int, db: Session = Depends(g
                          models.Order.visual_url == visual_url,
                          models.Planning.workshop_sequence.isnot(None)).all())
         stations = {station.code for station in user.stations}
-        if not any(task.station in stations and
-                   (task.assigned_to == user.username if task.assigned_to else
-                    bool(task.team and task.team == user.team)) for task in tasks):
+        from ..services.workshop_execution import own_task
+        if not any(task.station in stations and own_task(user, task) for task in tasks):
             raise HTTPException(403, "Visuel réservé aux opérations affectées à cet opérateur.")
     resolved = resolve_preview(source_id)
     path = resolved["visual_paths"].get(position_index)

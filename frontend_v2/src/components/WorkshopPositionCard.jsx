@@ -71,9 +71,11 @@ export default function WorkshopPositionCard({ position, children, renderOperati
             {showOperations && <div className="space-y-3 border-t border-slate-100 p-5">
                 {(position.operations || []).length === 0 && <p className="text-sm text-slate-500">Aucune opération définie.</p>}
                 {(position.operations || []).map(operation => <div key={operation.id} className="rounded-xl bg-slate-50 p-4">
-                    <div className="flex flex-wrap justify-between gap-2 text-sm"><h4 className="font-bold">{operation.station_name || operation.station}</h4><span>{workshopStatusLabel(operation.status)}</span></div>
+                    <div className="flex flex-wrap justify-between gap-2 text-sm"><h4 className="font-bold">{operation.station_name || operation.station}</h4><span>{operation.machine_running ? `Cycle machine · ${operation.machine_name}` : workshopStatusLabel(operation.status)}</span></div>
                     <p className="mt-2 text-sm text-slate-600">{operation.completed_quantity ?? 0} / {operation.quantity ?? position.quantity ?? '—'} unités réalisées · {operation.estimated_minutes == null ? 'Estimation non renseignée' : `${operation.estimated_minutes} min estimées`}</p>
                     <p className="text-sm text-slate-500">Temps actif enregistré : {operation.active_seconds == null ? 'non renseigné' : `${Math.floor(Math.max(0, Number(operation.active_seconds)) / 60)} min`}</p>
+                    <p className="text-sm text-slate-500">Temps machine autonome : {Math.floor(Math.max(0, Number(operation.machine_seconds || 0)) / 60)} min{operation.machine_running ? ` · lancé par ${operation.machine_operator}` : ''}</p>
+                    {operation.participant_usernames?.length > 0 && <p className="text-sm text-slate-600">Participants affectés : {operation.participant_usernames.join(', ')} · Au travail : {operation.active_operators?.map(person => person.username).join(', ') || 'personne'}</p>}
                     {operation.issue_notes && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-red-700">{['ISSUE', 'BLOCKED'].includes(operation.status) ? 'Incident' : 'Notes incident / historique'} : {operation.issue_notes}</p>}
                     {renderOperation ? renderOperation(operation) : <p className="mt-2 text-sm">{operation.assigned_to || 'Sans opérateur'}{operation.team ? ` · ${operation.team}` : ''}</p>}
                 </div>)}

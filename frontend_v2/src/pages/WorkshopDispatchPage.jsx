@@ -19,17 +19,19 @@ function ErrorMessage({ error }) {
 }
 
 function AssignmentForm({ operation, resources, disabled, onSaved }) {
-    const [draft, setDraft] = useState(() => ({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '' }));
+    const [draft, setDraft] = useState(() => ({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '', autonomous_allowed: Boolean(operation.autonomous_allowed), participant_usernames: operation.participant_usernames || [] }));
     const [dirty, setDirty] = useState(false);
     useEffect(() => {
-        if (!dirty) setDraft({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '' });
-    }, [operation.assigned_to, operation.team, operation.priority, operation.estimated_minutes, dirty]);
+        if (!dirty) setDraft({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '', autonomous_allowed: Boolean(operation.autonomous_allowed), participant_usernames: operation.participant_usernames || [] });
+    }, [operation.assigned_to, operation.team, operation.priority, operation.estimated_minutes, operation.autonomous_allowed, operation.participant_usernames, dirty]);
     const operators = (resources?.operators || []).filter(operator => (operator.stations || []).includes(operation.station));
-    const eligible = !draft.assigned_to || operators.some(operator => operator.username === draft.assigned_to);
+    const eligible = (!draft.assigned_to || operators.some(operator => operator.username === draft.assigned_to)) &&
+        (!draft.participant_usernames.length || Boolean(draft.assigned_to)) &&
+        draft.participant_usernames.every(name => name !== draft.assigned_to && operators.some(operator => operator.username === name));
     const mutation = useMutation({
         mutationFn: async () => api.patch(`/v2/workshop/tasks/${encodeURIComponent(operation.id)}/assign`, {
             assigned_to: draft.assigned_to || null, team: draft.team.trim() || null,
-            priority: draft.priority, estimated_minutes: draft.estimated_minutes === '' ? null : Number(draft.estimated_minutes),
+            participant_usernames: draft.participant_usernames, autonomous_allowed: draft.autonomous_allowed, priority: draft.priority, estimated_minutes: draft.estimated_minutes === '' ? null : Number(draft.estimated_minutes),
         }),
         onSuccess: async () => { await onSaved(); setDirty(false); },
     });
@@ -44,7 +46,10 @@ function AssignmentForm({ operation, resources, disabled, onSaved }) {
             <label className="text-xs font-semibold text-slate-600">Équipe<input className={inputClass} value={draft.team} maxLength={120} onChange={e => change('team', e.target.value)} placeholder="Équipe (facultatif)" /></label>
             <label className="text-xs font-semibold text-slate-600">Priorité opération<select aria-label="Priorité opération" className={inputClass} value={draft.priority} onChange={e => change('priority', Number(e.target.value))}>{!priorities.includes(draft.priority) && <option value={draft.priority}>{priorityLabel(draft.priority)}</option>}{priorities.map(value => <option key={value} value={value}>{priorityLabel(value)}</option>)}</select></label>
             <label className="text-xs font-semibold text-slate-600">Estimation totale (min)<input type="number" className={inputClass} min="0" step="1" value={draft.estimated_minutes} onChange={e => change('estimated_minutes', e.target.value)} /></label>
+            <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={draft.autonomous_allowed} onChange={e => change('autonomous_allowed', e.target.checked)} />Autoriser un cycle machine autonome</label>
+            <div className="sm:col-span-2 xl:col-span-4"><p className="text-sm font-semibold">Participants au travail en équipe</p><p className="text-xs text-slate-500 mb-2">L’opérateur choisi ci-dessus est responsable des quantités. Chaque participant démarre son propre chronomètre en rejoignant la tâche.</p><div className="flex flex-wrap gap-3">{operators.filter(operator => operator.username !== draft.assigned_to).map(operator => <label key={operator.username} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.participant_usernames.includes(operator.username)} onChange={e => change('participant_usernames', e.target.checked ? [...draft.participant_usernames, operator.username] : draft.participant_usernames.filter(name => name !== operator.username))} />{operator.full_name || operator.username}</label>)}</div>{draft.participant_usernames.filter(name => !operators.some(operator => operator.username === name) || name === draft.assigned_to).map(name => <button type="button" key={name} className={buttonClass} onClick={() => change('participant_usernames', draft.participant_usernames.filter(item => item !== name))}>Retirer {name} (habilitation à vérifier)</button>)}</div>
         </fieldset>
+        <p className="text-xs text-slate-500">À réserver aux opérations qui peuvent se poursuivre sans présence humaine. Les temps opérateur et machine seront comptés séparément.</p>
         {!eligible && <p className="text-sm text-amber-800">Choisissez un opérateur habilité pour ce poste ou retirez l’affectation.</p>}
         <ErrorMessage error={mutation.error} />
         <button className={buttonClass} disabled={disabled || !dirty || !eligible || mutation.isPending}>{mutation.isPending ? 'Affectation en cours…' : 'Enregistrer l’affectation'}</button>

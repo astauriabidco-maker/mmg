@@ -336,6 +336,8 @@ class Planning(Base):
     completed_quantity = Column(Integer, nullable=False, default=0, server_default="0")
     team = Column(String, nullable=True)
     estimated_minutes = Column(Float, nullable=True)
+    autonomous_allowed = Column(Boolean, nullable=False, default=False, server_default="false")
+    workshop_members = relationship("WorkshopTaskMember", cascade="all, delete-orphan")
     workshop_sequence = Column(Integer, nullable=True)
     workshop_quantity = Column(Integer, nullable=True)
     __table_args__ = (
@@ -925,12 +927,18 @@ class Station(Base):
     order_index = Column(Integer, default=0) # Sequence order
 
 
+class WorkshopTaskMember(Base):
+    __tablename__ = "workshop_task_members"
+    task_id = Column(Integer, ForeignKey("planning.id"), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+
+
 class WorkshopSession(Base):
     __tablename__ = "workshop_sessions"
     __table_args__ = (
         CheckConstraint("total_seconds >= 0", name="ck_workshop_session_seconds"),
         CheckConstraint(
-            "(ended_at IS NULL AND active_task_id IS NOT NULL AND active_task_id = task_id "
+            "(ended_at IS NULL AND (active_task_id IS NULL OR active_task_id = task_id) "
             "AND active_user_id IS NOT NULL AND active_user_id = user_id) OR "
             "(ended_at IS NOT NULL AND active_task_id IS NULL AND active_user_id IS NULL)",
             name="ck_workshop_session_active",
@@ -938,7 +946,8 @@ class WorkshopSession(Base):
     )
     id = Column(Integer, primary_key=True)
     task_id = Column(Integer, ForeignKey("planning.id"), nullable=False, index=True)
-    # Portable unique nullable slot: at most one open session for a task.
+    # Only the responsible operator holds this slot; helpers leave it null.
+    # The unique user slot covers both roles, including across different tasks.
     active_task_id = Column(Integer, ForeignKey("planning.id"), nullable=True, unique=True)
     active_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, unique=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -947,6 +956,27 @@ class WorkshopSession(Base):
     ended_at = Column(DateTime, nullable=True)
     total_seconds = Column(Integer, nullable=False, default=0)
     reason = Column(Text, nullable=True)
+
+
+class WorkshopMachineCycle(Base):
+    __tablename__ = "workshop_machine_cycles"
+    __table_args__ = (
+        CheckConstraint("total_seconds >= 0", name="ck_machine_cycle_seconds"),
+        CheckConstraint(
+            "(ended_at IS NULL AND active_task_id = task_id AND active_task_id IS NOT NULL "
+            "AND active_machine_key = machine_key AND active_machine_key IS NOT NULL) OR "
+            "(ended_at IS NOT NULL AND active_task_id IS NULL AND active_machine_key IS NULL)",
+            name="ck_machine_cycle_active"),
+    )
+    id = Column(Integer, primary_key=True)
+    task_id = Column(Integer, ForeignKey("planning.id"), nullable=False, index=True)
+    active_task_id = Column(Integer, ForeignKey("planning.id"), nullable=True, unique=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    machine_key = Column(String(120), nullable=False)
+    active_machine_key = Column(String(120), nullable=True, unique=True)
+    started_at = Column(DateTime, nullable=False, default=utcnow)
+    ended_at = Column(DateTime, nullable=True)
+    total_seconds = Column(Integer, nullable=False, default=0)
 
 
 class WorkshopEvent(Base):

@@ -46,6 +46,7 @@ async function mockWorkshop(page, options = {}) {
         if (path === '/v2/workshop/resources') return json({
             stations: [{ code: 'CUT', display_name: 'Débit', material: 'ALU', order_index: 1 }],
             operators: [{ username: 'synthetic-cut', full_name: 'Opérateur débit fictif', stations: ['CUT'] },
+                { username: 'synthetic-helper', full_name: 'Aide débit fictif', stations: ['CUT'] },
                 { username: 'synthetic-fit', full_name: 'Opérateur montage fictif', stations: ['FIT'] }], teams: [],
         });
         if (path === '/v2/workshop-imports/synthetic/visual/0') {
@@ -124,7 +125,19 @@ test('affectation habilitée, priorité numérique et estimation explicite', asy
     await form.getByLabel('Estimation totale (min)').fill('60');
     await form.getByRole('button', { name: 'Enregistrer l’affectation' }).click();
     await expect.poll(() => state.writes.length).toBe(1);
-    expect(state.writes[0].body).toEqual({ assigned_to: 'synthetic-cut', team: 'Équipe synthétique', priority: 50, estimated_minutes: 60 });
+    expect(state.writes[0].body).toEqual({ assigned_to: 'synthetic-cut', team: 'Équipe synthétique', priority: 50, estimated_minutes: 60, autonomous_allowed: false, participant_usernames: [] });
+    await expect(form.getByText('Affectation enregistrée')).toBeVisible();
+});
+
+test('le chef affecte un responsable et un participant habilité, avec autorisation machine explicite', async ({ page }) => {
+    const state = await mockWorkshop(page);
+    const form = page.getByRole('form', { name: 'Affectation Débit' });
+    await form.getByLabel('Opérateur autorisé').selectOption('synthetic-cut');
+    await form.getByRole('checkbox', { name: 'Aide débit fictif', exact: true }).check();
+    await form.getByRole('checkbox', { name: 'Autoriser un cycle machine autonome' }).check();
+    await form.getByRole('button', { name: 'Enregistrer l’affectation' }).click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    expect(state.writes[0].body).toMatchObject({ assigned_to: 'synthetic-cut', participant_usernames: ['synthetic-helper'], autonomous_allowed: true });
     await expect(form.getByText('Affectation enregistrée')).toBeVisible();
 });
 
