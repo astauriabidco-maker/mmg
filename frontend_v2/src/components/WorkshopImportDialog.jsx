@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Upload, Trash2, FileCheck, AlertTriangle } from 'lucide-react';
 import api from '../services/api';
-import WorkshopBureauChecklist, { emptyBureauReview } from './WorkshopBureauChecklist';
 import WorkshopPrivateDocument from './WorkshopPrivateDocument';
 
 const inputClass = 'w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-900';
@@ -74,8 +73,6 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
 
     const editPosition = (index, field, value) => setForm(current => ({ ...current,
         positions: current.positions.map((position, offset) => offset === index ? { ...position, [field]: value } : position),
-        bureau_review: { ...current.bureau_review, document: { ...current.bureau_review.document, counts_checked: false },
-            positions: current.bureau_review.positions.map((row, offset) => offset === index ? { ...row, checks: {}, ...(field === 'reference' ? { reference: value } : {}) } : row) },
     }));
     const upload = async event => {
         event.preventDefault();
@@ -88,7 +85,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
             if (controller.signal.aborted) return;
             setPreview(response.data);
             setForm({ reference: response.data.reference || '', client_name: response.data.client_name || '',
-                bureau_review: emptyBureauReview(response.data.positions), priority: 25, due_date: '', notes: '', positions: response.data.positions.map((position, index) => ({
+                priority: 25, due_date: '', notes: '', positions: response.data.positions.map((position, index) => ({
                     ...position, source_position_index: index, position_type: position.position_type || 'FABRICATION',
                 })) });
         } catch (err) { if (!controller.signal.aborted) setError(errorMessage(err)); }
@@ -124,7 +121,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
             className="bg-white rounded-2xl shadow-xl max-w-6xl w-full max-h-[94vh] flex flex-col overflow-hidden">
             <header className="flex justify-between items-center p-5 border-b">
                 <div><h2 id="workshop-import-title" className="text-xl font-bold">Importer un dossier atelier</h2>
-                    <p className="text-sm text-slate-500">PDF → contrôle bureau → dossier brouillon → répartition</p></div>
+                    <p className="text-sm text-slate-500">PDF → brouillon → contrôle bureau → répartition</p></div>
                 <button type="button" aria-label="Fermer" disabled={busy} onClick={onClose} className="p-2 disabled:opacity-40"><X /></button>
             </header>
             <div className="overflow-y-auto p-5 space-y-5">
@@ -156,7 +153,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                     <h3 className="font-bold">Positions à valider ({form.positions.length})</h3>
                     {form.positions.map((position, index) => <article key={position.source_position_index} className="border rounded-xl p-4 space-y-3">
                         <div className="flex justify-between items-center"><h4 className="font-semibold">Position {position.reference} · page {position.source_page}</h4>
-                            <button type="button" aria-label={`Retirer la position ${position.reference}`} disabled={busy} onClick={() => setForm({ ...form, positions: form.positions.filter((_, offset) => offset !== index), bureau_review: { ...form.bureau_review, document: { ...form.bureau_review.document, counts_checked: false }, positions: form.bureau_review.positions.filter((_, offset) => offset !== index) } })} className="p-2 text-red-700"><Trash2 size={18} /></button></div>
+                            <button type="button" aria-label={`Retirer la position ${position.reference}`} disabled={busy} onClick={() => setForm({ ...form, positions: form.positions.filter((_, offset) => offset !== index) })} className="p-2 text-red-700"><Trash2 size={18} /></button></div>
                         {!!position.warnings?.length && <p className="text-sm text-amber-800 bg-amber-50 p-2 rounded-lg">{position.warnings.join(' ')}</p>}
                         <div className="grid lg:grid-cols-2 gap-4">
                             <PrivateVisual url={position.visual_url} />
@@ -176,7 +173,6 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                         <label className="block">Description<textarea maxLength={4000} className={inputClass} rows={3} value={position.description || ''} onChange={e => editPosition(index, 'description', e.target.value)} /></label>
                         <label className="block">Notes / longueur accessoire<textarea maxLength={4000} className={inputClass} value={position.notes || ''} onChange={e => editPosition(index, 'notes', e.target.value)} /></label>
                     </article>)}
-                    <WorkshopBureauChecklist positions={form.positions} value={form.bureau_review} disabled={busy} onChange={bureau_review => setForm({ ...form, bureau_review })} />
                     {!form.positions.length && <p role="alert" className="text-amber-800">Aucune position à confirmer. Choisissez un autre PDF.</p>}
                     <footer className="flex flex-wrap justify-between gap-3 border-t pt-4">
                         <button type="button" disabled={busy} onClick={() => { setPreview(null); setForm(null); setError(''); }} className="px-4 py-2 border rounded-lg">Changer de PDF</button>

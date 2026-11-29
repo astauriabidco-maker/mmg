@@ -3,6 +3,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from ..core.security import get_current_user
 from ..core.websocket import manager
 from ..database import get_db
+from .. import models
 from ..services import workshop_execution as service
 
 router = APIRouter(prefix="/v2/workshop", tags=["workshop"])
@@ -57,6 +59,30 @@ class BureauPositionChecks(Request):
     visual: StrictBool = False
     opening: StrictBool = False
     accessories: StrictBool = False
+    atelier_text: StrictBool = False
+
+
+class AtelierCrop(Request):
+    left: StrictInt = Field(default=0, ge=0, le=95)
+    top: StrictInt = Field(default=0, ge=0, le=95)
+    right: StrictInt = Field(default=0, ge=0, le=95)
+    bottom: StrictInt = Field(default=0, ge=0, le=95)
+
+    @model_validator(mode="after")
+    def usable_area(self):
+        if self.left + self.right > 95 or self.top + self.bottom > 95:
+            raise ValueError("Conserver au moins 5 % de la largeur et de la hauteur du visuel")
+        return self
+
+
+class AtelierVisualSelection(Request):
+    position_id: StrictInt = Field(gt=0)
+    crop: AtelierCrop | None
+
+
+class AtelierVisualReview(Request):
+    expected_revision: StrictInt = Field(ge=1)
+    selections: list[AtelierVisualSelection] = Field(min_length=1, max_length=500)
 
 
 class BureauPositionReview(Request):
@@ -66,6 +92,7 @@ class BureauPositionReview(Request):
     technical_document: str = Field(default="", max_length=2000)
     accessory_preparation: str = Field(default="", max_length=4000)
     resolution: str = Field(default="", max_length=4000)
+    atelier_crop: AtelierCrop | None = None
 
 
 class BureauReview(Request):
@@ -88,6 +115,10 @@ class BureauReviewAction(Request):
     expected_revision: StrictInt = Field(ge=1)
     review: BureauReview
     position_specs: list[BureauPositionSpec] | None = Field(default=None, max_length=500)
+
+
+class BureauTransmitAction(BureauReviewAction):
+    authorized_and_visuals_checked: StrictBool
 
 
 class Assignment(Request):
@@ -155,13 +186,57 @@ def orders(db: Session = Depends(get_db), current_user: dict = Depends(view)):
 
 
 @router.get("/orders/{order_id}")
-def order(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
-    return service.get_workshop_order(db, order_id, current_user)
+def order(order_id: int, bureau: bool = False, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.get_workshop_order(db, order_id, current_user, bureau=bureau)
 
 
 @router.get("/tasks")
 def tasks(mine: bool = True, db: Session = Depends(get_db), current_user: dict = Depends(view)):
     return service.list_tasks(db, current_user, mine=mine)
+
+
+@router.get("/positions/{position_id}/visual")
+def atelier_visual(position_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    user = service.actor(db, current_user)
+    position = db.get(models.Order, position_id)
+    if position is None or position.workshop_batch is None:
+        raise HTTPException(404, "Visuel atelier introuvable.")
+    if not service.dispatcher(db, user):
+        stations = service.station_codes(user)
+        if not any(task.station in stations and service.own_task(user, task) for task in service.operations(db, position_id)):
+            raise HTTPException(403, "Visuel réservé à votre affectation.")
+    selection = service.atelier_visual_selection(position)
+    if selection is None:
+        raise HTTPException(404, "Aucun visuel approuvé pour l’atelier.")
+    source_id, index, margins = selection
+    from .v2_workshop_imports import VISUAL_HEADERS, source_visual_path
+    from ..services.workshop_pdf_import import render_atelier_crop, render_technical_crop, resolve_preview
+    if "rect" in margins:
+        content = render_technical_crop(resolve_preview(source_id)["source_path"], margins)
+    else:
+        content = render_atelier_crop(source_visual_path(source_id, index), AtelierCrop.model_validate(margins).model_dump())
+    return Response(content, media_type="image/png", headers=VISUAL_HEADERS)
+
+
+@router.get("/orders/{order_id}/bureau-assessment")
+def bureau_assessment(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.get_exception_assessment(db, order_id, current_user)
+
+
+@router.post("/orders/{order_id}/bureau-transmit")
+async def bureau_transmit(order_id: int, payload: BureauTransmitAction, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    if not payload.authorized_and_visuals_checked:
+        raise HTTPException(422, "Confirmez l’autorisation de fabrication et la confidentialité des visuels.")
+    def transmit():
+        service.review_bureau_order(db, order_id, payload.model_dump(), current_user, by_exceptions=True)
+        return service.release_order(db, order_id, current_user)
+    return await mutate(db, transmit)
+
+
+@router.patch("/orders/{order_id}/atelier-visuals")
+async def review_released_visuals(order_id: int, payload: AtelierVisualReview, db: Session = Depends(get_db),
+                                  current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.review_released_visuals(db, order_id, payload.model_dump(), current_user))
 
 
 @router.get("/resources")

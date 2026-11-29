@@ -4,6 +4,8 @@ import { Square, Clock, List, LogOut, ChevronDown, Repeat, AlertTriangle, CheckC
 import api, { API_BASE_URL } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { getDefaultPathForUser, isAtelierUser } from '../utils/roleNavigation';
+import { operationSignals } from '../utils/workshopSignals';
+import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
 
 export default function OperatorDashboard() {
     const { logout, user } = useAuth();
@@ -227,21 +229,9 @@ export default function OperatorDashboard() {
                                     <span className="font-bold text-lg text-slate-800">
                                         {item.order_reference}
                                     </span>
-                                    <span className="text-[10px] text-slate-400 font-medium truncate max-w-[150px]">
-                                        {item.order?.client_name || "Client Inconnu"}
-                                    </span>
                                 </div>
                                 <div className="flex flex-col items-end gap-1">
-                                    <span className={`px-2 py-1 rounded-md text-[10px] font-black uppercase tracking-wider ${item.priority > 5 ? 'bg-orange-100 text-orange-600' : 'bg-slate-100 text-slate-500'
-                                        }`}>
-                                        Prio {item.priority}
-                                    </span>
-                                    {item.status !== "PENDING" && item.status !== "IN_PROGRESS" && (
-                                        <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase ${item.status === "PAUSED" ? "bg-orange-500 text-white" : "bg-red-500 text-white"
-                                            }`}>
-                                            {getStatusMeta(item.status).label}
-                                        </span>
-                                    )}
+                                    <WorkshopSignalBadges signals={operationSignals(item)} />
                                     {item.status === "IN_PROGRESS" && item.assigned_to && (
                                         <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-blue-500 text-white shadow-sm flex items-center gap-1">
                                             <Users className="w-2 h-2"/> {item.assigned_to}

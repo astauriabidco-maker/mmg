@@ -18,7 +18,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from .. import models as m
 from ..core.security import roles_have_permission
 from ..core.time import utcnow
-from .workshop_bureau import bureau_blockers, technical_snapshot
+from .workshop_bureau import assess_exceptions, bureau_blockers, completed_exception_review, technical_snapshot
 
 
 def fail(detail, status=409):
@@ -236,10 +236,70 @@ def serialize_task(db, task, now=None, snapshot=None):
             "server_time": iso(now)}
 
 
-def bureau_position_spec(batch, reference):
+def bureau_position_review(batch, reference):
     review = (batch.bureau_review or {}).get("review") or {}
-    row = next((row for row in review.get("positions", []) if row["reference"] == reference), {})
+    return next((row for row in review.get("positions", []) if row["reference"] == reference), {})
+
+
+def bureau_position_spec(batch, reference):
+    row = bureau_position_review(batch, reference)
     return {key: row.get(key, "") for key in ("opening", "technical_document", "accessory_preparation", "resolution")}
+
+
+def atelier_visual_source(position):
+    batch = position.workshop_batch
+    if not batch.source_id or not position.visual_url:
+        return None
+    prefix = f"/v2/workshop-imports/{batch.source_id}/visual/"
+    index = position.visual_url.removeprefix(prefix)
+    if index == position.visual_url or not index.isdecimal():
+        return None
+    return batch.source_id, int(index)
+
+
+def atelier_visual_selection(position):
+    batch = position.workshop_batch
+    source = atelier_visual_source(position)
+    if batch.status == "DRAFT" or source is None:
+        return None
+    row = bureau_position_review(batch, position.position_reference)
+    if row.get("atelier_crop") is not None:
+        return (*source, row["atelier_crop"])
+    crop = row.get("atelier_auto_crop")
+    return (*source, crop) if crop is not None else None
+
+
+def atelier_position(position):
+    batch = position.workshop_batch
+    row = bureau_position_review(batch, position.position_reference)
+    labels_checked = batch.status != "DRAFT" and row.get("checks", {}).get("atelier_text") is True
+    selection = atelier_visual_selection(position)
+    visual_url = None
+    if selection:
+        revision = digest(selection[2])[:12]
+        visual_url = f"/v2/workshop/positions/{position.id}/visual?v={revision}"
+    return {
+        "reference": (position.position_reference if labels_checked else None) or f"POS-{position.id}",
+        "system_type": position.system_type if labels_checked else None,
+        "color": position.color if labels_checked else None,
+        "bureau_spec": {key: row.get(key, "") for key in ("opening", "accessory_preparation")} if labels_checked else {},
+        "visual_url": visual_url,
+    }
+
+
+def atelier_order(db, batch, snapshot=None):
+    order = serialize_workshop_order(db, batch, snapshot)
+    positions = {position.id: position for position in batch.positions}
+    technical_positions = [
+        {**{key: entry[key] for key in ("id", "position_type", "quantity", "width", "height", "material", "operations")},
+         **atelier_position(positions[entry["id"]])}
+        for entry in order["positions"]
+    ]
+    public_keys = ("id", "status", "priority", "due_date", "revision", "updated_at", "updated_by",
+                   "active_seconds", "machine_seconds", "state", "bureau_control_required")
+    return {**{key: order[key] for key in public_keys}, "reference": f"AT-{batch.id}",
+            "positions": technical_positions, "bureau_blocker_count": len(order["bureau_blockers"]),
+            "has_source_visuals": any(atelier_visual_source(position) for position in batch.positions)}
 
 
 def serialize_workshop_order(db, batch, snapshot=None):
@@ -272,12 +332,31 @@ def serialize_workshop_order(db, batch, snapshot=None):
                      else "ready"}
 
 
-def get_workshop_order(db, id, current_user):
+def get_workshop_order(db, id, current_user, bureau=False):
     user = actor(db, current_user)
     require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
     if not dispatcher(db, user):
         fail("Accès bureau ou répartition requis", 403)
-    return serialize_workshop_order(db, batch_by_id(db, id))
+    batch = batch_by_id(db, id)
+    if bureau:
+        require(db, user, "SALES_EDIT")
+        return serialize_workshop_order(db, batch)
+    return atelier_order(db, batch)
+
+
+def load_exception_assessment(order, review):
+    from .workshop_pdf_import import bureau_source_facts, resolve_preview
+    if not order["source_id"]:
+        fail("Le PDF source est nécessaire pour le contrôle par exception.", 422)
+    source = resolve_preview(order["source_id"])
+    return assess_exceptions(order, bureau_source_facts(source), review)
+
+
+def get_exception_assessment(db, batch_id, current_user):
+    order = get_workshop_order(db, batch_id, current_user, bureau=True)
+    if order["status"] != "DRAFT":
+        fail("Ce dossier est déjà transmis.", 409)
+    return load_exception_assessment(order, (order["bureau_review"] or {}).get("review") or {})
 
 
 def list_orders(db, current_user):
@@ -288,7 +367,7 @@ def list_orders(db, current_user):
     batches = (db.query(m.WorkshopBatch).options(selectinload(m.WorkshopBatch.positions))
                .order_by(m.WorkshopBatch.id.desc()).all())
     snapshot = _load_execution_snapshot(db, [position.id for batch in batches for position in batch.positions])
-    return [serialize_workshop_order(db, batch, snapshot) for batch in batches]
+    return [atelier_order(db, batch, snapshot) for batch in batches]
 
 
 def list_tasks(db, current_user, mine=True):
@@ -308,15 +387,12 @@ def list_tasks(db, current_user, mine=True):
     result = []
     for task in tasks:
         p = task.order
+        position = atelier_position(p)
         result.append({**serialize_task(db, task, now, snapshot), "order_id": p.batch_id,
-            "order_reference": p.workshop_batch.reference, "position_id": p.id,
-            "position_reference": p.position_reference, "description": p.description,
-            "bureau_spec": bureau_position_spec(p.workshop_batch, p.position_reference),
+            "order_reference": f"AT-{p.batch_id}", "position_id": p.id,
+            "position_reference": position.pop("reference"), **position,
             "width": p.width, "height": p.height, "material": value(p.material),
-            "color": p.color, "visual_url": p.visual_url, "notes": p.notes,
-            "system_type": p.system_type, "source_page": p.source_page,
             "position_type": p.position_type or "FABRICATION",
-            "order_notes": p.workshop_batch.notes,
             "order_priority": p.workshop_batch.priority,
             "due_date": iso(p.workshop_batch.due_date), "revision": p.workshop_batch.revision,
             "updated_by": p.workshop_batch.updated_by,
@@ -358,7 +434,7 @@ def parse_date(v):
 def create_workshop_order(db, payload, current_user):
     """Accept only a server-confirmed import dict; source/visual ownership is the importer's responsibility."""
     user = actor(db, current_user)
-    require(db, user, "PROD_EDIT", "SALES_EDIT")
+    require(db, user, "SALES_EDIT")
     source = payload.get("source_id")
     if not isinstance(source, str) or not source.strip() or len(source) > 256:
         fail("source_id serveur requis", 422)
@@ -455,7 +531,7 @@ def create_workshop_order(db, payload, current_user):
 
 def update_order(db, batch_id, payload, current_user):
     user = actor(db, current_user)
-    require(db, user, "PROD_EDIT", "planning:assign", "SALES_EDIT")
+    require(db, user, "SALES_EDIT")
     batch = batch_by_id(db, batch_id, lock=True)
     before = {"revision": batch.revision, "priority": batch.priority,
               "notes": batch.notes, "due_date": iso(batch.due_date)}
@@ -474,7 +550,7 @@ def update_order(db, batch_id, payload, current_user):
                 "priority": batch.priority, "notes": batch.notes, "due_date": iso(batch.due_date)},
                 "by": user.username, "at": iso(batch.updated_at)}))
         db.flush()
-    return serialize_workshop_order(db, batch)
+    return atelier_order(db, batch)
 
 
 def release_order(db, batch_id, current_user):
@@ -483,6 +559,7 @@ def release_order(db, batch_id, current_user):
     batch = batch_by_id(db, batch_id, lock=True)
     if batch.status == "DRAFT":
         if batch.bureau_control_required:
+            require(db, user, "SALES_EDIT")
             serialized = serialize_workshop_order(db, batch)
             blockers = serialized["bureau_blockers"]
             if blockers:
@@ -497,7 +574,7 @@ def release_order(db, batch_id, current_user):
         touch(db, batch, username=user.username)
         batch.status = "TO_ASSIGN"
         db.flush()
-    return serialize_workshop_order(db, batch)
+    return atelier_order(db, batch)
 
 
 def locked_task(db, task_id):
@@ -775,9 +852,9 @@ def stop_forgotten_timer(db, task_id, payload, current_user):
     return response
 
 
-def review_bureau_order(db, batch_id, payload, current_user):
+def review_bureau_order(db, batch_id, payload, current_user, *, by_exceptions=False):
     user = actor(db, current_user)
-    require(db, user, "PROD_EDIT", "SALES_EDIT")
+    require(db, user, "SALES_EDIT")
     batch = batch_by_id(db, batch_id, lock=True)
     if batch.status != "DRAFT":
         fail("Le contrôle bureau doit précéder la diffusion : dossier déjà transmis")
@@ -803,9 +880,19 @@ def review_bureau_order(db, batch_id, payload, current_user):
                 task.workshop_quantity = position.quantity
         db.flush()
     before = batch.bureau_review or {}
-    envelope = {"source": before.get("source", {}), "review": payload["review"],
-                "by": user.username, "at": iso(utcnow())}
-    snapshot = serialize_workshop_order(db, batch)["positions"]
+    order = serialize_workshop_order(db, batch)
+    snapshot = order["positions"]
+    review = payload["review"]
+    evidence = {}
+    if by_exceptions:
+        assessment = load_exception_assessment(order, review)
+        issues = assessment["document_issues"] + [f"{row['reference']} : {issue}" for row in assessment["positions"] for issue in row["issues"]]
+        if issues:
+            fail("Contrôle bureau incomplet : " + " · ".join(issues), 422)
+        review = completed_exception_review(assessment, review)
+        evidence = {"mode": "exceptions-v1", "source_id": batch.source_id, "assessment": assessment}
+    envelope = {"source": before.get("source", {}), "review": review,
+                "by": user.username, "at": iso(utcnow()), **evidence}
     envelope["snapshot"] = technical_snapshot(snapshot)
     envelope["validated_positions"] = [{key: p.get(key) for key in ("reference", "quantity", "width", "height", "material", "position_type", "system_type", "color", "notes", "visual_url")} for p in snapshot]
     batch.bureau_review = envelope
@@ -814,5 +901,42 @@ def review_bureau_order(db, batch_id, payload, current_user):
     db.add(m.WorkshopEvent(request_id="bureau-review-" + uuid4().hex, task_id=first_task.id,
         user_id=user.id, action="bureau-review", payload_hash=digest(payload),
         response={"before": before, "after": envelope, "batch_id": batch.id}))
+    db.flush()
+    return serialize_workshop_order(db, batch)
+
+
+def review_released_visuals(db, batch_id, payload, current_user):
+    user = actor(db, current_user)
+    require(db, user, "SALES_EDIT")
+    batch = batch_by_id(db, batch_id, lock=True)
+    if batch.status == "DRAFT":
+        fail("Utilisez le contrôle bureau du brouillon", 409)
+    by_id = {position.id: position for position in batch.positions}
+    requested = payload["selections"]
+    ids = {row["position_id"] for row in requested}
+    if len(ids) != len(requested) or not ids <= by_id.keys():
+        fail("Positions inconnues ou répétées", 422)
+    changes = {}
+    for item in requested:
+        position = by_id[item["position_id"]]
+        if item["crop"] is not None and not atelier_visual_source(position):
+            fail("Aucun visuel PDF source pour cette position", 422)
+        changes[position.position_reference] = item["crop"]
+    touch(db, batch, payload["expected_revision"], username=user.username)
+    envelope = dict(batch.bureau_review or {})
+    review = dict(envelope.get("review") or {})
+    rows = {row["reference"]: dict(row) for row in review.get("positions", [])}
+    previous = {ref: rows.get(ref, {}).get("atelier_crop") for ref in changes}
+    for ref, crop in changes.items():
+        row = rows.setdefault(ref, {"reference": ref, "checks": {}})
+        row["atelier_crop"] = crop
+        row.pop("atelier_auto_crop", None)
+    review["positions"] = list(rows.values())
+    batch.bureau_review = {**envelope, "review": review}
+    first_task = next((task for position in batch.positions for task in operations(db, position.id)), None)
+    if first_task:
+        db.add(m.WorkshopEvent(request_id="atelier-visual-" + uuid4().hex, task_id=first_task.id,
+            user_id=user.id, action="atelier-visual-review", payload_hash=digest(payload),
+            response={"before": previous, "after": changes, "by": user.username, "at": iso(utcnow())}))
     db.flush()
     return serialize_workshop_order(db, batch)

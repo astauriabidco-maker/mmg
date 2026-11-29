@@ -5,16 +5,17 @@ import api, { API_BASE_URL } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import WorkshopPositionCard from '../components/WorkshopPositionCard';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
+import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
+import { isBlocked, isClosed, isRunning, operationSignals, sortByAttention, workshopDay } from '../utils/workshopSignals';
 import { productionSummary } from '../utils/workshopOverview';
 import { userHasPermission } from '../utils/roleNavigation';
 
-const running = task => ['RUNNING', 'IN_PROGRESS'].includes(task.status);
-const finished = task => ['DONE', 'COMPLETED', 'CANCELLED'].includes(task.status);
+const running = task => isRunning(task.status);
+const finished = task => isClosed(task.status);
 const owner = task => Object.prototype.hasOwnProperty.call(task, 'active_operator')
     ? task.active_operator
     : task.active_username ?? task.active_user?.username ?? (typeof task.active_user === 'string' ? task.active_user : null) ?? task.active_session?.username ?? task.assigned_to;
 const available = task => Math.max(0, Math.min(Number(task.quantity) - Number(task.completed_quantity || 0), Number(task.available_quantity ?? 0)));
-const statusLabels = { PENDING: 'À faire', READY: 'À faire', RUNNING: 'En cours', IN_PROGRESS: 'En cours', PAUSED: 'En pause', ISSUE: 'Bloqué', BLOCKED: 'Bloqué', DONE: 'Terminé', COMPLETED: 'Terminé', CANCELLED: 'Annulé' };
 const actionPermissions = { start: 'planning:start', pause: 'planning:pause', complete: 'planning:stop', issue: 'planning:report_issue', 'machine-start': 'planning:start', 'machine-stop': 'planning:stop', join: 'planning:start', leave: 'planning:pause' };
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3 font-bold disabled:opacity-40 disabled:cursor-not-allowed';
 
@@ -33,7 +34,7 @@ function formatTime(seconds) {
 function formatDate(value, withTime = false) {
     if (!value) return 'Non renseignée';
     // A bureau calendar date must not move a day when the browser changes timezone.
-    if (!withTime && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('/');
+    if (!withTime && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(value)) return value.slice(0, 10).split('-').reverse().join('/');
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return 'Date indisponible';
     return withTime ? date.toLocaleString('fr-FR') : date.toLocaleDateString('fr-FR');
@@ -126,15 +127,17 @@ export default function WorkshopTasksPage() {
     }, [user?.username, canView, refetch]);
 
     const tasks = tasksQuery.data?.tasks || [];
-    const visibleTasks = tasks.filter(task => (!station || task.station === station) && (!team || task.team === team));
+    const day = workshopDay(now);
+    const signalsFor = task => operationSignals(task, task, day);
+    const visibleTasks = sortByAttention(tasks.filter(task => (!station || task.station === station) && (!team || task.team === team)), signalsFor, day);
     const selected = tasks.find(task => task.id === selectedId);
     useEffect(() => {
         if (!selected) { bureauSnapshot.current = null; setBureauChanged(false); return; }
-        const signature = JSON.stringify([selected.order_notes, selected.order_priority, selected.due_date]);
+        const signature = JSON.stringify([selected.order_priority, selected.due_date]);
         if (bureauSnapshot.current?.id === selected.id && bureauSnapshot.current.signature !== signature) setBureauChanged(true);
         else if (bureauSnapshot.current?.id !== selected.id) setBureauChanged(false);
         bureauSnapshot.current = { id: selected.id, signature };
-    }, [selected?.id, selected?.order_notes, selected?.order_priority, selected?.due_date]);
+    }, [selected?.id, selected?.order_priority, selected?.due_date]);
     const ownActive = selected && !selected.machine_running && running(selected) && owner(selected) === user?.username;
     const ownParticipation = selected?.active_operators?.some(person => person.username === user?.username && !person.responsible);
     const assignedParticipant = selected?.participant_usernames?.includes(user?.username);
@@ -143,7 +146,7 @@ export default function WorkshopTasksPage() {
     const foreignActive = selected && running(selected) && !ownActive && !ownMachine;
     const machineElapsed = selected?.machine_running ? Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
     const terminal = selected && finished(selected);
-    const blocked = selected && ['ISSUE', 'BLOCKED'].includes(selected.status);
+    const blocked = selected && isBlocked(selected.status);
     const activePeople = selected?.active_operators?.length ?? (selected && running(selected) && !selected.machine_running ? 1 : 0);
     const elapsed = activePeople ? activePeople * Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
     const canJoin = assignedParticipant && !ownParticipation && !ownOtherActive && running(selected) && !selected.machine_running && Boolean(owner(selected));
@@ -254,7 +257,8 @@ export default function WorkshopTasksPage() {
                     {visibleTasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-pressed={task.id === selectedId} onClick={() => { setSelectedId(task.id); setDialog(null); setReason(''); setQuantity(''); setNotice(''); setFailure(null); }} className={`w-full text-left rounded-xl border-2 p-4 bg-white ${task.id === selectedId ? 'border-blue-600' : 'border-slate-200'}`}>
                         <span className="block font-bold text-xl">{task.order_reference} / {task.position_reference}</span>
                         <span className="block">{task.station_name || task.station} · {task.team || 'Sans équipe'}</span>
-                        <span className="block">{task.machine_running ? `Cycle machine · ${task.machine_name}` : statusLabels[task.status] || task.status} · {task.completed_quantity || 0} / {task.quantity} pièces</span>
+                        <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />
+                        <span className="block">{task.completed_quantity || 0} / {task.quantity} pièces{task.machine_running && task.machine_name ? ` · ${task.machine_name}` : ''}</span>
                         <span className="block text-sm">Affecté à : {task.assigned_to || 'équipe'} · Priorité opération {task.priority ?? '—'}</span>
                         <span className="block text-sm font-semibold">Priorité commande {task.order_priority ?? '—'} · Date attendue : {formatDate(task.due_date)}</span>
                     </button>)}
@@ -263,24 +267,24 @@ export default function WorkshopTasksPage() {
                     {!selected ? <p>Sélectionnez une tâche pour commencer.</p> : <>
                         <WorkshopTimerAlerts task={{ ...selected, timer_monitors: [] }} />
                         <h2 className="text-2xl font-bold mb-2">{selected.order_reference} / {selected.position_reference}</h2>
+                        <WorkshopSignalBadges signals={signalsFor(selected)} />
                         <section aria-label="Prochaine action" className="my-5 rounded-2xl border-2 border-blue-600 bg-blue-50 p-5">
                             <p className="text-xs font-bold uppercase tracking-widest text-blue-800">Prochaine action</p>
                             <p className="my-2 text-lg font-bold">{terminal ? 'Cette opération est terminée.' : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Le cycle est autonome. Terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Vous participez à cette opération. Votre temps est enregistré séparément.' : primary ? 'Démarrer votre chronomètre pour réaliser cette opération.' : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>
                             {primary && <button className={`${buttonStyle} w-full bg-blue-700 text-xl text-white`} disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}>{primary.label}</button>}
                         </section>
                         <section aria-label="Bilan de production" className="my-4 grid grid-cols-3 gap-3 text-center"><h3 className="col-span-3 text-left font-bold">Bilan à ce poste</h3>
-                            {[[summary.good, 'Pièces bonnes', 'bg-emerald-50 text-emerald-900'], [summary.scrap, 'Rebuts cumulés', 'bg-red-50 text-red-900'], [summary.remaining, 'Reste à produire', 'bg-blue-50 text-blue-900']].map(([count, label, style]) => <div key={label} className={`rounded-xl p-3 ${style}`}><strong className="block text-3xl">{count}</strong><span className="text-sm font-semibold">{label}</span></div>)}
+                            {[[summary.good, 'Pièces bonnes', 'bg-blue-50 text-blue-900'], [summary.scrap, 'Rebuts cumulés', 'bg-red-50 text-red-900'], [summary.remaining, 'Reste à produire', 'bg-slate-100 text-slate-800']].map(([count, label, style]) => <div key={label} className={`rounded-xl p-3 ${style}`}><strong className="block text-3xl">{count}</strong><span className="text-sm font-semibold">{label}</span></div>)}
                         </section>
                         {selected.last_scrap && <p className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-900">Dernier rebut : {selected.last_scrap.reason} · {selected.last_scrap.by}. Le reste à produire compte uniquement les pièces bonnes manquantes.</p>}
-                        <section aria-label="Position et notes de position" className="my-5"><h3 className="font-bold mb-2">Position et notes de position</h3><WorkshopPositionCard key={selected.id} position={{ ...selected, reference: selected.position_reference, id: selected.position_id }} showOperations={false} prominent /></section>
+                        <section aria-label="Fiche technique de la position" className="my-5"><h3 className="font-bold mb-2">Fiche technique de la position</h3><WorkshopPositionCard key={selected.id} position={{ ...selected, reference: selected.position_reference, id: selected.position_id }} showOperations={false} prominent /></section>
                         <section aria-label="Consignes du bureau" className="my-5 rounded-xl border-2 border-blue-200 bg-blue-50 p-4 space-y-3">
                             <h3 className="text-lg font-bold">Consignes du bureau</h3>
-                            {bureauChanged && <div role="alert"><p className="font-bold">Consignes modifiées pendant votre consultation. Relisez la priorité, la date et les notes avant de poursuivre.</p><button className="underline min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</button></div>}
+                            {bureauChanged && <div role="alert"><p className="font-bold">Consignes modifiées pendant votre consultation. Vérifiez la priorité et la date avant de poursuivre.</p><button className="underline min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</button></div>}
                             <dl className="flex flex-wrap gap-5">
                                 <div><dt>Priorité commande</dt><dd className="text-xl font-bold">{selected.order_priority ?? 'Non renseignée'}</dd></div>
                                 <div><dt>Date attendue</dt><dd className="text-xl font-bold">{formatDate(selected.due_date)}</dd></div>
                             </dl>
-                            <div><h4 className="font-bold">Note bureau</h4><p className="whitespace-pre-wrap break-words">{selected.order_notes || 'Aucune précision du bureau.'}</p></div>
                             <p className="text-sm text-slate-600">Révision {selected.revision ?? '—'} · Dernière modification : {formatDate(selected.updated_at, true)}{selected.updated_by ? ` · Par ${selected.updated_by}` : ''}</p>
                         </section>
 

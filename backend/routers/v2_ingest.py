@@ -11,6 +11,7 @@ from ..core import security
 from ..core import uploads
 from datetime import datetime
 from ..core.time import utcnow
+from ..services.workshop_execution import atelier_position
 
 router = APIRouter(
     prefix="/v2/ingest",
@@ -149,16 +150,16 @@ def get_orders_tracking(db: Session = Depends(get_db)):
         # Get assigned operator
         assigned = next((p.assigned_to for p in plans if p.assigned_to), None)
         
+        position = atelier_position(order) if order.batch_id is not None else {}
         result.append({
             "id": order.id,
-            "reference": order.reference,
-            "client_name": order.client_name,
+            "reference": f"AT-{order.batch_id}" if order.batch_id is not None else order.reference,
             "width": order.width,
             "height": order.height,
             "material": order.material.value if hasattr(order.material, 'value') else str(order.material),
             "quantity": order.quantity,
-            "color": order.color,
-            "system_type": order.system_type,
+            "color": position.get("color") if order.batch_id is not None else order.color,
+            "system_type": position.get("system_type") if order.batch_id is not None else order.system_type,
             "status": status,
             "progress": progress,
             "current_station": current_station,
@@ -192,12 +193,11 @@ def export_orders_csv(db: Session = Depends(get_db)):
     writer = csv.writer(output, delimiter=';')
     
     # Header
-    writer.writerow(["Référence", "Client", "Matériau", "Dimensions (mm)", "Quantité", "Couleur", "Système", "Statut", "Progression (%)", "Station actuelle", "Opérateur"])
+    writer.writerow(["Référence", "Matériau", "Dimensions (mm)", "Quantité", "Couleur", "Système", "Statut", "Progression (%)", "Station actuelle", "Opérateur"])
     
     for o in data:
         writer.writerow([
             o["reference"],
-            o["client_name"] or "",
             o["material"],
             f'{o["width"]} x {o["height"]}',
             o["quantity"],
@@ -244,12 +244,11 @@ def export_orders_pdf(db: Session = Depends(get_db)):
     elements.append(Spacer(1, 15))
     
     # Table
-    table_data = [["Réf.", "Client", "Mat.", "Dimensions", "Qté", "Statut", "Progression", "Station", "Opérateur"]]
+    table_data = [["Réf.", "Mat.", "Dimensions", "Qté", "Statut", "Progression", "Station", "Opérateur"]]
     
     for o in data:
         table_data.append([
             Paragraph(o["reference"], small_style),
-            Paragraph(o["client_name"] or "—", small_style),
             o["material"],
             f'{o["width"]}x{o["height"]}',
             str(o["quantity"]),
@@ -259,7 +258,7 @@ def export_orders_pdf(db: Session = Depends(get_db)):
             Paragraph(o["assigned_to"] or "—", small_style),
         ])
     
-    col_widths = [75, 110, 35, 70, 30, 75, 55, 100, 80]
+    col_widths = [110, 35, 95, 40, 90, 65, 100, 90]
     t = Table(table_data, colWidths=col_widths, repeatRows=1)
     t.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#1e293b")),

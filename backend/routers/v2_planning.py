@@ -36,11 +36,9 @@ def _task_to_overview(task: models.Planning) -> Dict[str, Any]:
         "age_hours": age_hours,
         "is_late": is_late,
         "order_id": task.order_id,
-        "order_reference": task.order_reference,
-        "client_name": order.client_name if order else None,
+        "order_reference": f"AT-{order.batch_id}" if order and order.batch_id is not None else task.order_reference,
         "material": order.material.value if order and hasattr(order.material, "value") else (order.material if order else None),
         "quantity": order.quantity if order else None,
-        "sale_order_id": order.sale_order_id if order else None,
     }
 
 @router.get("/overview")
@@ -136,7 +134,8 @@ def get_workshop_overview(db: Session = Depends(get_db), current_user: dict = De
         "priority_tasks": priority_tasks,
     }
 
-@router.get("/{station}", response_model=List[schemas.Planning])
+@router.get("/{station}", response_model=List[schemas.Planning],
+            response_model_exclude={"__all__": {"order": {"client_name", "sale_order_id", "sale_order_line_id"}}})
 def get_queue(station: str, db: Session = Depends(get_db), current_user: dict = Depends(require_permissions("PROD_VIEW"))):
     # Get pending or in_progress items for this station, ordered by priority
     queue = db.query(models.Planning).join(models.Order).filter(

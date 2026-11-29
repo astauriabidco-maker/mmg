@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from backend.services import workshop_pdf_import as service
 from backend.routers import v2_workshop_imports as routes
+from backend.routers import v2_workshop as workshop_routes
 
 
 def pdf_bytes(*pages):
@@ -99,6 +100,20 @@ def test_ferrures_in_window_description_do_not_classify_as_accessory():
     assert result["positions"][0]["position_type"] == "FABRICATION"
 
 
+def test_empty_client_above_bank_header_and_pvc_article_without_colon():
+    result = service.parse_workshop_pdf(pdf_bytes(
+        "Nom du client :\nRIB Intitule du Compte\nNom d'affaire : CHANTIER DEMO",
+        "Position 4 Quantite 1 mm mm\nVue interieure Systeme KOMMERLING 76\n"
+        "Article Corniere 100x100mm\n1 LARGEUR POUR POS 1-2-3",
+    ))
+    assert result["client_name"] == ""
+    assert "Client non identifié : à renseigner." in result["warnings"]
+    position, = result["positions"]
+    assert position["position_type"] == "ACCESSORY"
+    assert (position["width"], position["height"]) == (None, None)
+    assert "1 LARGEUR POUR POS 1-2-3" in position["description"]
+
+
 def test_legal_page_and_annex_footer_never_add_duplicate_positions():
     result = service.parse_workshop_pdf(pdf_bytes(
         "BAT D 1 Pce\nGauche\nPorte ALU\n1200 x 2100 mm",
@@ -164,6 +179,30 @@ def test_content_addressed_private_preview_is_signed_and_reusable(private_storag
     assert service.create_preview(content, "autre-bureau") == preview
     for name in ("source.pdf", "manifest.json", "position-0.png"):
         assert (private_storage / source_id / name).stat().st_mode & 0o077 == 0
+
+
+def test_legacy_signed_preview_corrects_suggestions_without_rewriting_source(private_storage, monkeypatch):
+    content = pdf_bytes("Position 4 Quantite 1 mm mm\nVue interieure Systeme PVC\nArticle Corniere 100x100mm")
+    parse = service.parse_workshop_pdf
+
+    def legacy_parse(data):
+        preview = parse(data)
+        preview.update(client_name="RIB Intitule du Compte", warnings=[])
+        preview["positions"][0].update(position_type="FABRICATION", width=100, height=100, warnings=[])
+        return preview
+
+    monkeypatch.setattr(service, "parse_workshop_pdf", legacy_parse)
+    original = service.create_preview(content, "bureau-test")
+    manifest_path = private_storage / original["source_id"] / "manifest.json"
+    signed_manifest = manifest_path.read_bytes()
+
+    monkeypatch.setattr(service, "parse_workshop_pdf", parse)
+    corrected = service.create_preview(content, "bureau-test")
+    position, = corrected["positions"]
+    assert corrected["client_name"] == ""
+    assert (position["position_type"], position["width"], position["height"]) == ("ACCESSORY", None, None)
+    assert position["visual_url"] == original["positions"][0]["visual_url"]
+    assert manifest_path.read_bytes() == signed_manifest
 
 
 def test_failed_render_does_not_block_reimport(private_storage, monkeypatch):
@@ -292,6 +331,7 @@ def test_private_routes_require_authentication_and_full_pdf_requires_bureau(priv
         monkeypatch.setattr(routes, "_actor", lambda db, user: SimpleNamespace(role_names=["OPERATOR"]))
         monkeypatch.setattr(routes, "_allowed", lambda db, user, *codes: "PROD_VIEW" in codes)
         assert client.get(f"/v2/workshop-imports/{preview['source_id']}/source").status_code == 403
+        assert client.get(f"/v2/workshop-imports/{preview['source_id']}/visual/0").status_code == 403
 
 
 @pytest.mark.parametrize("assigned_to,team,user_team,station,permitted,helper", [
@@ -307,20 +347,30 @@ def test_operator_crop_requires_assignment_and_station(private_storage, monkeypa
     preview = service.create_preview(pdf_bytes(PVC), "bureau-test")
     task = SimpleNamespace(assigned_to=assigned_to, team=team, station=station, workshop_members=[SimpleNamespace(user_id=1)] if helper else [])
     user = SimpleNamespace(id=1, username="operator", team=user_team, stations=[SimpleNamespace(code="PVC_DEBIT")])
-    class Query:
-        def query(self, *args): return self
-        def join(self, *args): return self
-        def filter(self, *args): return self
-        def all(self): return [task]
-    monkeypatch.setattr(routes, "_actor", lambda db, current: user)
-    monkeypatch.setattr(routes, "_allowed", lambda db, actor, *codes: codes == ("PROD_VIEW",))
+    position = SimpleNamespace(
+        id=1, position_reference="1", visual_url=preview["positions"][0]["visual_url"],
+        workshop_batch=SimpleNamespace(status="TO_ASSIGN", source_id=preview["source_id"], bureau_review={"review": {
+            "positions": [{"reference": "1", "atelier_crop": {"left": 0, "top": 20, "right": 0, "bottom": 0}}]
+        }}),
+    )
+    db = SimpleNamespace(get=lambda *args: position)
+    execution = workshop_routes.service
+    monkeypatch.setattr(execution, "actor", lambda db, current: user)
+    monkeypatch.setattr(execution, "dispatcher", lambda db, user: False)
+    monkeypatch.setattr(execution, "operations", lambda db, position_id: [task])
     if permitted:
-        response = routes.position_visual(preview["source_id"], 0, db=Query(), current_user={"sub": "operator"})
+        response = workshop_routes.atelier_visual(1, db=db, current_user={"sub": "operator"})
         assert response.media_type == "image/png"
         assert response.headers["cache-control"] == "private, no-store"
+        with fitz.open(stream=response.body, filetype="png") as selected, fitz.open(routes.source_visual_path(preview["source_id"], 0)) as raw:
+            assert selected[0].rect.height < raw[0].rect.height
+        position.workshop_batch.bureau_review = None
+        with pytest.raises(HTTPException) as exc:
+            workshop_routes.atelier_visual(1, db=db, current_user={"sub": "operator"})
+        assert exc.value.status_code == 404
     else:
         with pytest.raises(HTTPException) as exc:
-            routes.position_visual(preview["source_id"], 0, db=Query(), current_user={"sub": "operator"})
+            workshop_routes.atelier_visual(1, db=db, current_user={"sub": "operator"})
         assert exc.value.status_code == 403
 
 
@@ -373,3 +423,45 @@ Plan technique fictif
 '''))
     assert [p['reference'] for p in result['positions']] == ['BAT B - Etage Gauche', 'BAT B - Etage Droit']
     assert [crop['page'] for crop in result['_crops']] == [1, 2]
+
+
+def test_known_cortizo_annex_excludes_cartouche_and_has_explicit_opening(tmp_path):
+    with fitz.open() as document:
+        commercial = document.new_page()
+        commercial.insert_text((20, 90), "BAT D 1 Pce\nPorte ALU 950 x 2100 mm\nSystème : Cortizo COR 70 INDUSTRIAL\nEXT DIN G")
+        annex = document.new_page()
+        annex.insert_text((18, 43), "Pos. BAT D, Quantité: 1\nSérie : Cortizo COR 70\nVue extérieure")
+        annex.draw_rect(fitz.Rect(30, 95, 220, 520), color=(0, 0, 1))
+        annex.insert_text((315, 759), "Nom d'affaire : CLIENT FICTIF")
+        content = document.tobytes()
+    source = tmp_path / "annexe-fictive.pdf"
+    source.write_bytes(content)
+    result = service.parse_workshop_pdf(content)
+    crop, = result["_crops"]
+    assert crop["technical"]["page"] == 1
+    assert crop["technical"]["rect"][1] > 65
+    assert crop["technical"]["rect"][3] < 745
+    assert "DIN G" in crop["opening"]
+    assert service.render_technical_crop(source, crop["technical"]).startswith(b"\x89PNG")
+    assert service._explicit_opening("Int. DIN D") == "Ouverture intérieure · DIN D"
+    assert service._explicit_opening("EXT DIN G / INT DIN D") is None
+
+
+@pytest.mark.parametrize("material, heading", [
+    ("ALU", "Cortizo COR 70 INDUSTRIAL Position Prix"),
+    ("PVC", "KOMMERLING 76 ADVANCED Position"),
+])
+def test_known_layout_selects_only_drawing_and_unknown_layout_fails_closed(material, heading):
+    with fitz.open() as raster:
+        p = raster.new_page(width=160, height=120)
+        p.draw_rect(fitz.Rect(10, 10, 150, 110), color=(0, 0, 1))
+        png = p.get_pixmap().tobytes("png")
+    with fitz.open() as document:
+        page = document.new_page()
+        page.insert_text((30, 40), heading)
+        page.insert_image(fitz.Rect(18, 145, 157, 281), stream=png, keep_proportion=False)
+        page.insert_image(fitz.Rect(18, 720, 157, 810), stream=png, keep_proportion=False)
+        region = {"page": 0, "rect": [0, 110, 595, 600]}
+        candidate = service._technical_crop(page, region, annex=False, material=material)
+        assert candidate["rect"] == [18, 145, 157, 281]
+        assert service._technical_crop(page, region, annex=False, material="AUTRE") is None

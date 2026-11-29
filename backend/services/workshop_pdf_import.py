@@ -6,6 +6,7 @@ Page numbers in the public contract are one-based. Crop indexes are zero-based.
 from __future__ import annotations
 
 import errno
+from functools import lru_cache
 import hashlib
 import hmac
 import json
@@ -33,6 +34,8 @@ _EXPLICIT = re.compile(
 _PIECES = re.compile(
     r"(?im)^[ \t]*(?:(.+?)[ \t]+)?(" + _NUMBER + r")[ \t\n]*(?:pces?|pi[eè]ces?)\b\.?"
 )
+_ACCESSORY_WARNING = "Accessoire : longueur à préciser par le bureau avant préparation au débit."
+_CLIENT_WARNING = "Client non identifié : à renseigner."
 
 
 def _fold(value: str) -> str:
@@ -53,11 +56,38 @@ def _field(text, label):
     return match.group(1).strip() if match else None
 
 
+def _bank_line(value):
+    return bool(re.match(r"\s*(?:rib|iban|bic|intitule du compte)\b", _fold(value)))
+
+
+def _is_accessory(section):
+    article = _field(section, r"article|d[eé]signation")
+    if not article:
+        heading = "\n".join(section.splitlines()[:5])
+        match = re.search(r"(?im)^[ \t]*(?:article|d[eé]signation)[ \t]+([^\n]+)", heading)
+        article = match.group(1) if match else section.partition("\n")[0]
+    return bool(re.search(r"\b(corniere|accessoires?)\b", _fold(article)))
+
+
+def _normalize_saved_preview(preview):
+    """Correct two legacy suggestions after validating the signed source."""
+    if _bank_line(preview["client_name"]):
+        preview["client_name"] = ""
+        if _CLIENT_WARNING not in preview["warnings"]:
+            preview["warnings"].append(_CLIENT_WARNING)
+    for position in preview["positions"]:
+        if position["position_type"] == "FABRICATION" and _is_accessory(position["description"]):
+            position.update(position_type="ACCESSORY", width=None, height=None)
+            if _ACCESSORY_WARNING not in position["warnings"]:
+                position["warnings"].append(_ACCESSORY_WARNING)
+    return preview
+
+
 def _page_text(page):
     # Reassemble spans on the same baseline: APR/ARS often put the quantity
     # in a separate text block horizontally aligned with the position label.
     rows = []
-    for block in page.get_text("dict")["blocks"]:
+    for block in page.get_text("dict", flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES)["blocks"]:
         for line in block.get("lines", []):
             value = "".join(span["text"] for span in line["spans"]).strip()
             if value:
@@ -153,6 +183,89 @@ def _annex_reference(text):
     return None
 
 
+def _technical_crop(page, crop, *, annex, material):
+    """A candidate for office review, tied to one identifiable drawing or annex."""
+    rect = page.rect
+    text = _fold(page.get_text())
+    if annex:
+        views = page.search_for("Vue extérieure") + page.search_for("Vue intérieure")
+        footer = page.search_for("Nom d'affaire")
+        if "cortizo cor 70" not in text or len(views) != 1 or len(footer) != 1:
+            return None
+        top, bottom = views[0].y1 + 4, footer[0].y0 - 5
+        if not (0.04 * rect.height < top < 0.15 * rect.height and 0.8 * rect.height < bottom < 0.93 * rect.height):
+            return None
+        region = fitz.Rect(rect.x0, top, rect.x1, bottom)
+        if re.search(r"\b(?:client|iban|rib|devis|nom d.affaire)\b|@|€", _fold(page.get_text(clip=region))):
+            return None
+        return {"page": crop["page"], "rect": list(region), "format": "annexe-cortizo"}
+
+    format_name = "menuiserie-pvc" if material == "PVC" and "kommerling 76" in text else None
+    if material == "ALU" and "cortizo cor 70" in text and "position" in text and "prix" in text:
+        format_name = "tableau-cortizo"
+    if not format_name:
+        return None
+    section = fitz.Rect(crop["rect"])
+    drawings = [fitz.Rect(info["bbox"]) for info in page.get_image_info()
+                if info["width"] >= 120 and info["height"] >= 100]
+    drawings = [drawing for drawing in drawings if section.contains(drawing) and
+                0.10 * rect.width <= drawing.width <= 0.32 * rect.width and
+                drawing.x1 < 0.37 * rect.width and drawing.y0 >= section.y0 + 8]
+    if len(drawings) == 1:
+        return {"page": crop["page"], "rect": list(drawings[0]), "format": format_name}
+    return None
+
+
+def render_technical_crop(source_path, crop):
+    """Rasterize only the retained region of the verified source PDF."""
+    with fitz.open(source_path) as doc:
+        page = doc[crop["page"]]
+        rect = fitz.Rect(crop["rect"]) & page.rect
+        if rect.is_empty:
+            raise HTTPException(422, "Aucune zone technique exploitable.")
+        scale = min(2, 1600 / max(rect.width, rect.height))
+        # Snap inward on the raster grid so rounding cannot include adjacent content.
+        rect = fitz.Rect(math.ceil(rect.x0 * scale) / scale, math.ceil(rect.y0 * scale) / scale,
+                         math.floor(rect.x1 * scale) / scale, math.floor(rect.y1 * scale) / scale)
+        return page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=rect, alpha=False, annots=False).tobytes("png")
+
+
+def bureau_source_facts(resolved):
+    """Reassess an existing immutable source without changing its manifest or assets."""
+    if resolved.get("source_id"):
+        parsed = _cached_technical_facts(resolved["source_path"], resolved["source_id"])
+    else:
+        parsed = parse_workshop_pdf(Path(resolved["source_path"]).read_bytes())
+    signed_positions = {(p["reference"], p["source_page"]): i for i, p in enumerate(resolved["preview"]["positions"])}
+    rows = {}
+    for position, crop in zip(parsed["positions"], parsed["_crops"]):
+        index = signed_positions.get((position["reference"], position["source_page"]))
+        if index is not None:
+            rows[position["reference"]] = {**position, "index": index, "crop": crop.get("technical"), "opening": crop.get("opening")}
+    return {"positions": rows, "warnings": parsed["warnings"], "reference": parsed["reference"]}
+
+
+@lru_cache(maxsize=4)
+def _cached_technical_facts(source_path, source_id):
+    # The signed source is verified by the caller. Keep derived facts, never PDF bytes.
+    content = Path(source_path).read_bytes()
+    if hashlib.sha256(content).hexdigest() != source_id:
+        raise HTTPException(409, "Le PDF source a été modifié.")
+    parsed = parse_workshop_pdf(content)
+    for position in parsed["positions"]:
+        position.pop("description", None)
+    return parsed
+
+
+def _explicit_opening(section):
+    folded = _fold(section)
+    matches = {(side[:3], hand) for side, hand in re.findall(r"\b(ext(?:erieur(?:e)?)?|int(?:erieur(?:e)?)?)\.?\s+din\s*([dg])\b", folded)}
+    if len(matches) == 1:
+        side, hand = matches.pop()
+        return f"Ouverture {'extérieure' if side == 'ext' else 'intérieure'} · DIN {hand.upper()}"
+    return None
+
+
 def parse_workshop_pdf(content: bytes) -> dict:
     """Return editable contract fields and internal crop regions from PDF bytes.
 
@@ -182,6 +295,8 @@ def parse_workshop_pdf(content: bytes) -> dict:
         reference = reference_match.group(1) if reference_match else ""
         client_match = re.search(r"(?im)^[ \t]*(?:Client[ \t]+)?Nom du client[ \t]*:[ \t]*(?:\n[ \t]*)?([^\n]+)", all_text)
         client = client_match.group(1).strip() if client_match else (_field(all_text, r"client|nom d'affaire|[ée]tablissement") or "")
+        if _bank_line(client):
+            client = ""
         default_material = _material(all_text)
         positions, crops, warnings = [], [], []
         seen = {}
@@ -212,16 +327,14 @@ def parse_workshop_pdf(content: bytes) -> dict:
                 width, height = _dimensions(section)
                 material = _material(section) or default_material
                 position_warnings = []
-                article = _field(section, r"article|d[eé]signation")
-                title = article or (section.splitlines()[0] if section else position_ref)
-                accessory = bool(re.search(r"\b(corniere|accessoires?)\b", _fold(title)))
+                accessory = _is_accessory(section or position_ref)
                 position_type = "ACCESSORY" if accessory else "FABRICATION"
                 if accessory:
                     width, height = None, None
-                if width is None or height is None:
-                    position_warnings.append("Dimensions absentes : vérifier s'il s'agit d'un accessoire ; ne pas inventer de mesures.")
                 if accessory:
-                    position_warnings.append("Accessoire : longueur à préciser par le bureau avant préparation au débit.")
+                    position_warnings.append(_ACCESSORY_WARNING)
+                elif width is None or height is None:
+                    position_warnings.append("Dimensions absentes : vérifier s'il s'agit d'un accessoire ; ne pas inventer de mesures.")
                 if not material:
                     position_warnings.append("Matériau non identifié : à renseigner avant validation.")
                 if not quantity or not math.isfinite(quantity) or not isinstance(quantity, int):
@@ -230,12 +343,18 @@ def parse_workshop_pdf(content: bytes) -> dict:
                 if not color:
                     ral = re.search(r"(?i)\bRAL\s*[-:]?\s*\d{4}(?:[ \t]+[\w-]+)?", section)
                     color = ral.group(0) if ral else None
+                system = _field(section, r"syst[eè]me|gamme")
+                if material == "PVC" and not accessory:
+                    pvc_system = re.search(r"(?im)^Vue int[ée]rieure\s+Syst[èe]me[ \t]+(KOMMERLING 76(?: ADVANCED)?)\s*$", section)
+                    pvc_color = re.search(r"(?im)^Couleur Ex[ \t]+([^\n]+\bInt[ée]rieur\b[^\n]*)$", section)
+                    system = system or (pvc_system.group(1) if pvc_system else None)
+                    color = color or (pvc_color.group(1).strip() if pvc_color else None)
                 position = {
                     "reference": position_ref, "description": section[:4000] or position_ref,
                     "position_type": position_type,
                     "quantity": quantity, "width": width, "height": height,
                     "material": material, "color": color,
-                    "system_type": _field(section, r"syst[eè]me|gamme"),
+                    "system_type": system,
                     "visual_url": None, "source_page": page_index + 1, "notes": None,
                     "warnings": position_warnings,
                 }
@@ -254,6 +373,7 @@ def parse_workshop_pdf(content: bytes) -> dict:
                 top = next((y for offset, y in reversed(offsets) if offset <= start), 0)
                 bottom = next((y for offset, y in offsets if offset >= stop), doc[page_index].rect.height)
                 crops.append({"page": page_index, "rect": [0, max(0, top - 4), doc[page_index].rect.width, min(doc[page_index].rect.height, bottom - 2)]})
+        annexes = set()
         for page_index, (text, offsets) in enumerate(pages):
             annex_ref = _annex_reference(text)
             if not annex_ref:
@@ -263,7 +383,15 @@ def parse_workshop_pdf(content: bytes) -> dict:
                 warnings.append(f"Plan annexe page {page_index + 1} : repère {annex_ref} sans correspondance exacte ; association manuelle nécessaire.")
                 continue
             index = seen[key]
+            if key in annexes:
+                positions[index]["warnings"].append(f"Annexes différentes pour le même repère page {page_index + 1} : vérifier le plan retenu.")
+                crops[index]["ambiguous_annex"] = True
+                continue
+            annexes.add(key)
             positions[index]["warnings"].append(f"Plan annexe associé au repère exact page {page_index + 1}.")
+            annex_count = re.search(r"(?i)\bQuantit[eé]\s*:\s*(" + _NUMBER + r")\b", "\n".join(text.splitlines()[:12]))
+            if annex_count and _number(annex_count.group(1)) != positions[index]["quantity"]:
+                positions[index]["warnings"].append(f"Quantités différentes entre le dossier et l’annexe page {page_index + 1}.")
             # An exact full technical annex is more useful than the commercial
             # thumbnail. Preserve its header and point of view; never mirror it.
             page = doc[page_index]
@@ -272,12 +400,20 @@ def parse_workshop_pdf(content: bytes) -> dict:
             footer = re.search(r"(?im)^[ \t]*(?:conditions g[eé]n[eé]rales|CGV|total (?:ht|ttc))\b", text)
             bottom = next((y for offset, y in offsets if footer and offset >= footer.start()), page.rect.height)
             crops[index] = {"page": page_index, "rect": [0, max(0, top - 4), page.rect.width, bottom - 2]}
+        for position, crop in zip(positions, crops):
+            if position["position_type"] != "ACCESSORY" and not crop.get("ambiguous_annex"):
+                annex = crop["page"] + 1 != position["source_page"]
+                crop["technical"] = _technical_crop(doc[crop["page"]], crop, annex=annex, material=position["material"])
+                if annex and crop["technical"]:
+                    opening = _explicit_opening(position["description"])
+                    if opening:
+                        crop["opening"] = f"{opening} · plan annexe en vue extérieure" if "vue exterieure" in _fold(pages[crop["page"]][0]) else opening
         if not positions:
             warnings.append("Aucune position texte reconnue. PDF scanné ou format non reconnu ; aucun dossier ne sera créé automatiquement.")
         if not reference:
             warnings.append("Référence de commande non identifiée : à renseigner.")
         if not client:
-            warnings.append("Client non identifié : à renseigner.")
+            warnings.append(_CLIENT_WARNING)
         return {"reference": reference, "client_name": client, "positions": positions, "warnings": warnings, "_crops": crops}
 
 
@@ -295,6 +431,21 @@ def _storage_root() -> Path:
 
 def _canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def render_atelier_crop(image_path, margins):
+    """Render only the selected pixels into a new PNG, independent of the source PDF."""
+    with fitz.open(image_path, filetype="png") as image:
+        with fitz.open(stream=image.convert_to_pdf(), filetype="pdf") as document:
+            page = document[0]
+            width, height = page.rect.width, page.rect.height
+            clip = fitz.Rect(width * margins["left"] / 100, height * margins["top"] / 100,
+                             width * (100 - margins["right"]) / 100, height * (100 - margins["bottom"]) / 100)
+            # Keep only pixels fully inside the approved selection.
+            clip = fitz.Rect(math.ceil(clip.x0), math.ceil(clip.y0), math.floor(clip.x1), math.floor(clip.y1))
+            if clip.is_empty:
+                raise HTTPException(422, "Sélection trop petite. Agrandissez le recadrage.")
+            return page.get_pixmap(clip=clip, alpha=False).tobytes("png")
 
 
 def _signature(value):
@@ -385,7 +536,7 @@ def resolve_preview(source_id: str) -> dict:
             if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError("digest")
             paths[name] = str(path)
-        return {"source_id": source_id, "owner": manifest["owner"], "preview": manifest["preview"],
+        return {"source_id": source_id, "owner": manifest["owner"], "preview": _normalize_saved_preview(manifest["preview"]),
                 "source_path": paths["source.pdf"],
                 "visual_paths": {int(name[9:-4]): path for name, path in paths.items() if name.endswith(".png")}}
     except (OSError, ValueError, KeyError, TypeError) as exc:

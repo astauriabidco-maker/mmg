@@ -8,7 +8,7 @@ const makeTask = overrides => ({
     station: 'PVC_DEBIT', station_name: 'Débit PVC', team: 'Équipe test',
     assigned_to: 'operator-a', active_operator: null, status: 'PENDING', quantity: 5, completed_quantity: 0,
     available_quantity: 5, active_seconds: 0, priority: 2, width: 900, height: 1100,
-    material: 'PVC', color: 'Blanc test', visual_url: null, notes: 'Données fictives',
+    material: 'PVC', color: 'Blanc test', visual_url: null, notes: 'Données fictives', bureau_spec: { opening: 'Ouverture fictive à droite' },
     order_notes: 'Précision bureau synthétique : contrôler la finition.', order_priority: 50,
     due_date: '2026-12-10', revision: 1, updated_by: 'bureau-test', updated_at: '2026-11-24T09:00:00Z',
     ...overrides,
@@ -240,22 +240,22 @@ test('une quantité partielle respecte l’amont, reste partielle et survit au r
 });
 
 test('le snapshot inclut déjà le temps ouvert ; reload et refresh ne le doublent pas', async ({ page }) => {
-    await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+    await page.clock.setFixedTime(new Date('2026-01-01T10:00:00Z'));
     await session(page);
     const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a', active_seconds: 120 })]);
     await page.goto('/workshop/tasks');
     await choose(page, 'POS-TEST-A');
     await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:00');
-    await page.clock.runFor(3000);
+    await page.clock.setFixedTime(new Date('2026-01-01T10:00:03Z'));
     await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:03');
-    state.tasks[0].active_seconds = 123;
+    state.tasks[0].active_seconds = 125;
     const reads = state.reads;
     state.sockets.at(-1).send('refresh');
     await expect.poll(() => state.reads).toBeGreaterThan(reads);
-    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:03');
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:05');
     await page.reload();
     await choose(page, 'POS-TEST-A');
-    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:03');
+    await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:05');
 });
 
 test('réessayer conserve request_id et le contenu exact, sans double clic', async ({ page }) => {
@@ -358,9 +358,10 @@ for (const mode of ['pause', 'complete']) {
         await page.goto('/workshop/tasks');
         await choose(page, 'POS-TEST-A');
         const office = selected(page).getByRole('region', { name: 'Consignes du bureau' });
-        const position = selected(page).getByRole('region', { name: 'Position et notes de position' });
-        await expect(office).toContainText('Précision bureau synthétique');
-        await expect(position).toContainText('Données fictives');
+        const position = selected(page).getByRole('region', { name: 'Fiche technique de la position' });
+        await expect(office).not.toContainText('Précision bureau synthétique');
+        await expect(position).not.toContainText('Données fictives');
+        await expect(position).toContainText('Ouverture fictive à droite');
         await expect(office).not.toContainText('Données fictives');
         await selected(page).getByRole('button', { name: mode === 'pause' ? 'Pause avec motif' : 'Déclarer une quantité terminée' }).click();
         const field = selected(page).getByLabel(mode === 'pause' ? 'Motif de pause' : 'Quantité terminée maintenant', { exact: false });
@@ -372,7 +373,7 @@ for (const mode of ['pause', 'complete']) {
             updated_by: 'bureau-test-2', updated_at: '2026-11-24T10:00:00Z',
         });
         await page.clock.runFor(16000);
-        await expect(office).toContainText('Urgence bureau synthétique');
+        await expect(office).not.toContainText('Urgence bureau synthétique');
         await expect(office).toContainText('100');
         await expect(office).toContainText('11/12/2026');
         await expect(office).toContainText('Révision 2');
@@ -463,7 +464,7 @@ test('nouvelle consigne bureau signalée sans effacer le brouillon de quantité'
     await choose(page, 'POS-TEST-A');
     await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
     await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
-    state.tasks[0].order_notes = 'Consigne changée par le bureau fictif';
+    state.tasks[0].order_priority = 100;
     await page.clock.runFor(16000);
     await expect(selected(page).getByRole('alert')).toContainText('Consignes modifiées');
     await expect(selected(page).getByLabel('Quantité terminée maintenant', { exact: false })).toHaveValue('2');

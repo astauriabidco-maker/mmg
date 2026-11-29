@@ -4,7 +4,7 @@ import math
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -13,8 +13,8 @@ from .. import models
 from ..core.security import get_current_user, roles_have_permission
 from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..database import get_db
-from ..services.workshop_pdf_import import MAX_POSITIONS, create_preview, resolve_preview
-from .v2_workshop import BureauReview
+from ..services.workshop_pdf_import import MAX_POSITIONS, bureau_source_facts, create_preview, render_atelier_crop, render_technical_crop, resolve_preview
+from .v2_workshop import AtelierCrop, BureauReview
 
 router = APIRouter(prefix="/v2/workshop-imports", tags=["Workshop imports"])
 
@@ -32,8 +32,8 @@ def _allowed(db, user, *codes):
 
 def _editor(db=Depends(get_db), current_user=Depends(get_current_user)):
     user = _actor(db, current_user)
-    if not _allowed(db, user, "PROD_EDIT", "SALES_EDIT"):
-        raise HTTPException(403, "Permission bureau requise : PROD_EDIT ou SALES_EDIT.")
+    if not _allowed(db, user, "SALES_EDIT"):
+        raise HTTPException(403, "Permission bureau requise : SALES_EDIT.")
     return current_user
 
 
@@ -155,29 +155,32 @@ def download_source(source_id: str, current_user=Depends(_editor)):
                         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
-@router.get("/{source_id}/visual/{position_index}")
-def position_visual(source_id: str, position_index: int, db: Session = Depends(get_db),
-                    current_user=Depends(get_current_user)):
-    user = _actor(db, current_user)
-    privileged = _allowed(db, user, "PROD_EDIT", "SALES_EDIT", "planning:assign")
-    if not privileged:
-        if not _allowed(db, user, "PROD_VIEW"):
-            raise HTTPException(403, "Permission atelier requise.")
-        # A view-only operator can see the crop of an assigned task, never the
-        # original commercial PDF, other positions or unconfirmed previews.
-        visual_url = f"/v2/workshop-imports/{source_id}/visual/{position_index}"
-        tasks = (db.query(models.Planning).join(models.Order, models.Planning.order_id == models.Order.id)
-                 .join(models.WorkshopBatch, models.Order.batch_id == models.WorkshopBatch.id)
-                 .filter(models.WorkshopBatch.source_id == source_id, models.WorkshopBatch.status != "DRAFT",
-                         models.Order.visual_url == visual_url,
-                         models.Planning.workshop_sequence.isnot(None)).all())
-        stations = {station.code for station in user.stations}
-        from ..services.workshop_execution import own_task
-        if not any(task.station in stations and own_task(user, task) for task in tasks):
-            raise HTTPException(403, "Visuel réservé aux opérations affectées à cet opérateur.")
-    resolved = resolve_preview(source_id)
-    path = resolved["visual_paths"].get(position_index)
+VISUAL_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def source_visual_path(source_id, position_index):
+    path = resolve_preview(source_id)["visual_paths"].get(position_index)
     if path is None:
         raise HTTPException(404, "Visuel introuvable.")
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-store",
-                                                             "X-Content-Type-Options": "nosniff"})
+    return path
+
+
+@router.get("/{source_id}/visual/{position_index}")
+def position_visual(source_id: str, position_index: int, current_user=Depends(_editor)):
+    return FileResponse(source_visual_path(source_id, position_index), media_type="image/png", headers=VISUAL_HEADERS)
+
+
+@router.post("/{source_id}/visual/{position_index}/atelier-preview")
+def preview_atelier_visual(source_id: str, position_index: int, crop: AtelierCrop, current_user=Depends(_editor)):
+    content = render_atelier_crop(source_visual_path(source_id, position_index), crop.model_dump())
+    return Response(content, media_type="image/png", headers=VISUAL_HEADERS)
+
+
+@router.get("/{source_id}/visual/{position_index}/atelier-suggestion")
+def suggest_atelier_visual(source_id: str, position_index: int, current_user=Depends(_editor)):
+    source = resolve_preview(source_id)
+    facts = bureau_source_facts(source)
+    candidate = next((row["crop"] for row in facts["positions"].values() if row["index"] == position_index), None)
+    if not candidate:
+        raise HTTPException(404, "Le plan nécessite un recadrage manuel.")
+    return Response(render_technical_crop(source["source_path"], candidate), media_type="image/png", headers=VISUAL_HEADERS)

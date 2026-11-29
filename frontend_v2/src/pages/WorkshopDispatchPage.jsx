@@ -5,6 +5,8 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { userHasPermission } from '../utils/roleNavigation';
 import WorkshopPositionCard, { workshopStatusLabel } from '../components/WorkshopPositionCard';
+import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
+import { orderSignals, sortByAttention, workshopDay } from '../utils/workshopSignals';
 import WorkshopImportDialog from '../components/WorkshopImportDialog';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopOverview from '../components/WorkshopOverview';
@@ -147,7 +149,8 @@ function OrderDialog({ order, canEdit, onClose, onSaved }) {
     });
     return <dialog ref={dialog} onCancel={event => { event.preventDefault(); if (!mutation.isPending) onClose(); }} className="w-[min(95vw,640px)] rounded-2xl p-6 shadow-xl backdrop:bg-slate-950/50" aria-labelledby="workshop-order-title">
         <div className="flex justify-between gap-3"><h2 id="workshop-order-title" className="text-xl font-bold">Dossier {order.reference}</h2><button type="button" aria-label="Fermer le dossier" disabled={mutation.isPending} onClick={onClose}><X /></button></div>
-        <p className="my-3 text-sm text-slate-500">Notes bureau · Révision {order.revision ?? 'non fournie'}</p>
+        <p className="my-3 text-sm text-slate-500">Notes privées du bureau · Révision {order.revision ?? 'non fournie'}</p>
+        {order.client_name && <p className="mb-3 text-sm">Client : {order.client_name}</p>}
         <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (canEdit && order.revision != null && !mutation.isPending) mutation.mutate(); }}>
             <fieldset disabled={!canEdit || mutation.isPending} className="space-y-4">
                 <label className="block text-sm font-semibold">Priorité dossier<select aria-label="Priorité dossier" className={inputClass} value={draft.priority} onChange={e => setDraft(v => ({ ...v, priority: Number(e.target.value) }))}>{!priorities.includes(draft.priority) && <option value={draft.priority}>{priorityLabel(draft.priority)}</option>}{priorities.map(value => <option key={value} value={value}>{priorityLabel(value)}</option>)}</select></label>
@@ -165,12 +168,13 @@ function OrderDialog({ order, canEdit, onClose, onSaved }) {
 export default function WorkshopDispatchPage() {
     const { user } = useAuth();
     const client = useQueryClient();
-    const canView = userHasPermission(user, 'PROD_VIEW') || userHasPermission(user, 'SALES_EDIT');
-    const canEdit = userHasPermission(user, 'PROD_EDIT') || userHasPermission(user, 'SALES_EDIT');
+    const canView = ['PROD_VIEW', 'SALES_EDIT', 'PROD_EDIT', 'planning:assign'].some(permission => userHasPermission(user, permission));
+    const canEdit = userHasPermission(user, 'SALES_EDIT');
     const canAssign = userHasPermission(user, 'planning:assign');
     const canUnblock = userHasPermission(user, 'planning:unblock') || userHasPermission(user, 'PROD_EDIT');
     const [search, setSearch] = useState('');
     const [status, setStatus] = useState('ALL');
+    const [signalFilter, setSignalFilter] = useState('ALL');
     const [selected, setSelected] = useState(null);
     const [importOpen, setImportOpen] = useState(false);
     const [bureauOrder, setBureauOrder] = useState(null);
@@ -182,10 +186,18 @@ export default function WorkshopDispatchPage() {
         client.invalidateQueries({ queryKey: ['workshop'] }),
     ]);
     const release = useMutation({ mutationFn: id => api.post(`/v2/workshop/orders/${encodeURIComponent(id)}/release`), onSuccess: refresh });
+    const openBureau = useMutation({
+        mutationFn: async ({ order, control }) => ({ control, detail: (await api.get(`/v2/workshop/orders/${order.id}`, { params: { bureau: true } })).data }),
+        onSuccess: ({ control, detail }) => control ? setBureauOrder(detail) : setSelected(detail),
+    });
     if (!canView) return <p role="alert" className="p-6 text-slate-700">L’accès aux dossiers atelier nécessite PROD_VIEW ou SALES_EDIT.</p>;
     const orders = Array.isArray(ordersQuery.data) ? ordersQuery.data : [];
     const query = search.trim().toLocaleLowerCase('fr');
-    const filtered = orders.filter(order => (status === 'ALL' || order.status === status) && (!query || [order.reference, order.client_name, order.notes, ...(order.positions || []).flatMap(position => [position.reference, position.description, position.material])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query)));
+    const day = workshopDay();
+    const signalsFor = order => orderSignals(order, day);
+    const filtered = orders.filter(order => (status === 'ALL' || order.status === status) &&
+        (signalFilter === 'ALL' || signalsFor(order).some(signal => signal.key === signalFilter)) &&
+        (!query || [order.reference, ...(order.positions || []).flatMap(position => [position.reference, position.material])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query)));
     const groups = [
         { title: 'À valider au bureau', description: 'Dossiers reçus, en attente de validation.', items: filtered.filter(order => order.status === 'DRAFT') },
         { title: 'À répartir', description: 'Dossiers validés par le bureau.', items: filtered.filter(order => order.status === 'TO_ASSIGN') },
@@ -201,25 +213,28 @@ export default function WorkshopDispatchPage() {
         {ordersQuery.isError && <button className={buttonClass} onClick={() => ordersQuery.refetch()}>Réessayer les commandes</button>}
         {resourcesQuery.isPending && <p role="status" className="text-sm text-slate-500">Chargement des postes et des opérateurs habilités…</p>}
         {resourcesQuery.isError && <div className="space-y-2"><p role="alert" className="text-sm text-amber-800">Ressources indisponibles : les affectations sont suspendues.</p><button className={buttonClass} onClick={() => resourcesQuery.refetch()}>Réessayer les ressources</button></div>}
-        <WorkshopOverview orders={orders} stale={ordersQuery.isError} onReveal={order => {
-            setSearch(order.reference); setStatus('ALL');
+        <WorkshopOverview orders={orders} stations={resourcesQuery.data?.stations || []} queueReady={!ordersQuery.isPending && !ordersQuery.isError} stale={ordersQuery.isError} onReveal={order => {
+            setSearch(order.reference); setStatus('ALL'); setSignalFilter('ALL');
             window.requestAnimationFrame(() => document.getElementById(`workshop-order-${order.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
         }} />
-        <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-[1fr_240px]">
-            <label className="text-sm font-semibold"><span className="mb-1 flex items-center gap-2"><Search size={16} />Rechercher</span><input type="search" className={inputClass} value={search} onChange={event => setSearch(event.target.value)} placeholder="Référence, client, position, matière…" /></label>
+        <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:grid-cols-[1fr_200px_230px]">
+            <label className="text-sm font-semibold"><span className="mb-1 flex items-center gap-2"><Search size={16} />Rechercher</span><input type="search" className={inputClass} value={search} onChange={event => setSearch(event.target.value)} placeholder="Numéro de dossier, position, matière…" /></label>
             <label className="text-sm font-semibold">État<select aria-label="État" className={`${inputClass} mt-1`} value={status} onChange={event => setStatus(event.target.value)}><option value="ALL">Tous les états</option>{[...new Set(['DRAFT', 'TO_ASSIGN', ...orders.map(order => order.status)])].filter(Boolean).map(value => <option key={value} value={value}>{workshopStatusLabel(value)}</option>)}</select></label>
+            <label className="text-sm font-semibold">Signal atelier<select className={`${inputClass} mt-1`} value={signalFilter} onChange={event => setSignalFilter(event.target.value)}>
+                <option value="ALL">Tous les signaux</option><option value="late">En retard</option><option value="blocked">Avec un blocage</option><option value="overrun">Estimation dépassée</option><option value="today">À échéance aujourd’hui</option><option value="priority">Prioritaires</option><option value="done">Terminées</option>
+            </select></label>
         </div>
         {ordersQuery.isPending && <p role="status" className="p-8 text-center">Chargement des commandes atelier…</p>}
         {!ordersQuery.isPending && !ordersQuery.isError && filtered.length === 0 && <p role="status" className="rounded-2xl bg-white p-8 text-center text-slate-500">{orders.length ? 'Aucun dossier ne correspond aux filtres.' : 'Aucune commande atelier reçue pour le moment.'}</p>}
         {groups.map(group => <section key={group.title} aria-label={group.title} className="space-y-4">
             <div><h2 className="text-xl font-bold">{group.title} <span className="text-sm text-slate-500">({group.items.length})</span></h2><p className="text-sm text-slate-500">{group.description}</p></div>
-            {group.items.map(order => <article id={`workshop-order-${order.id}`} key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
-                <div className="flex flex-wrap justify-between gap-4"><div><h3 className="text-lg font-bold">{order.reference}</h3><p className="text-sm text-slate-600">{order.client_name}</p><div className="mt-2 flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-indigo-50 px-3 py-1 text-indigo-800">{workshopStatusLabel(order.status)}</span><span className="rounded-full bg-amber-50 px-3 py-1 text-amber-900">Priorité : {priorityLabel(order.priority)}</span><span className="px-1 py-1">Date attendue : {order.due_date?.slice(0, 10) || 'Non renseignée'}</span></div></div>
-                    <div className="flex flex-wrap items-start gap-2"><button className={buttonClass} onClick={() => setSelected(order)}>Notes bureau et révision</button>{order.status === 'DRAFT' && canEdit && <button className={buttonClass} disabled={release.isPending || !order.positions?.length} onClick={() => order.bureau_control_required ? setBureauOrder(order) : release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : order.bureau_control_required ? `Contrôle bureau (${order.bureau_blockers?.length || 0} blocage(s))` : 'Valider et mettre à répartir'}</button>}</div>
+            {sortByAttention(group.items, signalsFor, day).map(order => <article id={`workshop-order-${order.id}`} key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
+                <div className="flex flex-wrap justify-between gap-4"><div><h3 className="text-lg font-bold">{order.reference}</h3><div className="mt-2 flex flex-wrap gap-2 text-xs"><WorkshopSignalBadges signals={signalsFor(order)} /><span className="px-1 py-1">Date attendue : {order.due_date?.slice(0, 10) || 'Non renseignée'}</span></div></div>
+                    <div className="flex flex-wrap items-start gap-2">{canEdit && <button className={buttonClass} disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: false })}>Notes bureau et révision</button>}{order.status !== 'DRAFT' && canEdit && order.has_source_visuals && <button className={buttonClass} disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: true })}>Contrôler les visuels atelier</button>}{order.status === 'DRAFT' && (canEdit || (!order.bureau_control_required && userHasPermission(user, 'PROD_EDIT'))) && <button className={buttonClass} disabled={release.isPending || openBureau.isPending || !order.positions?.length} onClick={() => order.bureau_control_required ? openBureau.mutate({ order, control: true }) : release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : order.bureau_control_required ? order.bureau_blocker_count != null ? 'Contrôle bureau' : `Contrôle bureau (${order.bureau_blockers?.length ?? 0} blocage(s))` : 'Valider et mettre à répartir'}</button>}</div>
                 </div>
                 {release.variables === order.id && <div className="mt-3"><ErrorMessage error={release.error} /></div>}
-                {order.notes && <p className="mt-4 whitespace-pre-wrap break-words rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Bureau : {order.notes}</p>}
-                <div className="mt-4 grid items-start gap-4 2xl:grid-cols-2">{(order.positions || []).map(position => <WorkshopPositionCard key={position.id} position={position} renderOperation={operation => <>
+                {openBureau.variables?.order.id === order.id && <ErrorMessage error={openBureau.error} />}
+                <div className="mt-4 grid items-start gap-4 2xl:grid-cols-2">{(order.positions || []).map(position => <WorkshopPositionCard key={position.id} position={position} order={order} day={day} renderOperation={operation => <>
                     <AssignmentForm operation={operation} resources={resourcesQuery.data} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
                     <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user, 'PROD_EDIT')} onSaved={refresh} />
                     <UnblockForm operation={operation} canUnblock={canUnblock} onSaved={refresh} />
@@ -229,6 +244,6 @@ export default function WorkshopDispatchPage() {
         </section>)}
         {selected && <OrderDialog key={selected.id} order={selected} canEdit={canEdit} onClose={() => setSelected(null)} onSaved={refresh} />}
         {bureauOrder && <WorkshopBureauDialog key={bureauOrder.id} order={bureauOrder} onClose={() => setBureauOrder(null)} onSaved={refresh} />}
-        {importOpen && <WorkshopImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={() => { setImportOpen(false); refresh(); }} />}
+        {importOpen && <WorkshopImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={order => { setImportOpen(false); if (order?.status === 'DRAFT') setBureauOrder(order); return refresh(); }} />}
     </section>;
 }

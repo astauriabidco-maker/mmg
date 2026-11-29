@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import { useQuery } from '@tanstack/react-query';
 import { TrendingUp, AlertTriangle, Clock, Activity, LogOut, Upload, Menu, Search, Filter, ArrowUpRight, ArrowDownRight, ChevronRight, ChevronLeft, Users, Settings, Box, Banknote, CheckCircle2, Factory, Package, BarChart3, Scissors, Download, FileText, FileSpreadsheet, ArrowUpDown, ClipboardList } from 'lucide-react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import StationManager from '../components/StationManager';
 import OperatorManager from '../components/OperatorManager';
 import Sidebar from '../components/Sidebar';
@@ -22,6 +22,8 @@ import RBACMatrix from '../components/RBACMatrix';
 import PlatformSettings from '../components/PlatformSettings';
 import ScheduleDashboard from './ScheduleDashboard';
 import WorkshopDispatchPage from './WorkshopDispatchPage';
+import WorkshopSignalBadges, { WorkshopSignalLegend } from '../components/WorkshopSignalBadges';
+import { isBlocked, operationSignals, stationSignals } from '../utils/workshopSignals';
 import { canAccessManagerView, getDefaultManagerView } from '../utils/roleNavigation';
 
 class StockModuleErrorBoundary extends React.Component {
@@ -217,7 +219,7 @@ export default function ManagerDashboard() {
 
 
     const filteredOrders = recentOrders.filter(o =>
-        (searchTerm === '' || o.reference.toLowerCase().includes(searchTerm.toLowerCase()) || o.client_name?.toLowerCase().includes(searchTerm.toLowerCase())) &&
+        (searchTerm === '' || o.reference.toLowerCase().includes(searchTerm.toLowerCase())) &&
         (materialFilter === 'ALL' || o.material === materialFilter)
     );
 
@@ -601,7 +603,8 @@ export default function ManagerDashboard() {
                 <div className="flex items-center justify-between mb-8">
                     <div>
                         <h2 className="text-2xl font-bold text-slate-900">Vue au Sol - Live</h2>
-                        <p className="text-slate-500">État de charge en temps réel par poste de travail.</p>
+                        <p className="text-slate-500">File du parcours historique par poste.</p>
+                        <Link className="text-sm font-semibold text-blue-700 underline" to="/manager?view=workshop-dispatch">Voir la charge des dossiers atelier</Link>
                     </div>
                     <button 
                         onClick={() => setCuttingModalOpen(true)}
@@ -646,8 +649,8 @@ export default function ManagerDashboard() {
             'PENDING': { label: 'En attente', color: 'bg-amber-50 text-amber-700 ring-amber-200', dot: 'bg-amber-500' },
             'IN_PROGRESS': { label: 'En cours', color: 'bg-blue-50 text-blue-700 ring-blue-200', dot: 'bg-blue-500 animate-pulse' },
             'PAUSED': { label: 'En pause', color: 'bg-orange-50 text-orange-700 ring-orange-200', dot: 'bg-orange-500' },
-            'DONE': { label: 'Terminé', color: 'bg-emerald-50 text-emerald-700 ring-emerald-200', dot: 'bg-emerald-500' },
-            'READY': { label: 'Prêt à livrer', color: 'bg-emerald-50 text-emerald-700 ring-emerald-200', dot: 'bg-emerald-500' },
+            'DONE': { label: 'Terminé', color: 'bg-blue-50 text-blue-700 ring-blue-200', dot: 'bg-blue-500' },
+            'READY': { label: 'Fabrication terminée · à livrer', color: 'bg-blue-50 text-blue-700 ring-blue-200', dot: 'bg-blue-500' },
             'DELIVERED': { label: 'Livré', color: 'bg-green-50 text-green-800 ring-green-300', dot: 'bg-green-600' },
             'ISSUE': { label: 'Incident', color: 'bg-red-50 text-red-700 ring-red-200', dot: 'bg-red-500 animate-pulse' },
             'DEFECT': { label: 'Défaut', color: 'bg-red-50 text-red-700 ring-red-200', dot: 'bg-red-500' },
@@ -656,7 +659,7 @@ export default function ManagerDashboard() {
 
 
         let filtered = trackingOrders.filter(o =>
-            (searchTerm === '' || o.reference?.toLowerCase().includes(searchTerm.toLowerCase()) || o.client_name?.toLowerCase().includes(searchTerm.toLowerCase())) &&
+            (searchTerm === '' || o.reference?.toLowerCase().includes(searchTerm.toLowerCase())) &&
             (materialFilter === 'ALL' || o.material === materialFilter) &&
             (statusFilter === 'ALL' || o.status === statusFilter)
         );
@@ -722,7 +725,7 @@ export default function ManagerDashboard() {
                         <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                         <input
                             type="text"
-                            placeholder="Rechercher une commande, un client..."
+                            placeholder="Rechercher un numéro de dossier…"
                             className="w-full pl-12 pr-4 py-3 bg-slate-50 border-none rounded-xl outline-none ring-1 ring-slate-100 focus:ring-2 focus:ring-blue-500 transition-all font-medium text-slate-700"
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
@@ -772,9 +775,6 @@ export default function ManagerDashboard() {
                                     <th onClick={() => handleSort('reference')} className="py-4 px-6 text-xs font-black text-slate-400 uppercase tracking-widest cursor-pointer hover:bg-slate-100/50 transition-colors">
                                         <div className="flex items-center gap-2">Réf. <ArrowUpDown className="w-3 h-3" /></div>
                                     </th>
-                                    <th onClick={() => handleSort('client_name')} className="py-4 px-4 text-xs font-black text-slate-400 uppercase tracking-widest cursor-pointer hover:bg-slate-100/50 transition-colors">
-                                        <div className="flex items-center gap-2">Client <ArrowUpDown className="w-3 h-3" /></div>
-                                    </th>
                                     <th onClick={() => handleSort('material')} className="py-4 px-4 text-xs font-black text-slate-400 uppercase tracking-widest cursor-pointer hover:bg-slate-100/50 transition-colors">
                                         <div className="flex items-center gap-2">Matériau <ArrowUpDown className="w-3 h-3" /></div>
                                     </th>
@@ -804,9 +804,6 @@ export default function ManagerDashboard() {
                                                 </div>
                                                 <span className="font-bold text-slate-700 text-sm">{order.reference}</span>
                                             </div>
-                                        </td>
-                                        <td className="py-4 px-4">
-                                            <p className="font-semibold text-slate-600 truncate max-w-[130px] text-sm">{order.client_name || "—"}</p>
                                         </td>
                                         <td className="py-4 px-4">
                                             <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider ${order.material === 'PVC' ? 'bg-indigo-50 text-indigo-600' : 'bg-amber-50 text-amber-700'}`}>
@@ -887,7 +884,6 @@ export default function ManagerDashboard() {
                             </div>
 
                             <div className="space-y-3">
-                                <div className="flex justify-between text-sm"><span className="text-slate-400 font-bold">Client</span><span className="font-semibold text-slate-700">{selectedOrder.client_name || "—"}</span></div>
                                 <div className="flex justify-between text-sm"><span className="text-slate-400 font-bold">Dimensions</span><span className="font-semibold text-slate-700">{selectedOrder.width} × {selectedOrder.height} mm</span></div>
                                 <div className="flex justify-between text-sm"><span className="text-slate-400 font-bold">Matériau</span><span className="font-semibold text-slate-700">{selectedOrder.material}</span></div>
                                 <div className="flex justify-between text-sm"><span className="text-slate-400 font-bold">Couleur</span><span className="font-semibold text-slate-700">{selectedOrder.color || "—"}</span></div>
@@ -1053,15 +1049,7 @@ function KpiCard({ icon: Icon, title, value, trend, isUp, color }) {
     );
 }
 
-const WORKSHOP_STATUS = {
-    PENDING: { label: 'À faire', color: 'bg-slate-100 text-slate-700 border-slate-200' },
-    IN_PROGRESS: { label: 'En cours', color: 'bg-blue-50 text-blue-700 border-blue-200' },
-    PAUSED: { label: 'En pause', color: 'bg-amber-50 text-amber-700 border-amber-200' },
-    ISSUE: { label: 'Bloqué', color: 'bg-red-50 text-red-700 border-red-200' },
-};
-
 function WorkshopSupervisorView() {
-    const navigate = useNavigate();
     const { user } = useAuth();
     const can = (permission) => user?.permissions?.includes('*') || user?.permissions?.includes(permission);
     const { data: overview = null, isLoading, refetch } = useQuery({
@@ -1114,11 +1102,6 @@ function WorkshopSupervisorView() {
         }
     };
 
-    const openSaleDetail = (task) => {
-        if (!task.sale_order_id) return;
-        navigate(`/manager?view=sale-detail&id=${task.sale_order_id}&from=orders`);
-    };
-
     if (isLoading && !overview) {
         return (
             <div className="w-full p-10 rounded-3xl border border-slate-200 bg-white text-slate-500 font-bold">
@@ -1139,7 +1122,7 @@ function WorkshopSupervisorView() {
                         <p className="text-[11px] font-black tracking-[0.25em] uppercase text-blue-300 mb-3">Pilotage atelier</p>
                         <h2 className="text-3xl font-black tracking-tight">Vue chef d'atelier</h2>
                         <p className="text-slate-300 font-semibold mt-2 max-w-2xl">
-                            Priorités, retards, blocages, charge par station et réaffectation des tâches opérateur.
+                            File historique : priorités, blocages, charge par station et réaffectation.
                         </p>
                     </div>
                     <button
@@ -1150,13 +1133,14 @@ function WorkshopSupervisorView() {
                         Actualiser
                     </button>
                 </div>
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-4"><WorkshopSignalLegend /><Link className="text-sm font-semibold text-blue-200 underline" to="/manager?view=workshop-dispatch">Ouvrir le grand écran des dossiers atelier</Link></div>
                 <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 mt-8">
                     <WorkshopKpi label="Actives" value={summary.active_tasks || 0} tone="slate" />
                     <WorkshopKpi label="En cours" value={summary.in_progress || 0} tone="blue" />
                     <WorkshopKpi label="À faire" value={summary.queue || 0} tone="slate" />
                     <WorkshopKpi label="En pause" value={summary.paused || 0} tone="amber" />
                     <WorkshopKpi label="Bloquées" value={summary.blocked || 0} tone="red" />
-                    <WorkshopKpi label="Retards" value={summary.late || 0} tone="orange" />
+                    <WorkshopKpi label="File > 24 h" value={summary.late || 0} tone="amber" />
                 </div>
             </div>
 
@@ -1173,8 +1157,8 @@ function WorkshopSupervisorView() {
                         busyTaskId={busyTaskId}
                     />
                     <WorkshopAlertPanel
-                        title="Retards probables"
-                        empty="Aucun retard détecté"
+                        title="Tâches en file depuis plus de 24 h"
+                        empty="Aucune attente prolongée"
                         tasks={lateTasks}
                         tone="amber"
                         actionLabel="Priorité haute"
@@ -1211,7 +1195,7 @@ function WorkshopSupervisorView() {
                                         <p className="font-black text-slate-900">{station.display_name || station.code}</p>
                                         <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">{station.material} · {station.code}</p>
                                     </div>
-                                    <span className={`px-2 py-1 rounded-lg text-[11px] font-black ${station.issues ? 'bg-red-100 text-red-700' : station.load_score > 6 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                                    <span className={`px-2 py-1 rounded-lg text-[11px] font-black ${station.issues ? 'bg-red-100 text-red-700' : station.load_score > 6 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-700'}`}>
                                         Charge {station.load_score}
                                     </span>
                                 </div>
@@ -1233,12 +1217,12 @@ function WorkshopSupervisorView() {
                                 {selectedStationData ? selectedStationData.display_name || selectedStationData.code : 'Tâches à piloter'}
                             </h3>
                             <p className="text-sm font-semibold text-slate-500">
-                                {selectedStationData ? 'File détaillée de la station sélectionnée.' : 'Priorité automatique : blocages, retards, priorité atelier.'}
+                                {selectedStationData ? 'File détaillée de la station sélectionnée.' : 'Ordre de lecture : blocages, attente prolongée, priorité atelier.'}
                             </p>
                         </div>
                         <div className="flex items-center gap-2 text-xs font-black text-slate-500 uppercase tracking-widest">
                             <Clock className="w-4 h-4" />
-                            Retard si tâche ouverte depuis 24h+
+                            Attente prolongée après 24 h en file
                         </div>
                     </div>
                     <div className="divide-y divide-slate-100">
@@ -1258,7 +1242,6 @@ function WorkshopSupervisorView() {
                                     onPriority={setPriority}
                                     onAssign={assignTask}
                                     onUnblock={unblockTask}
-                                    onOpenSale={openSaleDetail}
                                 />
                             ))
                         )}
@@ -1311,7 +1294,7 @@ function WorkshopAlertPanel({ title, empty, tasks, tone, actionLabel, onAction, 
                         <div key={task.id} className="bg-white/70 rounded-xl p-3 flex items-center justify-between gap-3">
                             <div>
                                 <p className="font-black text-slate-900">{task.order_reference}</p>
-                                <p className="text-xs font-semibold text-slate-500">{task.station} · {task.client_name || 'Client non renseigné'}</p>
+                                <p className="text-xs font-semibold text-slate-500">{task.station}</p>
                             </div>
                             {canAct && (
                                 <button
@@ -1330,8 +1313,9 @@ function WorkshopAlertPanel({ title, empty, tasks, tone, actionLabel, onAction, 
     );
 }
 
-function WorkshopTaskRow({ task, busy, canAssign, canReprioritize, canUnblock, onPriority, onAssign, onUnblock, onOpenSale }) {
-    const meta = WORKSHOP_STATUS[task.status] || WORKSHOP_STATUS.PENDING;
+function WorkshopTaskRow({ task, busy, canAssign, canReprioritize, canUnblock, onPriority, onAssign, onUnblock }) {
+    const signals = operationSignals(task);
+    if (task.is_late) signals.push({ key: 'age', tone: 'warning', label: 'File > 24 h' });
     const ageLabel = task.age_hours >= 24
         ? `${Math.round(task.age_hours / 24)} j`
         : `${Math.max(0, Math.round(task.age_hours))} h`;
@@ -1340,10 +1324,9 @@ function WorkshopTaskRow({ task, busy, canAssign, canReprioritize, canUnblock, o
             <div>
                 <div className="flex flex-wrap items-center gap-2">
                     <p className="font-black text-slate-900">{task.order_reference}</p>
-                    <span className={`px-2 py-1 rounded-lg border text-[10px] font-black uppercase tracking-widest ${meta.color}`}>{meta.label}</span>
-                    {task.is_late && <span className="px-2 py-1 rounded-lg bg-amber-100 text-amber-700 text-[10px] font-black uppercase tracking-widest">Retard</span>}
+                    <WorkshopSignalBadges signals={signals} />
                 </div>
-                <p className="text-sm font-semibold text-slate-500 mt-1">{task.client_name || 'Client non renseigné'} · {task.material || 'Matière ?'} · {task.quantity || 1} unité(s)</p>
+                <p className="text-sm font-semibold text-slate-500 mt-1">{task.material || 'Matière ?'} · {task.quantity || 1} unité(s)</p>
                 {task.issue_notes && <p className="text-xs font-bold text-red-700 mt-2">Blocage : {task.issue_notes}</p>}
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -1381,20 +1364,13 @@ function WorkshopTaskRow({ task, busy, canAssign, canReprioritize, canUnblock, o
                         Débloquer
                     </button>
                 )}
-                <button
-                    disabled={!task.sale_order_id}
-                    onClick={() => onOpenSale(task)}
-                    className="px-3 py-2 rounded-xl bg-slate-950 text-white text-xs font-black hover:bg-slate-800 disabled:opacity-40"
-                >
-                    Dossier
-                </button>
             </div>
         </div>
     );
 }
 
 function StationLiveCard({ name, displayName, isSelected, onSelect }) {
-    const { data: queueData = [], isLoading } = useQuery({
+    const { data: queueData = [], isLoading, isError } = useQuery({
         queryKey: ['station-queue', name],
         queryFn: async () => {
             const res = await api.get(`/v2/planning/${name}`);
@@ -1411,7 +1387,11 @@ function StationLiveCard({ name, displayName, isSelected, onSelect }) {
         in_progress: inProgressTasks.length
     };
 
-    const hasIssue = stats.queue > 8 || queueData.some(item => item.status === 'ISSUE');
+    const badges = isLoading || isError ? [{ key: 'unknown', tone: 'neutral', label: isError ? 'État indisponible' : 'Chargement' }] : stationSignals({
+        count: queueData.length,
+        running: stats.in_progress,
+        blocked: queueData.filter(task => isBlocked(task.status)).length,
+    });
     const activeTask = inProgressTasks[0]; // Take the first active task if any
 
     return (
@@ -1422,7 +1402,7 @@ function StationLiveCard({ name, displayName, isSelected, onSelect }) {
         >
             <div className="flex items-center justify-between mb-6 shrink-0">
                 <h4 className="font-black text-slate-800 tracking-tight">{displayName || name.replace('_', ' ')}</h4>
-                <div className={`w-3 h-3 rounded-full ${hasIssue ? 'bg-red-500 animate-pulse' : 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]'}`} />
+                <WorkshopSignalBadges signals={badges} />
             </div>
 
             {/* Active Task Highlight */}
@@ -1439,8 +1419,7 @@ function StationLiveCard({ name, displayName, isSelected, onSelect }) {
             ) : (
                 <div className="mb-6 bg-slate-50 rounded-2xl p-4 border border-slate-100 flex-1 flex flex-col items-center justify-center text-center">
                     <Clock className="w-6 h-6 text-slate-300 mb-2" />
-                    <p className="text-sm font-bold text-slate-400">Station en attente</p>
-                    <p className="text-xs font-medium text-slate-400">Aucune production active</p>
+                    <p className="text-sm font-bold text-slate-500">{isLoading || isError ? 'File non actualisée' : 'Aucune opération active dans cette file'}</p>
                 </div>
             )}
 
@@ -1460,7 +1439,6 @@ function StationLiveCard({ name, displayName, isSelected, onSelect }) {
                     Voir la file détaillée
                     <ChevronRight className={`w-4 h-4 transition-transform ${isSelected ? 'translate-x-1' : 'group-hover:translate-x-1'}`} />
                 </span>
-                {hasIssue && <span className="text-[10px] font-black text-red-500 uppercase tracking-widest bg-red-50 px-2 py-1 rounded-md">Surcharge</span>}
             </div>
         </div>
     );

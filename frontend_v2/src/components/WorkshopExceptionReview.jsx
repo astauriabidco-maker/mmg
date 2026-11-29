@@ -1,0 +1,185 @@
+import React, { useEffect, useState } from 'react';
+import api from '../services/api';
+import WorkshopPrivateDocument from './WorkshopPrivateDocument';
+
+function Candidate({ sourceId, row, changed, onError }) {
+    const [url, setUrl] = useState(null);
+    const [failed, setFailed] = useState(false);
+    const [zoom, setZoom] = useState(false);
+    useEffect(() => {
+        const controller = new AbortController();
+        let objectUrl;
+        let alive = true;
+        api.get(`/v2/workshop-imports/${sourceId}/visual/${row.source_index}/atelier-suggestion`, {
+            responseType: 'blob', signal: controller.signal,
+        }).then(({ data }) => {
+            if (!alive) return;
+            if (data.type !== 'image/png') throw new Error('Format inattendu');
+            objectUrl = URL.createObjectURL(data);
+            setUrl(objectUrl);
+        }).catch(() => {
+            if (alive) { setFailed(true); onError(row.id); }
+        });
+        return () => {
+            alive = false;
+            controller.abort();
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [sourceId, row.id, row.source_index]);
+    return <div className="rounded-lg border bg-white p-3">
+        <p className="mb-2 text-sm font-semibold">{row.reference} · page {row.automatic_crop.page + 1}</p>
+        {failed ? <p role="alert" className="text-sm text-amber-900">Aperçu indisponible. Préparez le recadrage manuel dans la position.</p> :
+            url ? <button type="button" onClick={() => setZoom(open => !open)} aria-expanded={zoom} aria-label={`Agrandir le plan ${row.reference}`} className="block w-full">
+                <img src={url} alt={`Plan atelier proposé pour ${row.reference}`} className={zoom ? 'w-full object-contain' : 'h-40 w-full object-contain'} onLoad={() => changed(row.id)} onError={() => { setFailed(true); onError(row.id); }} />
+            </button> : <p role="status" className="text-sm">Chargement du plan…</p>}
+    </div>;
+}
+
+const inputStyle = 'mt-1 w-full rounded-lg border bg-white p-2 text-sm';
+const labelStyle = 'block text-sm font-semibold';
+
+function rowIssues(row, pending, unavailable) {
+    const { specs, review } = row;
+    const needsReason = row.source_uncertain || Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value);
+    const issues = [];
+    if (needsReason && !review.resolution.trim()) issues.push('Justifier l’écart avec le PDF');
+    if (!(Number.isInteger(specs.quantity) && specs.quantity > 0)) issues.push('Quantité à corriger');
+    if (row.accessory) {
+        if (!review.accessory_preparation.trim()) issues.push('Longueurs, coupes et ouvrages concernés');
+    } else {
+        if (!specs.width || !specs.height || !specs.color?.trim() || !specs.system_type?.trim()) issues.push('Cotes, gamme ou finition à compléter');
+        if (!review.opening.trim()) issues.push('Sens d’ouverture et point de vue');
+        if (!review.technical_document.trim()) issues.push('Plan technique de référence');
+        if (!review.atelier_crop && (!row.automatic_crop || unavailable)) issues.push('Recadrage du visuel');
+        else if (!review.atelier_crop && pending) issues.push('Chargement du visuel');
+    }
+    return issues;
+}
+
+function OfficePosition({ row, position, issues, update, ManualCrop, open, onToggle }) {
+    const labels = { quantity: 'Quantité', width: 'Largeur (mm)', height: 'Hauteur (mm)', color: 'Finition', system_type: 'Gamme' };
+    return <details open={open} className="rounded-lg border bg-white p-3" aria-label={`Position ${row.reference}`}>
+        <summary className="cursor-pointer font-semibold" onClick={event => {
+            event.preventDefault();
+            onToggle(row.id, !open);
+        }}>{row.reference} · {row.specs.quantity} {row.accessory ? 'unité(s)' : 'ouvrage(s)'} <span className={issues.length ? 'text-sm text-amber-900' : 'text-sm text-emerald-800'}>{issues.length ? issues.join(' · ') : 'Prête'}</span></summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {Object.entries(labels).filter(([key]) => !row.accessory || key === 'quantity').map(([key, label]) => {
+                const numeric = ['quantity', 'width', 'height'].includes(key);
+                return <label className={labelStyle} key={key}>{label}<input className={inputStyle} type={numeric ? 'number' : 'text'} min={numeric ? '0.01' : undefined} step={key === 'quantity' ? 1 : 'any'} value={row.specs[key] ?? ''} onChange={event => update({ specs: { [key]: numeric ? event.target.value ? Number(event.target.value) : null : event.target.value } })} /></label>;
+            })}
+            {row.accessory ? <label className={`${labelStyle} sm:col-span-2`}>Longueurs, coupes et ouvrages concernés<textarea className={inputStyle} value={row.review.accessory_preparation} onChange={e => update({ review: { accessory_preparation: e.target.value } })} /></label> : <>
+                <label className={labelStyle}>Ouverture et point de vue<input className={inputStyle} value={row.review.opening} onChange={e => update({ review: { opening: e.target.value } })} /></label>
+                <label className={labelStyle}>Plan technique vérifié<input className={inputStyle} value={row.review.technical_document} onChange={e => update({ review: { technical_document: e.target.value } })} /></label>
+            </>}
+            <label className={`${labelStyle} sm:col-span-2`}>Justification d’un écart<textarea className={inputStyle} value={row.review.resolution} onChange={e => update({ review: { resolution: e.target.value } })} /></label>
+        </div>
+        {!row.accessory && <ManualCrop position={position} approved={row.review.atelier_crop} onChange={crop => update({ review: { atelier_crop: crop } })} />}
+    </details>;
+}
+
+function initialRows(assessment, order) {
+    return assessment.positions.map(item => {
+        const position = order.positions.find(p => p.id === item.id);
+        const specs = Object.fromEntries(['id', 'quantity', 'width', 'height', 'color', 'system_type', 'notes'].map(key => [key, position[key] ?? null]));
+        return { ...item, specs: { ...specs, ...item.suggested_specs }, review: {
+            reference: item.reference, opening: item.opening, technical_document: item.technical_document,
+            accessory_preparation: item.accessory_preparation, resolution: item.resolution, atelier_crop: item.atelier_crop,
+        }};
+    });
+}
+
+export default function WorkshopExceptionReview({ order, onClose, onSaved, ManualCrop }) {
+    const [assessment, setAssessment] = useState(null);
+    const [rows, setRows] = useState([]);
+    const [revision, setRevision] = useState(order.revision);
+    const [resolution, setResolution] = useState(order.bureau_review?.review?.document_resolution || '');
+    const [loaded, setLoaded] = useState({});
+    const [failed, setFailed] = useState({});
+    const [authorized, setAuthorized] = useState(false);
+    const [showAll, setShowAll] = useState(false);
+    const [openPositions, setOpenPositions] = useState({});
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const prefix = `/v2/workshop/orders/${order.id}`;
+    useEffect(() => {
+        const controller = new AbortController();
+        api.get(`${prefix}/bureau-assessment`, { signal: controller.signal }).then(({ data }) => {
+            if (controller.signal.aborted) return;
+            setRows(initialRows(data, order));
+            setAssessment(data);
+        }).catch(() => {
+            if (!controller.signal.aborted) setError('Impossible de rapprocher le dossier du PDF source. Fermez et rouvrez le contrôle.');
+        });
+        return () => controller.abort();
+    }, [prefix, order]);
+
+    const candidates = rows.filter(row => row.automatic_crop && !row.review.atelier_crop);
+    const issues = row => rowIssues(row, !loaded[row.id], failed[row.id]);
+    const exceptions = rows.filter(row => issues(row).some(issue => issue !== 'Chargement du visuel'));
+    const documentIssue = assessment?.document_issues.length && !resolution.trim();
+    const ready = assessment && rows.length > 0 && !exceptions.length && !documentIssue && candidates.every(row => loaded[row.id] && !failed[row.id]);
+
+    function update(id, patch) {
+        setAuthorized(false);
+        setRows(old => old.map(row => row.id === id ? {
+            ...row, specs: { ...row.specs, ...patch.specs }, review: { ...row.review, ...patch.review },
+        } : row));
+    }
+
+    async function save(transmit) {
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        try {
+            const payload = { expected_revision: revision, position_specs: rows.map(row => row.specs),
+                review: { document_resolution: resolution, positions: rows.map(row => row.review) } };
+            if (transmit) {
+                await api.post(`${prefix}/bureau-transmit`, { ...payload, authorized_and_visuals_checked: authorized });
+                await onSaved();
+                onClose();
+            } else {
+                const { data } = await api.post(`${prefix}/bureau-review`, payload);
+                setRevision(data.revision);
+                await onSaved();
+            }
+        } catch (err) {
+            const detail = err?.response?.data?.detail;
+            setError(typeof detail === 'string' ? detail : 'Le contrôle n’a pas pu être enregistré. Vérifiez les valeurs ou rouvrez le dossier.');
+        } finally { setBusy(false); }
+    }
+
+    return <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/70 p-3"><section role="dialog" aria-modal="true" aria-label={`Contrôle bureau ${order.reference}`} className="flex max-h-[95vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl bg-white text-slate-900">
+        <header className="flex items-center justify-between border-b p-4"><div><h2 className="text-xl font-bold">Contrôle bureau · {order.reference}</h2><p className="text-sm">AT-{order.id} · {order.client_name} · Révision {revision}</p></div><button disabled={busy} className="rounded-lg border p-2" onClick={onClose}>Fermer</button></header>
+        <div className="grid gap-5 overflow-y-auto p-4 lg:grid-cols-[2fr_3fr]">
+            <WorkshopPrivateDocument sourceId={order.source_id} />
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
+                {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-900">{error}</p>}
+                {!assessment && !error && <p role="status">Rapprochement avec le PDF source…</p>}
+                {assessment && <>
+                    <div className="rounded-xl bg-slate-100 p-4"><strong>{rows.length} positions · {exceptions.length} à compléter · {candidates.length} plans proposés</strong></div>
+                    {assessment.document_issues.length > 0 && <div className="rounded-lg bg-amber-50 p-3">
+                        {assessment.document_issues.map(issue => <p key={issue} className="text-sm">{issue}</p>)}
+                        <label className={labelStyle}>Justification du dossier<textarea className={inputStyle} value={resolution} onChange={e => { setResolution(e.target.value); setAuthorized(false); }} /></label>
+                    </div>}
+                    <section aria-label="Positions à contrôler" className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Points à traiter</h3><button type="button" className="underline" onClick={() => setShowAll(value => !value)}>{showAll ? 'Afficher seulement les exceptions' : 'Afficher toutes les positions'}</button></div>
+                        {!showAll && !exceptions.length && <p className="text-sm text-emerald-900">Aucun écart à compléter.</p>}
+                        {rows.filter(row => showAll || openPositions[row.id] || exceptions.includes(row)).map(row => <OfficePosition key={row.id} row={row} position={order.positions.find(p => p.id === row.id)} issues={issues(row)} update={patch => update(row.id, patch)} ManualCrop={ManualCrop} open={Boolean(openPositions[row.id])} onToggle={(id, open) => setOpenPositions(old => ({ ...old, [id]: open }))} />)}
+                    </section>
+                    {candidates.length > 0 && <section aria-label="Visuels proposés pour l’atelier">
+                        <h3 className="mb-2 font-semibold">Visuels proposés pour l’atelier</h3>
+                        <div className="grid gap-3 sm:grid-cols-2">{candidates.map(row => <Candidate key={row.id} row={row} sourceId={order.source_id} changed={id => setLoaded(old => ({ ...old, [id]: true }))} onError={id => { setAuthorized(false); setFailed(old => ({ ...old, [id]: true })); }} />)}</div>
+                    </section>}
+                </>}
+            </fieldset>
+        </div>
+        <footer className="space-y-2 border-t p-4">
+            <label className="flex gap-3 text-sm"><input type="checkbox" disabled={!ready || busy} checked={authorized} onChange={e => setAuthorized(e.target.checked)} />J’autorise la fabrication et confirme que les visuels et indications techniques à transmettre ne contiennent aucune information client.</label>
+            <div className="flex flex-wrap gap-3">
+                <button disabled={!assessment || busy} className="rounded-lg border px-4 py-3 disabled:opacity-40" onClick={() => save(false)}>Enregistrer le brouillon</button>
+                <button disabled={!ready || !authorized || busy} className="rounded-lg bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-40" onClick={() => save(true)}>Valider et transmettre à l’atelier</button>
+            </div>
+        </footer>
+    </section></div>;
+}

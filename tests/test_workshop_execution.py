@@ -534,7 +534,8 @@ def test_revision_notes_audit_and_bureau_permissions(db):
     assert updated["updated_by"] == "bureau" and updated["revision"] == before["revision"] + 1
     reject(db, lambda: workshop.update_order(db, batch_id, {"expected_revision": before["revision"], "notes": "stale"}, ADMIN))
     mine = workshop.list_tasks(db, ALICE)[0]
-    assert mine["order_notes"] == "Note urgente synthétique"
+    assert "order_notes" not in mine
+    assert workshop.get_workshop_order(db, batch_id, ADMIN, bureau=True)["notes"] == "Note urgente synthétique"
     assert mine["order_priority"] == 100 and mine["priority"] == 25
     assert "client_name" not in mine
     assert mine["due_date"] == "2026-12-01T00:00:00Z"
@@ -677,7 +678,7 @@ def test_changes_during_work_keep_quantities_crew_and_revision_protection(db):
     reject(db, lambda: workshop.update_order(db, before['id'], {'expected_revision': before['revision'], 'notes': 'Écriture périmée'}, ADMIN))
     reject(db, lambda: assign(db, first, 'bob'))
     current = workshop.list_tasks(db, ALICE)[0]
-    assert current['order_notes'] == 'Nouvelle urgence fictive'
+    assert 'order_notes' not in current
     assert current['order_priority'] == 100 and current['completed_quantity'] == 0
     assert current['active_operator'] == 'alice'
     change = db.query(models.WorkshopEvent).filter_by(action='bureau-update').one()
@@ -791,7 +792,7 @@ def bureau_payload():
 def valid_bureau_review():
     return {'document': {'authorized': True, 'version_checked': True, 'counts_checked': True},
         'document_resolution': '', 'positions': [{'reference': 'P1',
-            'checks': {key: True for key in ('quantity', 'dimensions', 'configuration', 'visual', 'opening')},
+            'checks': {key: True for key in ('quantity', 'dimensions', 'configuration', 'visual', 'opening', 'atelier_text')},
             'opening': 'Fictif OF droite, vue intérieure', 'technical_document': 'Plan fictif page 1',
             'accessory_preparation': '', 'resolution': ''}]}
 

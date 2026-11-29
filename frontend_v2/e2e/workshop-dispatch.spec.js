@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test';
 
 // Entirely synthetic workshop data. No PDF or customer-derived fixtures.
-const permissions = ['PROD_VIEW', 'PROD_EDIT', 'planning:assign'];
+const permissions = ['PROD_VIEW', 'PROD_EDIT', 'SALES_EDIT', 'planning:assign'];
 const makeOrders = () => [{
     id: 901, reference: 'AT-SYN-901', client_name: 'Démonstration synthétique', status: 'TO_ASSIGN',
     priority: 0, due_date: '2026-12-01', notes: 'Contrôler la finition', revision: 3,
     positions: [{ id: 911, reference: 'P-SYN-01', description: 'Cadre de démonstration', quantity: 8,
         width: 1200, height: 900, material: 'ALU', color: 'Gris', system_type: 'SYN',
-        visual_url: '/v2/workshop-imports/synthetic/visual/0', source_page: 1, notes: 'Note de fabrication fictive',
+        visual_url: '/v2/workshop/positions/911/visual', source_page: 1, notes: 'Note de fabrication fictive',
         operations: [{ id: 921, station: 'CUT', station_name: 'Débit', status: 'PENDING', assigned_to: null,
             team: null, priority: 0, quantity: 8, completed_quantity: 3, active_seconds: 121, estimated_minutes: 40, issue_notes: null }],
     }, { id: 912, reference: 'ACC-SYN-01', description: 'Accessoire synthétique sans dimensions', quantity: 8, operations: [] }],
@@ -43,13 +43,23 @@ async function mockWorkshop(page, options = {}) {
             state.reads++;
             return json(state.failOrders ? { detail: 'Service temporairement indisponible' } : state.orders, state.failOrders ? 503 : 200);
         }
+        const detailMatch = path.match(/^\/v2\/workshop\/orders\/(\d+)$/);
+        if (detailMatch && request.method() === 'GET' && url.searchParams.get('bureau') === 'true') {
+            return json(state.orders.find(order => order.id === Number(detailMatch[1])));
+        }
+        if (path.endsWith('/bureau-assessment') && state.assessment) return json(state.assessment);
+        if (path.endsWith('/bureau-transmit') && state.assessment) {
+            const body = request.postDataJSON(); state.writes.push({ path, body });
+            state.orders[0].status = 'TO_ASSIGN';
+            return json(state.orders[0]);
+        }
         if (path === '/v2/workshop/resources') return json({
             stations: [{ code: 'CUT', display_name: 'Débit', material: 'ALU', order_index: 1 }],
             operators: [{ username: 'synthetic-cut', full_name: 'Opérateur débit fictif', stations: ['CUT'] },
                 { username: 'synthetic-helper', full_name: 'Aide débit fictif', stations: ['CUT'] },
                 { username: 'synthetic-fit', full_name: 'Opérateur montage fictif', stations: ['FIT'] }], teams: [],
         });
-        if (path === '/v2/workshop-imports/synthetic/visual/0') {
+        if (path === '/v2/workshop/positions/911/visual' || path.endsWith('/atelier-suggestion')) {
             state.visualHeaders = request.headers();
             return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64') });
         }
@@ -166,7 +176,7 @@ test('notes bureau, conflit de révision et release dédié', async ({ page }) =
     const state = await mockWorkshop(page, { conflict: true });
     await page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true }).getByRole('button', { name: 'Notes bureau et révision' }).click();
     const dialog = page.getByRole('dialog', { name: 'Dossier AT-SYN-901' });
-    await expect(dialog.getByText('Notes bureau · Révision 3')).toBeVisible();
+    await expect(dialog.getByText('Notes privées du bureau · Révision 3')).toBeVisible();
     await dialog.getByLabel('Notes bureau', { exact: true }).fill('Nouvelle note synthétique');
     await dialog.getByLabel('Priorité dossier').selectOption('100');
     await dialog.getByRole('button', { name: 'Enregistrer le dossier' }).click();
@@ -187,12 +197,12 @@ test('lecture seule et bureau sans droit d’affectation', async ({ page }) => {
 });
 
 test('consultation seule sans actions bureau ni import', async ({ page }) => {
-    await mockWorkshop(page, { permissions: ['PROD_VIEW'] });
+    await mockWorkshop(page, { permissions: ['PROD_VIEW', 'planning:assign'] });
     await expect(page.getByRole('heading', { name: 'Commandes atelier', level: 1, exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Valider et mettre à répartir' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Importer un PDF' })).toHaveCount(0);
-    await page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true }).getByRole('button', { name: 'Notes bureau et révision' }).click();
-    await expect(page.getByRole('dialog').getByLabel('Notes bureau', { exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Notes bureau et révision' })).toHaveCount(0);
+    await expect(page.getByText('Démonstration synthétique')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Enregistrer le dossier' })).toHaveCount(0);
 });
 
@@ -204,7 +214,9 @@ test('enregistrement bureau transmet zéro et la révision attendue', async ({ p
     await dialog.getByRole('button', { name: 'Enregistrer le dossier' }).click();
     await expect(dialog).not.toBeVisible();
     expect(state.writes[0].body).toEqual({ expected_revision: 3, priority: 0, due_date: '2026-12-01', notes: 'Note bureau synthétique enregistrée' });
-    await expect(page.getByText('Bureau : Note bureau synthétique enregistrée', { exact: true })).toBeVisible();
+    await expect(page.getByText('Note bureau synthétique enregistrée', { exact: true })).toHaveCount(0);
+    await page.getByRole('article', { name: 'Commande AT-SYN-901', exact: true }).getByRole('button', { name: 'Notes bureau et révision' }).click();
+    await expect(dialog.getByLabel('Notes bureau', { exact: true })).toHaveValue('Note bureau synthétique enregistrée');
 });
 
 test('schéma privé authentifié, zoom, Escape et libération du blob', async ({ page }) => {
@@ -229,9 +241,11 @@ test('polling bureau conserve le brouillon local ouvert', async ({ page }) => {
     const dialog = page.getByRole('dialog', { name: 'Dossier AT-SYN-901' });
     await dialog.getByLabel('Notes bureau', { exact: true }).fill('Brouillon local');
     state.orders[0].notes = 'Modification bureau reçue'; state.orders[0].revision = 4;
-    await expect(page.getByText('Bureau : Modification bureau reçue', { exact: true })).toBeVisible({ timeout: 12000 });
+    const reads = state.reads;
+    await expect.poll(() => state.reads, { timeout: 12000 }).toBeGreaterThan(reads);
+    await expect(page.getByText('Modification bureau reçue', { exact: true })).toHaveCount(0);
     await expect(dialog.getByLabel('Notes bureau', { exact: true })).toHaveValue('Brouillon local');
-    await expect(dialog.getByText('Notes bureau · Révision 3')).toBeVisible();
+    await expect(dialog.getByText('Notes privées du bureau · Révision 3')).toBeVisible();
 });
 
 test('erreur de chargement récupérable et état vide', async ({ page }) => {
@@ -361,4 +375,32 @@ test('contrôle bureau : brouillon conservé et transmission bloquée avant vali
     await expect(dialog).toHaveCount(0);
     expect(state.orders[0].status).toBe('TO_ASSIGN');
     expect(state.writes.filter(write => write.path.endsWith('/release'))).toHaveLength(1);
+});
+
+test('contrôle par exception : une ouverture manquante, un plan proposé et une seule transmission', async ({ page }) => {
+    const orders = makeOrders();
+    const [position] = orders[0].positions;
+    Object.assign(orders[0], { status: 'DRAFT', bureau_control_required: true, bureau_blocker_count: 1,
+        source_id: 'a'.repeat(64), positions: [position] });
+    const state = await mockWorkshop(page, { orders, assessment: { document_issues: [], positions: [{
+        id: position.id, reference: position.reference, accessory: false, source_index: 0,
+        automatic_crop: { page: 0 }, suggested_specs: {}, source_comparison: {}, source_uncertain: false,
+        opening: '', technical_document: 'Page 1', accessory_preparation: '', resolution: '', atelier_crop: null,
+    }] } });
+    await page.getByRole('button', { name: 'Contrôle bureau', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Contrôle bureau AT-SYN-901' });
+    const transmit = dialog.getByRole('button', { name: 'Valider et transmettre à l’atelier' });
+    const authorize = dialog.getByRole('checkbox', { name: /J’autorise la fabrication/ });
+    await expect(transmit).toBeDisabled();
+    await expect(authorize).toBeDisabled();
+    await expect(dialog.getByRole('img', { name: 'Plan atelier proposé pour P-SYN-01' })).toBeVisible();
+    await dialog.getByText(/P-SYN-01 · 8 ouvrage/).click();
+    await dialog.getByLabel('Ouverture et point de vue').pressSequentially('OF fictif, vue intérieure');
+    await expect(dialog.getByLabel('Ouverture et point de vue')).toHaveValue('OF fictif, vue intérieure');
+    await expect(transmit).toBeDisabled();
+    await authorize.check();
+    await transmit.click();
+    await expect(dialog).toHaveCount(0);
+    expect(state.writes).toHaveLength(1);
+    expect(state.writes[0].body.authorized_and_visuals_checked).toBe(true);
 });

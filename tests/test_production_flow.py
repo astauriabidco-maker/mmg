@@ -68,6 +68,7 @@ def test_workshop_flow_updates_order_tracking_without_500():
         assert queue_response.status_code == 200
         planning_items = queue_response.json()
         assert any(item["order_reference"] == order_reference for item in planning_items)
+        assert all("client_name" not in (item.get("order") or {}) for item in planning_items)
 
         start_response = client.post(
             "/production/start",
@@ -78,6 +79,7 @@ def test_workshop_flow_updates_order_tracking_without_500():
         tracking_response = client.get("/v2/ingest/orders/tracking")
         assert tracking_response.status_code == 200
         tracked_order = _tracked_order(tracking_response.json(), order_reference)
+        assert "client_name" not in tracked_order
         assert tracked_order["status"] == "IN_PROGRESS"
         assert tracked_order["current_station"] == station
         assert tracked_order["steps"] == [{"station": station, "status": "IN_PROGRESS"}]

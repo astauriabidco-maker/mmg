@@ -55,3 +55,70 @@ def bureau_blockers(reference, client, positions, envelope):
             missing('résoudre les valeurs contradictoires dans le PDF')
     if not positions: errors.append('Aucune position à transmettre')
     return errors
+
+
+def assess_exceptions(order, facts, review):
+    """Derive review requirements from the signed source and the actual saved values."""
+    sources = facts["positions"]
+    manual = {row["reference"]: row for row in review.get("positions", [])}
+    document_issues = []
+    if not order["reference"] or not order["client_name"]:
+        document_issues.append("Renseigner la référence et le client au bureau.")
+    if facts["reference"].casefold() != order["reference"].casefold() or set(sources) != {p["reference"] for p in order["positions"]} or any(
+        "sans correspondance" in message or "répétée" in message for message in facts["warnings"]
+    ):
+        if not review.get("document_resolution", "").strip():
+            document_issues.append("Justifier la référence, les repères modifiés, les exclusions ou les annexes sans correspondance.")
+    if not order["positions"]:
+        document_issues.append("Aucune position à transmettre.")
+
+    rows = []
+    for position in order["positions"]:
+        ref = position["reference"]
+        source = sources.get(ref, {})
+        row = manual.get(ref, {})
+        accessory = position["position_type"] == "ACCESSORY"
+        issues = []
+        fields = ("quantity", "position_type", "material") if accessory else ("quantity", "position_type", "material", "width", "height", "color", "system_type")
+        changed = [key for key in fields if source.get(key) and position.get(key) != source[key]]
+        source_uncertain = not source or any("différentes" in warning for warning in source.get("warnings", []))
+        if source_uncertain or changed:
+            if not row.get("resolution", "").strip():
+                issues.append("Écart avec le PDF ou repère non rapproché. Justifier la valeur retenue.")
+        if not isinstance(position["quantity"], int) or position["quantity"] < 1 or position["material"] not in ("PVC", "ALU"):
+            issues.append("Compléter la quantité et la matière.")
+        opening = row.get("opening", "").strip() or source.get("opening") or ""
+        crop = source.get("crop") if source.get("source_page") == position.get("source_page") else None
+        technical_document = row.get("technical_document", "").strip() or (f"PDF source · page {crop['page'] + 1}" if crop else "")
+        manual_crop = row.get("atelier_crop")
+        if accessory:
+            if not row.get("accessory_preparation", "").strip():
+                issues.append("Renseigner les longueurs, les coupes et les ouvrages concernés.")
+            crop = None
+            manual_crop = None
+        else:
+            if not all(position.get(key) for key in ("width", "height", "system_type", "color")):
+                issues.append("Compléter les cotes, la gamme et la finition.")
+            if not opening:
+                issues.append("Confirmer le sens d’ouverture et le point de vue.")
+            if not technical_document:
+                issues.append("Préciser le plan technique vérifié.")
+            if manual_crop is None and not crop:
+                issues.append("Recadrage à vérifier. Préparer et approuver le plan atelier.")
+            if manual_crop is not None and not position.get("visual_url"):
+                issues.append("Aucun extrait source disponible pour le recadrage manuel.")
+        rows.append({"id": position["id"], "reference": ref, "issues": issues, "opening": opening,
+            "technical_document": technical_document, "automatic_crop": crop if manual_crop is None else None,
+            "source_index": source.get("index"), "accessory": accessory,
+            "suggested_specs": {key: source[key] for key in ("system_type", "color") if not position.get(key) and source.get(key)},
+            "source_comparison": {key: source.get(key) for key in fields}, "source_uncertain": source_uncertain,
+            "accessory_preparation": row.get("accessory_preparation", ""), "resolution": row.get("resolution", ""), "atelier_crop": manual_crop})
+    return {"document_issues": document_issues, "positions": rows}
+
+
+def completed_exception_review(assessment, review):
+    """Record one human authorization together with the derived position checks."""
+    return {"document": dict.fromkeys(DOCUMENT_CHECKS, True), "document_resolution": review.get("document_resolution", ""),
+        "positions": [{"reference": row["reference"], "checks": dict.fromkeys((*POSITION_CHECKS, "accessories", "atelier_text"), True),
+            **{key: row[key] for key in ("opening", "technical_document", "accessory_preparation", "resolution", "atelier_crop")},
+            "atelier_auto_crop": row["automatic_crop"]} for row in assessment["positions"]]}
