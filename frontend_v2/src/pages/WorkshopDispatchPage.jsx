@@ -11,6 +11,7 @@ import WorkshopImportDialog from '../components/WorkshopImportDialog';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopOverview from '../components/WorkshopOverview';
 import WorkshopBureauDialog from '../components/WorkshopBureauDialog';
+import { WorkshopTechnicalDocumentsDialog } from '../components/WorkshopTechnicalDocuments';
 
 const inputClass = 'w-full rounded-lg border border-slate-300 bg-white p-2 text-sm disabled:bg-slate-100';
 const buttonClass = 'rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -178,6 +179,7 @@ export default function WorkshopDispatchPage() {
     const [selected, setSelected] = useState(null);
     const [importOpen, setImportOpen] = useState(false);
     const [bureauOrder, setBureauOrder] = useState(null);
+    const [technicalOrder, setTechnicalOrder] = useState(null);
     const ordersQuery = useQuery({ queryKey: ['workshop-orders'], queryFn: async () => (await api.get('/v2/workshop/orders')).data, enabled: canView, refetchInterval: 5000, retry: 1 });
     const resourcesQuery = useQuery({ queryKey: ['workshop-resources'], queryFn: async () => (await api.get('/v2/workshop/resources')).data, enabled: canView, refetchInterval: 30000, retry: 1 });
     const refresh = () => Promise.all([
@@ -187,8 +189,12 @@ export default function WorkshopDispatchPage() {
     ]);
     const release = useMutation({ mutationFn: id => api.post(`/v2/workshop/orders/${encodeURIComponent(id)}/release`), onSuccess: refresh });
     const openBureau = useMutation({
-        mutationFn: async ({ order, control }) => ({ control, detail: (await api.get(`/v2/workshop/orders/${order.id}`, { params: { bureau: true } })).data }),
-        onSuccess: ({ control, detail }) => control ? setBureauOrder(detail) : setSelected(detail),
+        mutationFn: async ({ order, control, technical }) => ({ control, technical, detail: (await api.get(`/v2/workshop/orders/${order.id}`, { params: { bureau: true } })).data }),
+        onSuccess: ({ control, technical, detail }) => {
+            if (technical) setTechnicalOrder(detail);
+            else if (control) setBureauOrder(detail);
+            else setSelected(detail);
+        },
     });
     if (!canView) return <p role="alert" className="p-6 text-slate-700">L’accès aux dossiers atelier nécessite PROD_VIEW ou SALES_EDIT.</p>;
     const orders = Array.isArray(ordersQuery.data) ? ordersQuery.data : [];
@@ -230,7 +236,7 @@ export default function WorkshopDispatchPage() {
             <div><h2 className="text-xl font-bold">{group.title} <span className="text-sm text-slate-500">({group.items.length})</span></h2><p className="text-sm text-slate-500">{group.description}</p></div>
             {sortByAttention(group.items, signalsFor, day).map(order => <article id={`workshop-order-${order.id}`} key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
                 <div className="flex flex-wrap justify-between gap-4"><div><h3 className="text-lg font-bold">{order.reference}</h3><div className="mt-2 flex flex-wrap gap-2 text-xs"><WorkshopSignalBadges signals={signalsFor(order)} /><span className="px-1 py-1">Date attendue : {order.due_date?.slice(0, 10) || 'Non renseignée'}</span></div></div>
-                    <div className="flex flex-wrap items-start gap-2">{canEdit && <button className={buttonClass} disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: false })}>Notes bureau et révision</button>}{order.status !== 'DRAFT' && canEdit && order.has_source_visuals && <button className={buttonClass} disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: true })}>Contrôler les visuels atelier</button>}{order.status === 'DRAFT' && (canEdit || (!order.bureau_control_required && userHasPermission(user, 'PROD_EDIT'))) && <button className={buttonClass} disabled={release.isPending || openBureau.isPending || !order.positions?.length} onClick={() => order.bureau_control_required ? openBureau.mutate({ order, control: true }) : release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : order.bureau_control_required ? order.bureau_blocker_count != null ? 'Contrôle bureau' : `Contrôle bureau (${order.bureau_blockers?.length ?? 0} blocage(s))` : 'Valider et mettre à répartir'}</button>}</div>
+                    <div className="flex flex-wrap items-start gap-2">{canEdit && <button className={buttonClass} disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: false })}>Notes bureau et révision</button>}{canEdit && (order.status !== 'DRAFT' || !order.bureau_control_required) && <button className={buttonClass} disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, technical: true })}>Documents techniques</button>}{order.status !== 'DRAFT' && canEdit && order.has_source_visuals && <button className={buttonClass} disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: true })}>Contrôler les visuels atelier</button>}{order.status === 'DRAFT' && (canEdit || (!order.bureau_control_required && userHasPermission(user, 'PROD_EDIT'))) && <button className={buttonClass} disabled={release.isPending || openBureau.isPending || !order.positions?.length} onClick={() => order.bureau_control_required ? openBureau.mutate({ order, control: true }) : release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : order.bureau_control_required ? order.bureau_blocker_count != null ? 'Contrôle bureau' : `Contrôle bureau (${order.bureau_blockers?.length ?? 0} blocage(s))` : 'Valider et mettre à répartir'}</button>}</div>
                 </div>
                 {release.variables === order.id && <div className="mt-3"><ErrorMessage error={release.error} /></div>}
                 {openBureau.variables?.order.id === order.id && <ErrorMessage error={openBureau.error} />}
@@ -243,6 +249,7 @@ export default function WorkshopDispatchPage() {
             </article>)}
         </section>)}
         {selected && <OrderDialog key={selected.id} order={selected} canEdit={canEdit} onClose={() => setSelected(null)} onSaved={refresh} />}
+        {technicalOrder && <WorkshopTechnicalDocumentsDialog key={technicalOrder.id} order={technicalOrder} onClose={() => setTechnicalOrder(null)} />}
         {bureauOrder && <WorkshopBureauDialog key={bureauOrder.id} order={bureauOrder} onClose={() => setBureauOrder(null)} onSaved={refresh} />}
         {importOpen && <WorkshopImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={order => { setImportOpen(false); if (order?.status === 'DRAFT') setBureauOrder(order); return refresh(); }} />}
     </section>;

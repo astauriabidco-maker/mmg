@@ -1,5 +1,5 @@
-from sqlalchemy import Column, Integer, String, Enum as SAEnum, DateTime, ForeignKey, Float, Boolean, Text, UniqueConstraint, Numeric, JSON, Index, CheckConstraint
-from sqlalchemy.orm import relationship
+from sqlalchemy import Column, Integer, String, Enum as SAEnum, DateTime, ForeignKey, Float, Boolean, Text, UniqueConstraint, Numeric, JSON, Index, CheckConstraint, LargeBinary
+from sqlalchemy.orm import deferred, relationship
 from .database import Base
 from .core.time import utcnow
 import enum
@@ -874,6 +874,28 @@ class WorkshopBatch(Base):
     updated_at = Column(DateTime, nullable=False, default=utcnow)
     updated_by = Column(String, nullable=True)
     positions = relationship("Order", back_populates="workshop_batch")
+
+
+class WorkshopTechnicalDocument(Base):
+    __tablename__ = "workshop_technical_documents"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "upload_key", name="uq_workshop_technical_document_upload"),
+        Index("ix_workshop_technical_documents_scope", "batch_id", "position_id"),
+    )
+    id = Column(Integer, primary_key=True)
+    batch_id = Column(Integer, ForeignKey("workshop_batches.id", ondelete="CASCADE"), nullable=False)
+    position_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=True)
+    title = Column(String(120), nullable=False)
+    version = Column(String(40), nullable=False)
+    upload_key = Column(String(64), nullable=False)
+    publication_slot = Column(String(64), nullable=True, unique=True)
+    content = deferred(Column(LargeBinary, nullable=False))
+    uploaded_at = Column(DateTime, nullable=False, default=utcnow)
+    uploaded_by = Column(String, nullable=False)
+    approved_at = Column(DateTime, nullable=True)
+    approved_by = Column(String, nullable=True)
+    withdrawn_at = Column(DateTime, nullable=True)
+    withdrawn_by = Column(String, nullable=True)
 
 
 class Order(Base):

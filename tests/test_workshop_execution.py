@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta
 
+import fitz
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -887,3 +888,172 @@ def test_bureau_schema_rejects_forged_attestation_and_extra_source_fields(db):
         review['document']['authorized'] = True
         review['by'] = 'faux-validateur'
         assert client.post(endpoint, json={'expected_revision': batch['revision'], 'review': review}).status_code == 422
+
+
+def test_technical_pdf_approval_scope_versions_and_private_access(db):
+    base = payload()
+    base["positions"].append({**base["positions"][0], "reference": "P2"})
+    order = create(db, base)
+    left, right = order["positions"]
+    other = create(db, payload(source_id="b" * 64, reference="FICTIF-002"))
+
+    db.add(models.Role(name="TECHNICAL_OFFICE", permissions=[models.Permission(code="SALES_EDIT")]))
+    db.add(models.User(username="bureau-fiches", role="TECHNICAL_OFFICE", is_active=True, pin_hash="synthetic"))
+    db.commit()
+    office = {"sub": "bureau-fiches"}
+
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=510, height=700)
+        page.insert_text((30, 30), "Recette technique fictive")
+        page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(30, 20, 110, 40),
+                          "uri": "https://example.invalid"})
+        pdf.set_metadata({"author": "Métadonnée fictive à retirer"})
+        pdf.embfile_add("interne.txt", b"preuve fictive masquee")
+        original = pdf.tobytes()
+
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    identity = [office]
+    app.dependency_overrides[get_current_user] = lambda: identity[0]
+
+    def order_path(order_id):
+        return f"/v2/workshop/orders/{order_id}/technical-documents"
+
+    def position_path(position_id):
+        return f"/v2/workshop/positions/{position_id}/technical-documents"
+
+    path = order_path(order["id"])
+    left_path = position_path(left["id"])
+    right_path = position_path(right["id"])
+    with TestClient(app) as client:
+        def attach(title, version="1", position=None, pdf=original):
+            form = {"title": title, "version": version}
+            if position is not None:
+                form["position_id"] = str(position)
+            return client.post(path, data=form, files={"file": ("nom-source-prive.pdf", pdf, "application/pdf")})
+
+        def approve(doc):
+            return client.patch(f"{path}/{doc['id']}", json={"action": "approve", "confirmed_safe": True})
+
+        assert attach("Hors dossier", position=other["positions"][0]["id"]).status_code == 422
+        assert attach("Pas un PDF", pdf=b"Fichier fictif").status_code == 422
+        attached = attach("Fiche de coupe", position=left["id"])
+        assert attached.status_code == 201, attached.text
+        cut = attached.json()
+        assert cut["status"] == "PENDING"
+        assert attach("Fiche de coupe", position=left["id"]).json()["id"] == cut["id"]
+        shared = attach("Contrôle commun").json()
+        pending = attach("Préparation en cours").json()
+
+        assert client.patch(f"{path}/{cut['id']}", json={"action": "approve"}).status_code == 422
+        preview = client.get(f"{path}/{cut['id']}")
+        assert preview.status_code == 200
+        assert "nom-source-prive" not in preview.headers["Content-Disposition"]
+        with fitz.open(stream=preview.content, filetype="pdf") as sanitized:
+            assert sanitized.page_count == 1 and sanitized[0].rect == fitz.Rect(0, 0, 510, 700)
+            assert sanitized[0].get_images() and not sanitized[0].get_links()
+            assert not sanitized.metadata.get("author") and sanitized.embfile_count() == 0
+        assert approve(cut).json()["status"] == "APPROVED"
+        assert approve(shared).json()["status"] == "APPROVED"
+
+        identity[0] = ALICE
+        assert client.get(left_path).status_code == 404
+        assert client.get(f"{path}/{cut['id']}").status_code == 403
+        assert attach("Fiche non autorisée").status_code == 403
+
+        workshop.release_order(db, order["id"], ADMIN)
+        assign(db, left["operations"][0], "alice")
+        assign(db, right["operations"][0], "bob")
+        assert {doc["id"] for doc in client.get(left_path).json()} == {cut["id"], shared["id"]}
+        assert client.get(f"{left_path}/{pending['id']}").status_code == 404
+        published = client.get(f"{left_path}/{cut['id']}")
+        assert published.status_code == 200 and published.content == preview.content
+        assert published.headers["Cache-Control"] == "private, no-store"
+        assert client.get(right_path).status_code == 403
+
+        identity[0] = BOB
+        assert {doc["id"] for doc in client.get(right_path).json()} == {shared["id"]}
+        assert client.get(f"{right_path}/{cut['id']}").status_code == 404
+        assert client.patch(f"{path}/{shared['id']}", json={"action": "withdraw"}).status_code == 403
+
+        identity[0] = office
+        v2 = attach("Fiche de coupe", version="2", position=left["id"]).json()
+        assert approve(v2).json()["status"] == "APPROVED"
+        assert approve(v2).json()["status"] == "APPROVED"
+        assert {doc["id"]: doc["status"] for doc in client.get(path).json()}[cut["id"]] == "WITHDRAWN"
+        assert client.patch(f"{path}/{shared['id']}", json={"action": "withdraw"}).json()["status"] == "WITHDRAWN"
+
+        identity[0] = ALICE
+        assert {doc["id"] for doc in client.get(left_path).json()} == {v2["id"]}
+        assert client.get(f"{left_path}/{cut['id']}").status_code == 404
+        assert client.get(f"{left_path}/{shared['id']}").status_code == 404
+
+
+def test_technical_sheet_from_source_keeps_selected_regions_private_until_approved(db, tmp_path, monkeypatch):
+    from backend.services.workshop_pdf_import import create_preview
+
+    monkeypatch.setenv("WORKSHOP_IMPORT_DIR", str(tmp_path / "source-private"))
+    with fitz.open() as source:
+        commercial = source.new_page()
+        commercial.insert_text((25, 35), "CLIENT SYNTHETIQUE")
+        commercial.insert_text((25, 95), "BAT D 1 Pce\\nPorte ALU 950 x 2100 mm\\nSysteme : Cortizo COR 70 INDUSTRIAL")
+        annex = source.new_page()
+        annex.insert_text((20, 43), "Pos. BAT D, Quantité: 1\\nSérie : Cortizo COR 70\\nVue extérieure")
+        annex.draw_rect(fitz.Rect(30, 95, 220, 520), color=(0, 0, 1))
+        annex.insert_text((315, 759), "Nom d'affaire : CLIENT SYNTHETIQUE")
+        shared = source.new_page()
+        shared.draw_rect(fitz.Rect(40, 70, 500, 650), color=(1, 0, 0))
+        shared.insert_text((30, 760), "bureau@example.invalid")
+        preview = create_preview(source.tobytes(), "bureau")
+
+    order_payload = payload(source_id=preview["source_id"])
+    order_payload["positions"][0]["reference"] = "BAT D"
+    order = released(db, order_payload)
+    position = order["positions"][0]
+    assign(db, position["operations"][0], "alice")
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    identity = [ADMIN]
+    app.dependency_overrides[get_current_user] = lambda: identity[0]
+    office_path = f"/v2/workshop/orders/{order['id']}"
+    docs_path = f"{office_path}/technical-documents"
+    atelier_path = f"/v2/workshop/positions/{position['id']}/technical-documents"
+    with TestClient(app) as client:
+        source_response = client.get(f"{office_path}/technical-document-source")
+        assert source_response.status_code == 200, source_response.text
+        source_details = source_response.json()
+        assert source_details["page_count"] == 3
+        proposal, = source_details["suggestions"]
+        assert proposal["position_id"] == position["id"] and proposal["annex"] and proposal["page"] == 2
+        margins = {k: proposal[k] for k in ("left", "top", "right", "bottom")}
+        prepared = {
+            "title": "Plan et contrôle fictifs", "version": "1", "position_id": position["id"],
+            "pages": [{"page": 2, **margins}, {"page": 3, "bottom": 20}],
+        }
+        create_path = f"{docs_path}/from-source"
+        assert client.post(create_path, json={**prepared, "pages": [{"page": 1}]}).status_code == 422
+        assert client.post(create_path, json={**prepared, "pages": [{"page": 3}]}).status_code == 422
+        assert client.post(create_path, json={**prepared, "pages": [{"page": 4}]}).status_code == 422
+        assert client.post(create_path, json={**prepared, "pages": [{"page": 2}, {"page": 2}]}).status_code == 422
+        assert client.post(create_path, json={**prepared, "pages": [{"page": 2, "top": 50, "bottom": 50}]}).status_code == 422
+        created = client.post(create_path, json=prepared)
+        assert created.status_code == 201, created.text
+        doc = created.json()
+        assert client.post(create_path, json=prepared).json()["id"] == doc["id"]
+        office_pdf = client.get(f"{docs_path}/{doc['id']}")
+        with fitz.open(stream=office_pdf.content, filetype="pdf") as derived:
+            assert derived.page_count == 2
+            assert derived[0].rect.height < 720 and derived[1].rect.height < 700
+            assert all(page.get_images() and not page.get_text() for page in derived)
+
+        identity[0] = ALICE
+        assert client.get(f"{office_path}/technical-document-source").status_code == 403
+        assert client.post(create_path, json=prepared).status_code == 403
+        assert client.get(atelier_path).json() == []
+        identity[0] = ADMIN
+        assert client.patch(f"{docs_path}/{doc['id']}", json={"action": "approve", "confirmed_safe": True}).status_code == 200
+        identity[0] = ALICE
+        assert client.get(atelier_path).json()[0]["id"] == doc["id"]
+        assert client.get(f"{atelier_path}/{doc['id']}").content == office_pdf.content

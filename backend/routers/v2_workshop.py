@@ -1,18 +1,23 @@
 """Authenticated workshop tracking API. No legacy launch or stock operation."""
 import logging
 from datetime import datetime
+from hashlib import sha256
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from ..core.security import get_current_user
+from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..core.websocket import manager
 from ..database import get_db
 from .. import models
 from ..services import workshop_execution as service
+from ..services import workshop_technical_documents as documents
 
 router = APIRouter(prefix="/v2/workshop", tags=["workshop"])
 logger = logging.getLogger(__name__)
@@ -216,6 +221,119 @@ def atelier_visual(position_id: int, db: Session = Depends(get_db), current_user
     else:
         content = render_atelier_crop(source_visual_path(source_id, index), AtelierCrop.model_validate(margins).model_dump())
     return Response(content, media_type="image/png", headers=VISUAL_HEADERS)
+
+
+class TechnicalSourcePage(Request):
+    page: StrictInt = Field(ge=1)
+    left: float = Field(default=0, ge=0, le=95)
+    top: float = Field(default=0, ge=0, le=95)
+    right: float = Field(default=0, ge=0, le=95)
+    bottom: float = Field(default=0, ge=0, le=95)
+
+    @model_validator(mode="after")
+    def usable_area(self):
+        if self.left + self.right > 95 or self.top + self.bottom > 95:
+            raise ValueError("Conservez au moins 5 % de chaque dimension du plan.")
+        return self
+
+
+class TechnicalSourceSheet(Request):
+    title: str = Field(min_length=1, max_length=120)
+    version: str = Field(min_length=1, max_length=40)
+    position_id: StrictInt | None = Field(default=None, gt=0)
+    pages: list[TechnicalSourcePage] = Field(min_length=1, max_length=documents.MAX_PAGES)
+
+    @model_validator(mode="after")
+    def unique_pages(self):
+        if len({page.page for page in self.pages}) != len(self.pages):
+            raise ValueError("Sélectionnez chaque page une seule fois.")
+        return self
+
+
+class TechnicalDocumentReview(Request):
+    action: Literal["approve", "withdraw"]
+    confirmed_safe: StrictBool = False
+
+
+def technical_pdf_response(content, document_id):
+    return Response(content, media_type="application/pdf", headers={
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f'inline; filename="fiche-technique-{document_id}.pdf"',
+    })
+
+
+@router.get("/orders/{order_id}/technical-documents")
+def technical_documents(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return documents.list_for_office(db, order_id, current_user)
+
+
+@router.post("/orders/{order_id}/technical-documents", status_code=201)
+async def upload_technical_document(
+    order_id: int, file: UploadFile = File(...),
+    title: str = Form(..., min_length=1, max_length=120),
+    version: str = Form(..., min_length=1, max_length=40),
+    position_id: int | None = Form(None, gt=0),
+    db: Session = Depends(get_db), current_user: dict = Depends(view),
+):
+    user = documents.office_user(db, current_user)
+    title, version = title.strip(), version.strip()
+    if not title or not version:
+        raise HTTPException(422, "Renseignez le titre technique et la version.")
+    if not (file.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(422, "Seuls les fichiers PDF sont acceptés.")
+    validate_content_type(file.content_type, ".pdf")
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Fichier trop volumineux (maximum 10 Mo).")
+    rendered = await run_in_threadpool(documents.make_static_pdf, content)
+    return await mutate(db, lambda: documents.add(
+        db, order_id, position_id, title, version, sha256(content).hexdigest(), rendered, user))
+
+
+@router.get("/orders/{order_id}/technical-document-source")
+def technical_document_source(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    documents.office_user(db, current_user)
+    batch = service.batch_by_id(db, order_id)
+    return documents.source_selection(batch.source_id, [(p.id, p.position_reference) for p in batch.positions])
+
+
+@router.post("/orders/{order_id}/technical-documents/from-source", status_code=201)
+async def create_technical_document_from_source(
+    order_id: int, payload: TechnicalSourceSheet, db: Session = Depends(get_db), current_user: dict = Depends(view),
+):
+    user = documents.office_user(db, current_user)
+    batch = service.batch_by_id(db, order_id)
+    selected = [page.model_dump() for page in payload.pages]
+    rendered = await run_in_threadpool(
+        documents.render_source_selection, batch.source_id, selected, batch.client_name, batch.reference)
+    source_digest = service.digest([batch.source_id, selected])
+    return await mutate(db, lambda: documents.add(
+        db, order_id, payload.position_id, payload.title, payload.version, source_digest, rendered, user))
+
+
+@router.get("/orders/{order_id}/technical-documents/{document_id}")
+def preview_technical_document(order_id: int, document_id: int, db: Session = Depends(get_db),
+                               current_user: dict = Depends(view)):
+    return technical_pdf_response(documents.preview(db, order_id, document_id, current_user), document_id)
+
+
+@router.patch("/orders/{order_id}/technical-documents/{document_id}")
+async def review_technical_document(order_id: int, document_id: int, payload: TechnicalDocumentReview,
+                                    db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: documents.review(
+        db, order_id, document_id, payload.action, payload.confirmed_safe, current_user))
+
+
+@router.get("/positions/{position_id}/technical-documents")
+def position_technical_documents(position_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return documents.list_for_position(db, position_id, current_user)
+
+
+@router.get("/positions/{position_id}/technical-documents/{document_id}")
+def open_technical_document(position_id: int, document_id: int, db: Session = Depends(get_db),
+                            current_user: dict = Depends(view)):
+    return technical_pdf_response(documents.open_published(db, position_id, document_id, current_user), document_id)
 
 
 @router.get("/orders/{order_id}/bureau-assessment")

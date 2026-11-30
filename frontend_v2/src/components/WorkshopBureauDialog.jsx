@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import api from '../services/api';
 import WorkshopBureauChecklist, { emptyBureauReview } from './WorkshopBureauChecklist';
 import WorkshopPrivateDocument from './WorkshopPrivateDocument';
+import { WorkshopTechnicalDocumentsOffice } from './WorkshopTechnicalDocuments';
 import WorkshopExceptionReview from './WorkshopExceptionReview';
 
 const margins = { left: 'Gauche', top: 'Haut', right: 'Droite', bottom: 'Bas' };
@@ -101,6 +102,7 @@ function WorkshopManualBureauDialog({ order, onClose, onSaved }) {
         <div className="grid gap-5 overflow-y-auto p-4 lg:grid-cols-2">
             <WorkshopPrivateDocument sourceId={current.source_id} />
             <div className="space-y-4">
+                <WorkshopTechnicalDocumentsOffice order={current} />
                 {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{error}</p>}
                 {!transmitted && current.bureau_blockers?.length > 0 && <div role="status" className="rounded-lg bg-amber-50 p-3"><strong>{current.bureau_blockers.length} point(s) bloquant(s) au dernier enregistrement</strong><ul className="list-disc pl-5 text-sm">{current.bureau_blockers.slice(0, 8).map((message, index) => <li key={index}>{message}</li>)}</ul></div>}
                 {current.positions.map((p, index) => <fieldset disabled={busy} key={p.id} className="grid grid-cols-2 gap-2 rounded-lg border p-3 text-sm"><legend>{p.reference} · {p.material}</legend>

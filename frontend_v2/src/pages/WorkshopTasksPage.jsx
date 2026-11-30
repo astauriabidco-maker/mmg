@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { API_BASE_URL } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import WorkshopPositionCard from '../components/WorkshopPositionCard';
+import { WorkshopTechnicalDocumentsOperator } from '../components/WorkshopTechnicalDocuments';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
 import { isBlocked, isClosed, isRunning, operationSignals, sortByAttention, workshopDay } from '../utils/workshopSignals';
@@ -278,6 +279,7 @@ export default function WorkshopTasksPage() {
                         </section>
                         {selected.last_scrap && <p className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-900">Dernier rebut : {selected.last_scrap.reason} · {selected.last_scrap.by}. Le reste à produire compte uniquement les pièces bonnes manquantes.</p>}
                         <section aria-label="Fiche technique de la position" className="my-5"><h3 className="font-bold mb-2">Fiche technique de la position</h3><WorkshopPositionCard key={selected.id} position={{ ...selected, reference: selected.position_reference, id: selected.position_id }} showOperations={false} prominent /></section>
+                        <WorkshopTechnicalDocumentsOperator key={selected.position_id} positionId={selected.position_id} username={user?.username} />
                         <section aria-label="Consignes du bureau" className="my-5 rounded-xl border-2 border-blue-200 bg-blue-50 p-4 space-y-3">
                             <h3 className="text-lg font-bold">Consignes du bureau</h3>
                             {bureauChanged && <div role="alert"><p className="font-bold">Consignes modifiées pendant votre consultation. Vérifiez la priorité et la date avant de poursuivre.</p><button className="underline min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</button></div>}

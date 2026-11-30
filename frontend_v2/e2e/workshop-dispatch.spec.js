@@ -47,6 +47,28 @@ async function mockWorkshop(page, options = {}) {
         if (detailMatch && request.method() === 'GET' && url.searchParams.get('bureau') === 'true') {
             return json(state.orders.find(order => order.id === Number(detailMatch[1])));
         }
+        if (/^\/v2\/workshop\/orders\/\d+\/technical-documents$/.test(path)) {
+            if (request.method() === 'GET') return json(state.documents || []);
+            state.upload = request.postData();
+            const document = { id: 751, title: 'Fiche de coupe fictive', version: '1', position_id: 911, status: 'PENDING' };
+            state.documents = [document];
+            return json(document, 201);
+        }
+        if (path === '/v2/workshop/orders/901/technical-document-source') {
+            return json({ page_count: 3, suggestions: [{ position_id: 911, page: 2, left: 0, top: 9, right: 0, bottom: 11, annex: true }] });
+        }
+        if (path === '/v2/workshop/orders/901/technical-documents/from-source') {
+            state.sourceSheet = request.postDataJSON();
+            const document = { id: 751, title: state.sourceSheet.title, version: '1', position_id: 911, status: 'PENDING' };
+            state.documents = [document];
+            return json(document, 201);
+        }
+        if (path === '/v2/workshop/orders/901/technical-documents/751') {
+            if (request.method() === 'GET') return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4' });
+            state.documentReview = request.postDataJSON();
+            state.documents[0].status = 'APPROVED';
+            return json(state.documents[0]);
+        }
         if (path.endsWith('/bureau-assessment') && state.assessment) return json(state.assessment);
         if (path.endsWith('/bureau-transmit') && state.assessment) {
             const body = request.postDataJSON(); state.writes.push({ path, body });
@@ -403,4 +425,58 @@ test('contrôle par exception : une ouverture manquante, un plan proposé et une
     await expect(dialog).toHaveCount(0);
     expect(state.writes).toHaveLength(1);
     expect(state.writes[0].body.authorized_and_visuals_checked).toBe(true);
+});
+
+
+test('le bureau joint un PDF à une position et autorise sa diffusion après aperçu', async ({ page }) => {
+    const state = await mockWorkshop(page, { permissions: ['PROD_VIEW', 'SALES_EDIT'] });
+    const order = page.getByRole('article', { name: 'Commande AT-SYN-901' });
+    await order.getByRole('button', { name: 'Documents techniques', exact: true }).click();
+    const form = page.getByRole('form', { name: 'Joindre une fiche technique' });
+    await form.getByLabel('Titre technique').fill('Fiche de coupe fictive');
+    await form.getByLabel('Rattachement').selectOption({ label: 'Position P-SYN-01' });
+    await form.getByLabel('Fiche technique PDF').setInputFiles({
+        name: 'fiche-fictive.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4'),
+    });
+    await form.getByRole('button', { name: 'Joindre une fiche technique' }).click();
+
+    const viewer = page.getByRole('dialog', { name: 'Fiche de coupe fictive', exact: true });
+    const publish = viewer.getByRole('button', { name: 'Valider pour l’atelier' });
+    await expect(viewer.getByRole('link', { name: 'Ouvrir dans un onglet' })).toHaveAttribute('href', /^blob:/);
+    await expect(publish).toBeDisabled();
+    await viewer.getByRole('checkbox', { name: /Je confirme la version/ }).check();
+    await publish.click();
+    await expect(page.getByText(/Position P-SYN-01 · Disponible à l’atelier/)).toBeVisible();
+    expect(state.upload).toContain('name="position_id"');
+    expect(state.upload).toContain('911');
+    expect(state.documentReview).toEqual({ action: 'approve', confirmed_safe: true });
+});
+
+
+test('le bureau reprend une annexe détectée et ajoute une page recadrée du PDF source', async ({ page }) => {
+    const orders = makeOrders();
+    orders[0].source_id = 'a'.repeat(64);
+    const state = await mockWorkshop(page, { orders, permissions: ['PROD_VIEW', 'SALES_EDIT'] });
+    const order = page.getByRole('article', { name: 'Commande AT-SYN-901' });
+    await order.getByRole('button', { name: 'Documents techniques', exact: true }).click();
+    await page.getByRole('button', { name: 'Créer une fiche depuis le PDF source', exact: true }).click();
+    const form = page.getByRole('form', { name: 'Créer une fiche depuis le PDF source' });
+    await form.getByLabel('Titre technique').fill('Plan et contrôle fictifs');
+    await form.getByLabel('Rattachement').selectOption({ label: 'Position P-SYN-01' });
+    await form.getByRole('button', { name: /Reprendre l’annexe détectée.*page 2/ }).click();
+    await form.getByRole('button', { name: 'Ajouter une page' }).click();
+    const extra = form.getByRole('group', { name: 'Extrait 2' });
+    await extra.getByLabel('Page', { exact: true }).fill('3');
+    await extra.getByLabel('Bas (%)', { exact: true }).fill('20');
+    await form.getByRole('button', { name: 'Préparer la fiche', exact: true }).click();
+    const viewer = page.getByRole('dialog', { name: 'Plan et contrôle fictifs', exact: true });
+    await expect(viewer.getByRole('link', { name: 'Ouvrir dans un onglet' })).toHaveAttribute('href', /^blob:/);
+    expect(state.sourceSheet).toEqual({ title: 'Plan et contrôle fictifs', version: '1', position_id: 911, pages: [
+        { page: 2, left: 0, top: 9, right: 0, bottom: 11 },
+        { page: 3, left: 0, top: 0, right: 0, bottom: 20 },
+    ] });
+    await expect(viewer.getByRole('button', { name: 'Valider pour l’atelier' })).toBeDisabled();
+    await viewer.getByRole('checkbox', { name: /Je confirme la version/ }).check();
+    await viewer.getByRole('button', { name: 'Valider pour l’atelier' }).click();
+    await expect(page.getByText(/Position P-SYN-01 · Disponible à l’atelier/)).toBeVisible();
 });

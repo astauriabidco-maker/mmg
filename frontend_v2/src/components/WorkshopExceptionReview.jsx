@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import api from '../services/api';
 import WorkshopPrivateDocument from './WorkshopPrivateDocument';
+import { WorkshopTechnicalDocumentsOffice } from './WorkshopTechnicalDocuments';
 
 function Candidate({ sourceId, row, changed, onError }) {
     const [url, setUrl] = useState(null);
@@ -154,6 +155,7 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
         <div className="grid gap-5 overflow-y-auto p-4 lg:grid-cols-[2fr_3fr]">
             <WorkshopPrivateDocument sourceId={order.source_id} />
             <fieldset disabled={busy} className="min-w-0 space-y-4">
+                <WorkshopTechnicalDocumentsOffice order={order} />
                 {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-900">{error}</p>}
                 {!assessment && !error && <p role="status">Rapprochement avec le PDF source…</p>}
                 {assessment && <>

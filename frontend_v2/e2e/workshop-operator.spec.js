@@ -38,6 +38,13 @@ async function mockWorkshop(page, tasks, options = {}) {
             state.reads += 1;
             return json(route, state.tasks);
         }
+        if (url.pathname === '/api/v2/workshop/positions/20/technical-documents') {
+            return json(route, options.documents || []);
+        }
+        if (url.pathname === '/api/v2/workshop/positions/20/technical-documents/751' && options.documents) {
+            state.pdfAuthorization = request.headers().authorization;
+            return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4' });
+        }
         const action = url.pathname.match(/^\/api\/v2\/workshop\/tasks\/(\d+)\/(start|pause|complete|issue|machine-start|machine-stop|join|leave)$/);
         if (action && request.method() === 'POST') {
             const body = request.postDataJSON();
@@ -518,4 +525,22 @@ test('clôture qualité : bonnes, rebut motivé et reste séparés sans double d
     expect(state.tasks[0].completed_quantity).toBe(2);
     expect(state.tasks[0].scrap_quantity).toBe(1);
     await expect(selected(page).getByRole('region', { name: 'Prochaine action', exact: true })).toContainText('Attendre le contrôle du chef');
+});
+
+
+test('l’opérateur ouvre une fiche approuvée depuis sa position', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask()], { documents: [
+        { id: 751, title: 'Fiche de coupe fictive', version: '2', position_id: 20 },
+    ] });
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    const documents = selected(page).getByRole('region', { name: 'Documents techniques' });
+    await documents.getByRole('button', { name: /Fiche de coupe fictive.*Version 2/ }).click();
+    const pdf = page.getByRole('dialog', { name: 'Fiche de coupe fictive', exact: true });
+    await expect(pdf.getByRole('link', { name: 'Ouvrir dans un onglet' })).toHaveAttribute('href', /^blob:/);
+    await expect(pdf.getByRole('button', { name: 'Valider pour l’atelier' })).toHaveCount(0);
+    expect(state.pdfAuthorization).toBe('Bearer synthetic-operator-a');
+    await pdf.getByRole('button', { name: 'Fermer le PDF' }).click();
+    await expect(documents).toBeVisible();
 });
