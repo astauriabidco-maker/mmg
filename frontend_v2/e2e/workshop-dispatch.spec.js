@@ -100,6 +100,15 @@ async function mockWorkshop(page, options = {}) {
             if (state.orders[0].bureau_blockers?.length) return json({ detail: 'Contrôle bureau incomplet' }, 422);
             state.orders[0].status = 'TO_ASSIGN'; return json(state.orders[0]);
         }
+        if (path === '/v2/workshop/positions/911/assign' && request.method() === 'PATCH') {
+            const body = request.postDataJSON(); state.writes.push({ path, body });
+            const order = state.orders[0];
+            if (order.revision !== body.expected_revision) return json({ detail: 'Révision périmée' }, 409);
+            const task = order.positions[0].operations[0];
+            task.assigned_to = body.assigned_to;
+            order.revision++;
+            return json({ assigned_task_ids: [task.id], revision: order.revision });
+        }
         if (path === '/v2/workshop/tasks/921/assign' && request.method() === 'PATCH') {
             const body = request.postDataJSON(); state.writes.push({ path, body });
             Object.assign(state.orders[0].positions[0].operations[0], body);
@@ -479,4 +488,30 @@ test('le bureau reprend une annexe détectée et ajoute une page recadrée du PD
     await viewer.getByRole('checkbox', { name: /Je confirme la version/ }).check();
     await viewer.getByRole('button', { name: 'Valider pour l’atelier' }).click();
     await expect(page.getByText(/Position P-SYN-01 · Disponible à l’atelier/)).toBeVisible();
+});
+
+test('affectation groupée avec aperçu des postes et relais actualisé côté chef', async ({ page }) => {
+    const orders = makeOrders();
+    orders[0].positions[0].operations.push({
+        id: 922, station: 'FIT', station_name: 'Montage', status: 'PENDING', assigned_to: null,
+        quantity: 8, completed_quantity: 0, available_quantity: 3,
+    });
+    const state = await mockWorkshop(page, { orders });
+    const position = page.getByRole('article', { name: 'Position P-SYN-01', exact: true });
+    const group = position.getByRole('form', { name: 'Affectation groupée de la position' });
+    await group.getByLabel('Opérateur de la position').selectOption('synthetic-cut');
+    const preview = group.getByRole('list', { name: 'Aperçu de l’affectation' });
+    await expect(preview).toContainText('Débit · À affecter à cet opérateur');
+    await expect(preview).toContainText('Montage · Habilitation manquante');
+    await group.getByRole('button', { name: 'Affecter les postes libres' }).click();
+    await expect(group.getByRole('status')).toHaveText('1 poste(s) affecté(s).');
+    expect(state.writes).toEqual([{ path: '/v2/workshop/positions/911/assign',
+        body: { assigned_to: 'synthetic-cut', expected_revision: 3 } }]);
+    const relay = position.getByRole('region', { name: 'Relais entre postes' });
+    await expect(relay).toContainText('Débit · synthetic-cut');
+    await expect(relay).toContainText('Montage · Sans opérateur · Pièces prêtes sans opérateur');
+    await expect(relay).toContainText('3 pièce(s) disponible(s) depuis Débit');
+    const overview = page.getByRole('region', { name: 'Relais par position' });
+    await expect(overview).toContainText('Débit → Montage');
+    await expect(overview).toContainText('3 pièce(s) disponible(s)');
 });

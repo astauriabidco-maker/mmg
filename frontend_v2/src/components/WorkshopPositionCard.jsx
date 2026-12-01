@@ -21,7 +21,7 @@ function privateVisualPath(value) {
     return `${path}${url.search}`;
 }
 
-export default function WorkshopPositionCard({ position, order, day, children, renderOperation, showOperations = true, prominent = false }) {
+export default function WorkshopPositionCard({ position, order, day, children, renderOperation, beforeOperations, showOperations = true, prominent = false }) {
     const dialog = useRef(null);
     const titleId = useId();
     const [zoom, setZoom] = useState(1);
@@ -69,6 +69,7 @@ export default function WorkshopPositionCard({ position, order, day, children, r
                     {position.bureau_spec && <dl className="space-y-2 text-sm">{Object.entries({ opening: 'Ouverture / point de vue', accessory_preparation: 'Préparation accessoire' }).map(([key, label]) => position.bureau_spec[key] ? <div key={key}><dt className="font-bold">{label}</dt><dd className="whitespace-pre-wrap">{position.bureau_spec[key]}</dd></div> : null)}</dl>}
                 </div>
             </div>
+            {beforeOperations}
             {showOperations && <div className="space-y-3 border-t border-slate-100 p-5">
                 {(position.operations || []).length === 0 && <p className="text-sm text-slate-500">Aucune opération définie.</p>}
                 {(position.operations || []).map(operation => <div key={operation.id} className="rounded-xl bg-slate-50 p-4">

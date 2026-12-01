@@ -126,6 +126,11 @@ class BureauTransmitAction(BureauReviewAction):
     authorized_and_visuals_checked: StrictBool
 
 
+class PositionAssignment(Request):
+    assigned_to: str = Field(min_length=1, max_length=200)
+    expected_revision: StrictInt = Field(ge=1)
+
+
 class Assignment(Request):
     participant_usernames: list[str] = Field(default_factory=list, max_length=20)
     autonomous_allowed: StrictBool = False
@@ -372,6 +377,13 @@ async def patch_order(order_id: int, payload: OrderPatch, db: Session = Depends(
 @router.post("/orders/{order_id}/release")
 async def release(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
     return await mutate(db, lambda: service.release_order(db, order_id, current_user))
+
+
+@router.patch("/positions/{position_id}/assign")
+async def assign_position(position_id: int, payload: PositionAssignment, db: Session = Depends(get_db),
+                          current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.assign_position(
+        db, position_id, payload.assigned_to, payload.expected_revision, current_user))
 
 
 @router.patch("/tasks/{task_id}/assign")

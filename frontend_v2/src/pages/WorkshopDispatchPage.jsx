@@ -10,6 +10,8 @@ import { orderSignals, sortByAttention, workshopDay } from '../utils/workshopSig
 import WorkshopImportDialog from '../components/WorkshopImportDialog';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopOverview from '../components/WorkshopOverview';
+import WorkshopPositionAssignment from '../components/WorkshopPositionAssignment';
+import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopBureauDialog from '../components/WorkshopBureauDialog';
 import { WorkshopTechnicalDocumentsDialog } from '../components/WorkshopTechnicalDocuments';
 
@@ -240,11 +242,23 @@ export default function WorkshopDispatchPage() {
                 </div>
                 {release.variables === order.id && <div className="mt-3"><ErrorMessage error={release.error} /></div>}
                 {openBureau.variables?.order.id === order.id && <ErrorMessage error={openBureau.error} />}
-                <div className="mt-4 grid items-start gap-4 2xl:grid-cols-2">{(order.positions || []).map(position => <WorkshopPositionCard key={position.id} position={position} order={order} day={day} renderOperation={operation => <>
+                <div className="mt-4 grid items-start gap-4 2xl:grid-cols-2">{(order.positions || []).map(position => <WorkshopPositionCard key={position.id} position={position} order={order} day={day}
+                    beforeOperations={canAssign && ['TO_ASSIGN', 'ASSIGNED', 'IN_PROGRESS'].includes(order.status) && <WorkshopPositionAssignment
+                        position={position} revision={order.revision} operators={resourcesQuery.data?.operators || []}
+                        disabled={ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError} onSaved={refresh} />}
+                    renderOperation={operation => <>
                     <AssignmentForm operation={operation} resources={resourcesQuery.data} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
                     <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user, 'PROD_EDIT')} onSaved={refresh} />
                     <UnblockForm operation={operation} canUnblock={canUnblock} onSaved={refresh} />
-                </>} />)}</div>
+                </>}>
+                    {order.status !== 'DRAFT' && (position.operations?.length ?? 0) > 1 && <section aria-label="Relais entre postes" className="space-y-2 border-t border-slate-100 p-5 text-sm">
+                        <h4 className="font-bold">Relais entre postes</h4>
+                        <ol className="space-y-2">{position.operations.map((task, index) => <li key={task.id} className="rounded-lg bg-slate-50 p-2">
+                            <strong>{stationLabel(task)}</strong> · {relayOwner(task) || 'Sans opérateur'} · {relayStatus(task)}
+                            {index > 0 && <span className="block text-slate-600">{task.available_quantity ?? '—'} pièce(s) disponible(s) depuis {stationLabel(position.operations[index - 1])}</span>}
+                        </li>)}</ol>
+                    </section>}
+                </WorkshopPositionCard>)}</div>
                 {!order.positions?.length && <p className="mt-4 text-sm text-slate-500">Aucune position reçue. Le bureau doit compléter le dossier.</p>}
             </article>)}
         </section>)}

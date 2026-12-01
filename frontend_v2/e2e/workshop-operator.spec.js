@@ -544,3 +544,44 @@ test('l’opérateur ouvre une fiche approuvée depuis sa position', async ({ pa
     await pdf.getByRole('button', { name: 'Fermer le PDF' }).click();
     await expect(documents).toBeVisible();
 });
+
+test('un opérateur polyvalent peut ouvrir le poste suivant sur sa position sans démarrage automatique', async ({ page }) => {
+    await session(page);
+    const next = makeTask({ id: 102, station: 'PVC_SOUDURE', station_name: 'Soudure PVC', available_quantity: 5 });
+    const state = await mockWorkshop(page, [makeTask({
+        status: 'DONE', completed_quantity: 5, available_quantity: 0,
+        next_operation: { id: next.id, station_name: next.station_name, assigned_to: next.assigned_to, available_quantity: 5, status: 'PENDING' },
+    }), next]);
+    await page.goto('/workshop/tasks');
+    const list = page.getByRole('region', { name: 'Mes opérations' });
+    await expect(list.getByRole('button').first()).toContainText('Soudure PVC');
+    await page.getByLabel('Poste', { exact: true }).selectOption('PVC_DEBIT');
+    await choose(page, 'Débit PVC');
+    const relay = selected(page).getByRole('region', { name: 'Relais vers le poste suivant' });
+    await expect(relay).toContainText('5 pièce(s)');
+    await relay.getByRole('button', { name: 'Passer au poste suivant' }).click();
+    await expect(page.getByLabel('Poste', { exact: true })).toHaveValue('');
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeEnabled();
+    expect(state.commands).toHaveLength(0);
+    await selected(page).getByRole('button', { name: 'Démarrer', exact: true }).click();
+    await expect.poll(() => state.commands.map(command => [command.id, command.action])).toEqual([[102, 'start']]);
+});
+
+test('la déclaration partielle affiche le relais vers l’autre opérateur sans ouvrir sa tâche', async ({ page }) => {
+    await session(page);
+    const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a',
+        next_operation: { id: 102, station_name: 'Soudure PVC', assigned_to: 'operator-b', available_quantity: 0, status: 'PENDING' },
+    })]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'Débit PVC');
+    const relay = selected(page).getByRole('region', { name: 'Relais vers le poste suivant' });
+    await expect(relay).toContainText('operator-b · Attente de pièces');
+    await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
+    await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
+    state.tasks[0].next_operation.available_quantity = 2;
+    await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
+    await expect(relay).toContainText('operator-b · Prête à démarrer');
+    await expect(relay).toContainText('2 pièce(s)');
+    await expect(relay.getByRole('button', { name: 'Passer au poste suivant' })).toHaveCount(0);
+    expect(state.commands.map(command => [command.id, command.action])).toEqual([[101, 'complete']]);
+});

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { workshopOverview } from '../utils/workshopOverview';
-import { orderSignals, stationSignals, workshopDay } from '../utils/workshopSignals';
+import { isClosed, orderSignals, sortByAttention, stationSignals, workshopDay } from '../utils/workshopSignals';
+import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopSignalBadges, { WorkshopSignalLegend } from './WorkshopSignalBadges';
 
 export default function WorkshopOverview({ orders, stations, queueReady, stale, onReveal }) {
@@ -15,6 +16,9 @@ export default function WorkshopOverview({ orders, stations, queueReady, stale, 
     }, [large]);
     const view = workshopOverview(orders, now, queueReady ? stations : []);
     const day = workshopDay(now);
+    const relays = sortByAttention(view.live, order => orderSignals(order, day), day).flatMap(order =>
+        (order.positions || []).flatMap(position => (position.operations || []).slice(1).flatMap((target, index) =>
+            isClosed(target.status) ? [] : [{ order, position, source: position.operations[index], target }])));
     const reveal = order => { setLarge(false); onReveal(order); };
     const item = task => `${task.order.reference} · ${task.position.reference} · ${task.station_name || task.station}`;
     const control = 'min-h-12 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-900';
@@ -32,6 +36,16 @@ export default function WorkshopOverview({ orders, stations, queueReady, stale, 
             <section aria-label="Blocages à lever" className="rounded-xl bg-slate-900 p-4"><h3 className="text-lg font-bold text-red-200">Blocages à lever</h3>{view.blocked.length ? view.blocked.slice(0, 6).map(task => <button key={task.id} className="mt-3 block w-full rounded-lg border border-red-900 p-3 text-left hover:bg-slate-800" onClick={() => reveal(task.order)}><span className="block font-bold">{item(task)}</span><span className="mt-1 block text-sm text-red-100">{task.issue_notes || 'Motif à vérifier avec l’opérateur'}</span></button>) : <p className="mt-3 text-sm text-slate-400">Aucune opération bloquée.</p>}{view.blocked.length > 6 && <p className="mt-2 text-sm">6 premiers blocages sur {view.blocked.length}</p>}</section>
             <section aria-label="Machines autonomes" className="rounded-xl bg-slate-900 p-4"><h3 className="text-lg font-bold text-indigo-200">Machines en cours</h3>{view.machines.length ? view.machines.map(task => <button key={task.id} className="mt-3 block w-full rounded-lg border border-slate-700 p-3 text-left hover:bg-slate-800" onClick={() => reveal(task.order)}><span className="block font-bold">{task.machine_name}</span><span className="block text-sm">{item(task)}</span><span className="block text-sm text-slate-300">Lancé par {task.machine_operator} · {Math.floor(Math.max(0, task.machine_seconds || 0) / 60)} min enregistrées</span></button>) : <p className="mt-3 text-sm text-slate-400">Aucun cycle autonome.</p>}</section>
         </div>
+        {queueReady && relays.length > 0 && <section aria-label="Relais par position" className="mt-5 rounded-xl bg-slate-900 p-4">
+            <h3 className="text-xl font-bold">Relais par position</h3>
+            <ul className="mt-3 grid gap-2 xl:grid-cols-2">{relays.slice(0, 8).map(({ order, position, source, target }) =>
+                <li key={target.id}><button type="button" className="block w-full rounded-lg border border-slate-700 p-3 text-left hover:bg-slate-800" onClick={() => reveal(order)}>
+                    <strong>{order.reference} · {position.reference}</strong>
+                    <span className="block text-sm">{stationLabel(source)} → {stationLabel(target)} · {relayOwner(target) || 'Sans opérateur'}</span>
+                    <span className="block text-sm text-blue-200">{target.available_quantity ?? '—'} pièce(s) disponible(s) · {relayStatus(target)}</span>
+                </button></li>)}</ul>
+            {relays.length > 8 && <p className="mt-2 text-sm text-slate-300">8 relais affichés sur {relays.length}. Les autres sont dans le détail des positions.</p>}
+        </section>}
         <section aria-label="Charge par poste" className="mt-5"><h3 className="text-xl font-bold">Charge par poste</h3><p className="my-2 text-sm text-slate-300">Les pièces sont comptées par opération. Les estimations sont des totaux prévus, pas une prévision de temps restant.</p>
             <div className="mb-3"><WorkshopSignalLegend /></div>
             {!queueReady ? <p className="text-slate-300">État des postes en attente des données atelier.</p> :

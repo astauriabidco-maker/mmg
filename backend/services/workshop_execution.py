@@ -157,6 +157,29 @@ def available_quantity(db, task, snapshot=None):
     return max(0, upstream - task.completed_quantity)
 
 
+def next_operation(db, task, snapshot):
+    if snapshot is None:
+        following = db.query(m.Planning).filter(
+            m.Planning.order_id == task.order_id,
+            m.Planning.workshop_sequence > task.workshop_sequence,
+        ).order_by(m.Planning.workshop_sequence).first()
+    else:
+        following = next((operation for operation in operations(db, task.order_id, snapshot)
+                          if operation.workshop_sequence > task.workshop_sequence), None)
+    if following is None:
+        return None
+    station = (snapshot["stations"].get(following.station) if snapshot is not None
+               else db.query(m.Station).filter_by(code=following.station).first())
+    return {
+        "id": following.id,
+        "station_name": station.display_name if station else following.station,
+        "assigned_to": following.assigned_to,
+        "team": following.team,
+        "status": value(following.status),
+        "available_quantity": max(0, task.completed_quantity - following.completed_quantity),
+    }
+
+
 def serialize_task(db, task, now=None, snapshot=None):
     now = now or utcnow()
     sessions = (snapshot["sessions"].get(task.id, []) if snapshot is not None
@@ -220,6 +243,7 @@ def serialize_task(db, task, now=None, snapshot=None):
             "status": status, "assigned_to": task.assigned_to, "team": task.team,
             "priority": task.priority, "quantity": task.order.quantity,
             "completed_quantity": task.completed_quantity, "available_quantity": available,
+            "next_operation": next_operation(db, task, snapshot),
             "active_seconds": seconds, "estimated_minutes": task.estimated_minutes,
             "autonomous_allowed": bool(task.autonomous_allowed),
             "machine_seconds": machine_seconds, "machine_running": machine is not None,
@@ -587,6 +611,38 @@ def locked_task(db, task_id):
     if batch.status == "DRAFT":
         fail("Validation bureau et diffusion du dossier requises")
     return task, batch
+
+
+def assign_position(db, position_id, username, expected_revision, current_user):
+    user = actor(db, current_user)
+    require(db, user, "planning:assign", "PROD_EDIT")
+    position = db.query(m.Order).filter(m.Order.id == position_id, m.Order.batch_id.isnot(None)).first()
+    if not position:
+        fail("Position atelier introuvable", 404)
+    batch = batch_by_id(db, position.batch_id, lock=True)
+    if batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS"):
+        fail("La position doit appartenir à un dossier diffusé et ouvert")
+    if batch.revision != expected_revision:
+        fail("Le dossier a changé. Vérifiez les postes avant de relancer l’affectation.")
+
+    operator = db.query(m.User).filter_by(username=username, is_active=True).first()
+    if not operator or not permitted(db, operator, "planning:start"):
+        fail("Opérateur inactif ou non autorisé à démarrer une opération", 422)
+    eligible_stations = station_codes(operator)
+    tasks = db.query(m.Planning).filter(
+        m.Planning.order_id == position.id, m.Planning.workshop_sequence.isnot(None),
+    ).order_by(m.Planning.workshop_sequence).populate_existing().with_for_update().all()
+    # Existing individual and team assignments stay with the assigned crew.
+    eligible = [task for task in tasks if task.station in eligible_stations
+                and value(task.status) in ("PENDING", "PAUSED")
+                and not (task.assigned_to or task.team or task.workshop_members)]
+    if not eligible:
+        fail("Aucun poste libre et habilité pour cet opérateur", 422)
+    touch(db, batch, expected_revision, username=user.username)
+    for task in eligible:
+        task.assigned_to = operator.username
+    db.flush()
+    return {"assigned_task_ids": [task.id for task in eligible], "revision": batch.revision}
 
 
 def assign_task(db, task_id, payload, current_user):

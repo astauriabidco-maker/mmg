@@ -7,8 +7,9 @@ import WorkshopPositionCard from '../components/WorkshopPositionCard';
 import { WorkshopTechnicalDocumentsOperator } from '../components/WorkshopTechnicalDocuments';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
-import { isBlocked, isClosed, isRunning, operationSignals, sortByAttention, workshopDay } from '../utils/workshopSignals';
+import { isBlocked, isClosed, isRunning, operationCanStart, operationSignals, sortByAttention, workshopDay } from '../utils/workshopSignals';
 import { productionSummary } from '../utils/workshopOverview';
+import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { userHasPermission } from '../utils/roleNavigation';
 
 const running = task => isRunning(task.status);
@@ -130,7 +131,9 @@ export default function WorkshopTasksPage() {
     const tasks = tasksQuery.data?.tasks || [];
     const day = workshopDay(now);
     const signalsFor = task => operationSignals(task, task, day);
-    const visibleTasks = sortByAttention(tasks.filter(task => (!station || task.station === station) && (!team || task.team === team)), signalsFor, day);
+    const canStartTask = task => operationCanStart(task) && !task.participant_usernames?.includes(user?.username);
+    const visibleTasks = sortByAttention(tasks.filter(task => (!station || task.station === station) && (!team || task.team === team)), signalsFor, day)
+        .sort((a, b) => Number(canStartTask(b)) - Number(canStartTask(a)));
     const selected = tasks.find(task => task.id === selectedId);
     useEffect(() => {
         if (!selected) { bureauSnapshot.current = null; setBureauChanged(false); return; }
@@ -154,6 +157,19 @@ export default function WorkshopTasksPage() {
     const firstStation = user?.stations?.[0];
     const firstStationCode = (typeof firstStation === 'string' ? firstStation : firstStation?.code) || 'PVC_DEBIT';
     const disabled = pending || !online || tasksQuery.isError || Boolean(attempt.current);
+    const next = selected?.next_operation;
+    const ownNext = next && tasks.find(task => task.id === next.id);
+    const canGoToNext = ownNext && next.assigned_to === user?.username &&
+        canStartTask(ownNext) && !ownActive && !ownParticipation && !ownOtherActive && can('planning:start');
+
+    const selectOperation = taskId => {
+        setSelectedId(taskId);
+        setDialog(null);
+        setReason('');
+        setQuantity('');
+        setNotice('');
+        setFailure(null);
+    };
 
     const execute = async command => {
         if (busy.current || !navigator.onLine) return;
@@ -255,7 +271,7 @@ export default function WorkshopTasksPage() {
                 <section aria-label="Mes opérations" className="space-y-3">
                     {tasksQuery.isLoading && <p>Chargement des tâches…</p>}
                     {!tasksQuery.isLoading && !tasksQuery.isError && visibleTasks.length === 0 && <p>Aucune tâche pour ces filtres.</p>}
-                    {visibleTasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-pressed={task.id === selectedId} onClick={() => { setSelectedId(task.id); setDialog(null); setReason(''); setQuantity(''); setNotice(''); setFailure(null); }} className={`w-full text-left rounded-xl border-2 p-4 bg-white ${task.id === selectedId ? 'border-blue-600' : 'border-slate-200'}`}>
+                    {visibleTasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-pressed={task.id === selectedId} onClick={() => selectOperation(task.id)} className={`w-full text-left rounded-xl border-2 p-4 bg-white ${task.id === selectedId ? 'border-blue-600' : 'border-slate-200'}`}>
                         <span className="block font-bold text-xl">{task.order_reference} / {task.position_reference}</span>
                         <span className="block">{task.station_name || task.station} · {task.team || 'Sans équipe'}</span>
                         <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />
@@ -274,6 +290,13 @@ export default function WorkshopTasksPage() {
                             <p className="my-2 text-lg font-bold">{terminal ? 'Cette opération est terminée.' : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Le cycle est autonome. Terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Vous participez à cette opération. Votre temps est enregistré séparément.' : primary ? 'Démarrer votre chronomètre pour réaliser cette opération.' : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>
                             {primary && <button className={`${buttonStyle} w-full bg-blue-700 text-xl text-white`} disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}>{primary.label}</button>}
                         </section>
+                        {next && <section aria-label="Relais vers le poste suivant" className="my-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                            <h3 className="font-bold">Poste suivant · {stationLabel(next)}</h3>
+                            <p>{relayOwner(next) || 'Sans opérateur'} · {relayStatus(next)}</p>
+                            <p><strong>{next.available_quantity} pièce(s)</strong> disponible(s) à ce poste</p>
+                            {canGoToNext && <button type="button" className={buttonStyle + ' bg-white text-blue-800 ring-1 ring-blue-300'}
+                                disabled={disabled} onClick={() => { setStation(''); setTeam(''); selectOperation(next.id); }}>Passer au poste suivant</button>}
+                        </section>}
                         <section aria-label="Bilan de production" className="my-4 grid grid-cols-3 gap-3 text-center"><h3 className="col-span-3 text-left font-bold">Bilan à ce poste</h3>
                             {[[summary.good, 'Pièces bonnes', 'bg-blue-50 text-blue-900'], [summary.scrap, 'Rebuts cumulés', 'bg-red-50 text-red-900'], [summary.remaining, 'Reste à produire', 'bg-slate-100 text-slate-800']].map(([count, label, style]) => <div key={label} className={`rounded-xl p-3 ${style}`}><strong className="block text-3xl">{count}</strong><span className="text-sm font-semibold">{label}</span></div>)}
                         </section>

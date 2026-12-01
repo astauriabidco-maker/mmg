@@ -1057,3 +1057,86 @@ def test_technical_sheet_from_source_keeps_selected_regions_private_until_approv
         identity[0] = ALICE
         assert client.get(atelier_path).json()[0]["id"] == doc["id"]
         assert client.get(f"{atelier_path}/{doc['id']}").content == office_pdf.content
+
+
+@pytest.mark.parametrize("downstream", ["alice", "bob"], ids=["one-operator", "two-operators"])
+def test_position_assignment_and_piece_handoff_http(db, downstream):
+    order = released(db)
+    position = order["positions"][0]
+    first, second = position["operations"]
+    who = [ADMIN]
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: who[0]
+    with TestClient(app) as client:
+        if downstream == "bob":
+            assert client.patch(f"/v2/workshop/tasks/{second['id']}/assign",
+                                json={"assigned_to": downstream}).status_code == 200
+        batch = db.get(models.WorkshopBatch, order["id"])
+        revision = batch.revision
+        assigned = client.patch(f"/v2/workshop/positions/{position['id']}/assign",
+                                json={"assigned_to": "alice", "expected_revision": revision})
+        expected_ids = [first["id"], second["id"]] if downstream == "alice" else [first["id"]]
+        assert assigned.json() == {"assigned_task_ids": expected_ids, "revision": revision + 1}
+
+        def operator(name):
+            who[0] = {"sub": name}
+            response = client.get("/v2/workshop/tasks?mine=true")
+            assert response.status_code == 200
+            return {task["id"]: task for task in response.json()}
+
+        def production(task, verb, request_id, **body):
+            return client.post(f"/v2/workshop/tasks/{task['id']}/{verb}",
+                               json={"request_id": request_id, **body})
+
+        assert list(operator(downstream)) == (expected_ids if downstream == "alice" else [second["id"]])
+        assert production(second, "start", "too-early").status_code == 409
+        assert operator("alice")[first["id"]]["next_operation"]["assigned_to"] == downstream
+        assert production(first, "start", "cut-1").status_code == 200
+        partial = production(first, "complete", "cut-partial", quantity=2)
+        assert partial.status_code == 200
+        assert partial.json()["next_operation"] == {
+            "id": second["id"], "station_name": "Soudure fictive", "assigned_to": downstream,
+            "team": None, "status": "PENDING", "available_quantity": 2,
+        }
+        assert "CLIENT SYNTHETIQUE" not in partial.text
+        assert operator(downstream)[second["id"]]["available_quantity"] == 2
+        assert production(second, "start", "weld-1").status_code == 200
+        assert production(second, "complete", "weld-over-limit", quantity=3).status_code == 409
+        assert production(second, "complete", "weld-partial", quantity=2).status_code == 200
+        assert operator("alice")[first["id"]]["next_operation"]["available_quantity"] == 0
+        assert production(first, "start", "cut-2").status_code == 200
+        assert production(first, "complete", "cut-last", quantity=1).json()["status"] == "DONE"
+        assert operator(downstream)[second["id"]]["available_quantity"] == 1
+        assert production(second, "start", "weld-2").status_code == 200
+        assert production(second, "complete", "weld-last", quantity=1).json()["status"] == "DONE"
+        assert db.get(models.WorkshopBatch, order["id"]).status == "DONE"
+        logs = db.query(models.ProductionLog).all()
+        assert [(log.station, log.operator_name) for log in logs] == [
+            ("PVC_DEBIT", "alice"), ("PVC_SOUDURE", downstream),
+            ("PVC_DEBIT", "alice"), ("PVC_SOUDURE", downstream),
+        ]
+
+
+def test_position_assignment_guards_revision_permission_and_qualification(db):
+    order = released(db)
+    position = order["positions"][0]
+    first, second = position["operations"]
+    batch = db.get(models.WorkshopBatch, order["id"])
+    revision = batch.revision
+    reject(db, lambda: workshop.assign_position(db, position["id"], "alice", revision, ALICE), 403)
+    reject(db, lambda: workshop.assign_position(db, position["id"], "alice", revision - 1, ADMIN))
+    reject(db, lambda: workshop.assign_position(db, position["id"], "alu", revision, ADMIN), 422)
+    draft = create(db, payload(source_id="z" * 64, reference="FICTIF-BROUILLON"))
+    reject(db, lambda: workshop.assign_position(db, draft["positions"][0]["id"], "alice", draft["revision"], ADMIN))
+    assert db.get(models.WorkshopBatch, order["id"]).revision == revision
+    assert db.get(models.Planning, first["id"]).assigned_to is None
+    assert db.get(models.Planning, second["id"]).assigned_to is None
+
+    workshop.assign_task(db, second["id"], {"team": "EQUIPE-B"}, ADMIN)
+    db.commit()
+    assert workshop.assign_position(db, position["id"], "alice", batch.revision, ADMIN)["assigned_task_ids"] == [first["id"]]
+    db.commit()
+    assert db.get(models.Planning, second["id"]).assigned_to is None
+    assert db.get(models.Planning, second["id"]).team == "EQUIPE-B"
