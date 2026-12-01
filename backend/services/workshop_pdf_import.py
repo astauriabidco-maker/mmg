@@ -191,10 +191,10 @@ def _technical_crop(page, crop, *, annex, material):
     if annex:
         views = page.search_for("Vue extérieure") + page.search_for("Vue intérieure")
         footer = page.search_for("Nom d'affaire")
-        if "cortizo cor 70" not in text or len(views) != 1 or len(footer) != 1:
+        if not re.search(r"\bcortizo cor \d+", text) or len(views) != 1 or len(footer) != 1:
             return None
         top, bottom = views[0].y1 + 4, footer[0].y0 - 5
-        if not (0.04 * rect.height < top < 0.15 * rect.height and 0.8 * rect.height < bottom < 0.93 * rect.height):
+        if not (0.04 * rect.height < top < 0.35 * rect.height and 0.7 * rect.height < bottom < 0.98 * rect.height):
             return None
         region = fitz.Rect(rect.x0, top, rect.x1, bottom)
         if re.search(r"\b(?:client|iban|rib|devis|nom d.affaire)\b|@|€", _fold(page.get_text(clip=region))):
@@ -295,7 +295,7 @@ def _croquis_positions(doc, default_material):
         for block in page.get_text("dict")["blocks"]:
             for line in block.get("lines", []):
                 text = "".join(span["text"] for span in line["spans"]).strip()
-                match = re.fullmatch(r"Rep[eè]re\s*:\s*([\w./-]+)", text, re.I)
+                match = re.fullmatch(r"Rep[eè]re\s*:\s*([^\s:]{1,100})", text, re.I)
                 if match:
                     headers.append((fitz.Rect(line["bbox"]), match.group(1)))
         headers.sort(key=lambda item: (item[0].y0, item[0].x0))
@@ -328,7 +328,10 @@ def _croquis_positions(doc, default_material):
                 system = system_match.group(1) if system_match else _field(matches[0], r"syst[eè]me|gamme")
             else:
                 warnings.append("Descriptif commercial non associé sans ambiguïté : vérifier manuellement le devis.")
-            material = _material(description) or default_material
+            is_shutter = bool(re.search(r"\bvolet rou", _fold(description)))
+            material = _material(description) or (None if is_shutter else default_material)
+            if is_shutter:
+                warnings.append("Volet roulant : ouvrage distinct ; matériau et circuit atelier à confirmer au bureau, ne pas l'assimiler à une fenêtre.")
             if not material:
                 warnings.append("Matériau non identifié : à renseigner avant validation.")
             position = {"reference": reference, "description": description[:4000], "position_type": "FABRICATION",
@@ -351,6 +354,51 @@ def _croquis_positions(doc, default_material):
     return positions, crops, diagnostics
 
 
+
+def _document_client(doc):
+    """Use native block order for labeled clients, not merged horizontal rows.
+
+    Never turn an issuer, bank heading, email or street into a customer name.
+    The unlabeled fallback is limited to the known PROGES client box.
+    """
+    first = doc[0]
+    raw = first.get_text()
+    labeled = re.search(r"(?im)^[ \t]*(?:Client[ \t]+)?Nom du client[ \t]*:[ \t]*(?:\n[ \t]*)*([^\s][^\n]*)", raw)
+    if labeled:
+        value = labeled.group(1).strip()
+        if not _bank_line(value) and not re.search(r"(?i)@|\b(?:contact|devis|iban)\b", value):
+            return value
+    if "descriptif" not in _fold(raw) or not re.search(r"(?i)devis\s*n[°ºo]\s*PVC", raw):
+        return ""
+    candidates = []
+    for block in first.get_text("blocks"):
+        if not (first.rect.width * .55 < block[0] < first.rect.width * .8
+                and first.rect.height * .10 < block[1] < first.rect.height * .19):
+            continue
+        lines = [line.strip() for line in block[4].splitlines() if line.strip()]
+        if not lines:
+            continue
+        value = lines[0]
+        if _bank_line(value) or re.search(r"(?i)@|\d{4,}|\b(?:tel|mail|devis|page|pantin|rue|avenue|boulevard)\b", _fold(value)):
+            continue
+        candidates.append(value)
+    return candidates[0] if len(candidates) == 1 else ""
+
+
+def _annex_position_index(reference, positions):
+    exact = [i for i, p in enumerate(positions) if _fold(p["reference"]) == _fold(reference)]
+    if len(exact) == 1:
+        return exact[0]
+    # Leading zeros vary between commercial tables and technical annexes.
+    # Keep all native position identities; never collapse two numeric matches.
+    if reference.isdecimal():
+        numeric = [i for i, p in enumerate(positions) if p["reference"].isdecimal()
+                   and int(p["reference"]) == int(reference)]
+        if len(numeric) == 1:
+            return numeric[0]
+    return None
+
+
 def parse_workshop_pdf(content: bytes) -> dict:
     """Return editable contract fields and internal crop regions from PDF bytes.
 
@@ -369,6 +417,8 @@ def parse_workshop_pdf(content: bytes) -> dict:
         if not 0 < len(doc) <= MAX_PAGES:
             raise ValueError(f"Le PDF doit contenir entre 1 et {MAX_PAGES} pages.")
         pages = [_page_text(page) for page in doc]
+        if any(re.search(r"(?m)^[ \t]*fiche de fabrication[ \t]*$", _fold(text)) for text, _ in pages):
+            raise ValueError("Fiche de fabrication détectée : les composants ne sont pas des ouvrages. Utilisez le devis associé ; ce format nécessite une lecture dédiée.")
         all_text = "\n".join(text for text, _ in pages if not _ignored_page(text))
         reference_match = re.search(r"(?i)\b((?:PVC|MMG)[- ]?\d{5,}[\w./-]*)\b", all_text)
         if not reference_match:
@@ -380,12 +430,15 @@ def parse_workshop_pdf(content: bytes) -> dict:
         reference = reference_match.group(1) if reference_match else ""
         client_match = re.search(r"(?im)^[ \t]*(?:Client[ \t]+)?Nom du client[ \t]*:[ \t]*(?:\n[ \t]*)?([^\n]+)", all_text)
         client = client_match.group(1).strip() if client_match else (_field(all_text, r"client|nom d'affaire|[ée]tablissement") or "")
+        client = _document_client(doc) or client
         if not client:
             company = re.search(r"(?im)^[ \t]*(?:Société|Societe)[ \t]+([^\n]+)$", doc[0].get_text())
             client = company.group(0).strip() if company else ""
         if _bank_line(client):
             client = ""
         default_material = _material(all_text)
+        if re.search(r"\b(?:pvc|kommerling|veka|salamander)\b", _fold(all_text)) and re.search(r"\b(?:alu|aluminium|aluminum|cortizo)\b", _fold(all_text)):
+            default_material = None  # A mixed quote cannot set every unknown to PVC.
         positions, crops, warnings = [], [], []
         seen = {}
         for page_index, (text, offsets) in enumerate(pages):
@@ -413,6 +466,9 @@ def parse_workshop_pdf(content: bytes) -> dict:
                     position_ref += " " + suffix.group(1)
                     section = section[suffix.end():].strip()
                 width, height = _dimensions(section)
+                if width is None and height is None and re.match(r"(?i)^(?:livraison|frais (?:de )?livraison|transport)\b", section):
+                    warnings.append(f"Ligne commerciale {position_ref} non importée en fabrication : livraison ou transport.")
+                    continue
                 material = _material(section) or default_material
                 position_warnings = []
                 accessory = _is_accessory(section or position_ref)
@@ -469,11 +525,11 @@ def parse_workshop_pdf(content: bytes) -> dict:
             annex_ref = _annex_reference(text)
             if not annex_ref:
                 continue
-            key = _fold(annex_ref)
-            if key not in seen:
+            index = _annex_position_index(annex_ref, positions)
+            if index is None:
                 warnings.append(f"Plan annexe page {page_index + 1} : repère {annex_ref} sans correspondance exacte ; association manuelle nécessaire.")
                 continue
-            index = seen[key]
+            key = _fold(positions[index]["reference"])
             if key in annexes:
                 positions[index]["warnings"].append(f"Annexes différentes pour le même repère page {page_index + 1} : vérifier le plan retenu.")
                 crops[index]["ambiguous_annex"] = True
