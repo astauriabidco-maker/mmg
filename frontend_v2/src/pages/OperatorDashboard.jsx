@@ -19,6 +19,9 @@ export default function OperatorDashboard() {
     const can = (permission) => user?.permissions?.includes('*') || user?.permissions?.includes(permission);
 
     const [queue, setQueue] = useState([]);
+    const [queueLoading, setQueueLoading] = useState(true);
+    const [queueError, setQueueError] = useState('');
+    const queueRequest = useRef(0);
     const [selectedTask, setSelectedTask] = useState(null); // The task being viewed
     const [currentTask, setCurrentTask] = useState(null);  // The task being worked on (IN_PROGRESS)
     const [timer, setTimer] = useState(0);
@@ -47,8 +50,12 @@ export default function OperatorDashboard() {
 
     // Fetch Queue
     const fetchQueue = async () => {
+        const requestId = ++queueRequest.current;
+        setQueueLoading(true);
+        setQueueError('');
         try {
             const res = await api.get(`/v2/planning/${STATION}`);
+            if (requestId !== queueRequest.current) return;
             setQueue(res.data);
 
             const active = res.data.find(t => t.status === "IN_PROGRESS");
@@ -64,13 +71,21 @@ export default function OperatorDashboard() {
                 // Actually, let's keep selected task as is or auto-select the first if none
             }
         } catch (err) {
+            if (requestId !== queueRequest.current) return;
             console.error("Error fetching queue", err);
+            setQueueError("Impossible de charger les commandes du poste. Réessayez.");
+        } finally {
+            if (requestId === queueRequest.current) setQueueLoading(false);
         }
     };
 
     // WebSocket Connection
     useEffect(() => {
         if (user?.role && !isAtelierUser(user)) return;
+        setQueue([]);
+        setSelectedTask(null);
+        setCurrentTask(null);
+        setTimer(0);
         fetchQueue();
         const wsBaseUrl = API_BASE_URL.replace(/^http/, 'ws').replace(/\/$/, '');
         const wsToken = encodeURIComponent(localStorage.getItem('token') || '');
@@ -80,7 +95,7 @@ export default function OperatorDashboard() {
             if (event.data === "refresh") fetchQueue();
         };
         ws.current.onerror = (event) => console.warn("WS error", event);
-        return () => ws.current?.close();
+        return () => { queueRequest.current += 1; ws.current?.close(); };
     }, [STATION, user?.role, user?.roles]); // Re-connect/fetch if station or roles change
 
     // ... timer logic and handlers ...
@@ -155,11 +170,11 @@ export default function OperatorDashboard() {
     };
 
     return (
-        <div className="flex h-screen bg-slate-100 overflow-hidden font-sans">
+        <div className="flex min-h-screen flex-col lg:h-screen lg:flex-row bg-slate-100 lg:overflow-hidden font-sans">
             {/* LEFT COLUMN: QUEUE */}
-            <div className="w-1/3 bg-white border-r border-slate-200 flex flex-col z-10 shadow-xl">
+            <div className="w-full lg:w-1/3 lg:min-h-0 bg-white border-r border-slate-200 flex flex-col z-10 shadow-xl">
                 <div className="p-6 border-b border-slate-100 bg-slate-50/50 backdrop-blur-sm relative">
-                    <div className="flex items-center justify-between mb-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                         <span className="text-[10px] text-slate-400 font-black tracking-widest uppercase">Poste Actuel</span>
                         <div className="flex gap-2">
                             <button onClick={() => navigate('/workshop/tasks')} className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white hover:bg-blue-800">
@@ -211,7 +226,15 @@ export default function OperatorDashboard() {
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/30">
+                <div className="flex-1 lg:overflow-y-auto p-4 space-y-3 bg-slate-50/30" aria-busy={queueLoading}>
+                    {queueError && (
+                        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">
+                            <p role="alert">{queueError}</p>
+                            {queue.length > 0 && <p className="mt-2 text-sm">Les dernières commandes reçues restent affichées.</p>}
+                            <button type="button" onClick={fetchQueue} className="mt-3 rounded-lg border border-red-300 bg-white px-4 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Réessayer</button>
+                        </div>
+                    )}
+                    {queueLoading && <p role="status">Chargement des commandes du poste...</p>}
                     {queue.map((item, index) => (
                         <div
                             key={item.id}
@@ -224,9 +247,9 @@ export default function OperatorDashboard() {
                                         : 'border-white bg-white shadow-sm hover:shadow-md hover:border-blue-200'
                                 } ${currentTask && currentTask?.id !== item.id ? 'opacity-40 grayscale pointer-events-none' : ''}`}
                         >
-                            <div className="flex justify-between items-start">
-                                <div className="flex flex-col">
-                                    <span className="font-bold text-lg text-slate-800">
+                            <div className="flex flex-wrap justify-between items-start gap-2">
+                                <div className="min-w-0 flex flex-col">
+                                    <span className="font-bold text-lg text-slate-800 break-words">
                                         {item.order_reference}
                                     </span>
                                 </div>
@@ -241,7 +264,7 @@ export default function OperatorDashboard() {
                             </div>
                         </div>
                     ))}
-                    {queue.length === 0 && (
+                    {queue.length === 0 && !queueLoading && !queueError && (
                         <div className="flex flex-col items-center justify-center h-64 text-slate-400 opacity-50">
                             <List className="w-16 h-16 mb-4" />
                             <p>Aucune commande</p>
@@ -251,13 +274,13 @@ export default function OperatorDashboard() {
             </div>
 
             {/* RIGHT COLUMN: ACTION */}
-            <div className="w-2/3 flex flex-col items-center justify-center p-12 bg-slate-50 relative overflow-hidden">
+            <div className="w-full min-w-0 lg:w-2/3 flex flex-col items-center overflow-hidden lg:overflow-y-auto p-4 sm:p-8 lg:p-12 bg-slate-50 relative">
                 {/* Background Decorations */}
                 <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-blue-200/20 rounded-full blur-[100px] translate-x-1/2 -translate-y-1/2 pointer-events-none"></div>
                 <div className="absolute bottom-0 left-0 w-[500px] h-[500px] bg-indigo-200/20 rounded-full blur-[100px] -translate-x-1/2 translate-y-1/2 pointer-events-none"></div>
 
                 {selectedTask ? (
-                    <div className="w-full max-w-2xl text-center relative z-10 animate-fade-in-up">
+                    <div className="w-full max-w-2xl my-auto shrink-0 text-center relative z-10 animate-fade-in-up">
                         <div className="mb-12">
                             <span className={`inline-flex items-center gap-2 px-5 py-2 rounded-full font-bold mb-6 shadow-sm ${selectedTask.status === "PAUSED" ? "bg-orange-100 text-orange-700" :
                                 selectedTask.status === "ISSUE" ? "bg-red-100 text-red-700" :
@@ -269,8 +292,8 @@ export default function OperatorDashboard() {
                                     }`}></span>
                                 {getStatusMeta(selectedTask.status).label}
                             </span>
-                            <h1 className="text-7xl font-black text-slate-900 mb-2 tracking-tighter">{selectedTask.order_reference}</h1>
-                            <p className="text-3xl text-slate-500 font-light tracking-wide">{STATION}</p>
+                            <h1 className="text-3xl sm:text-5xl xl:text-7xl break-words font-black text-slate-900 mb-2 tracking-tighter">{selectedTask.order_reference}</h1>
+                            <p className="text-lg sm:text-2xl xl:text-3xl break-words text-slate-500 font-light tracking-wide">{STATION}</p>
                             <p className="mt-3 text-lg font-bold text-slate-500">{getStatusMeta(selectedTask.status).helper}</p>
                             {isDebitStation && (
                                 <div className="mt-5 inline-flex max-w-xl items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-left text-sm font-bold text-amber-900">
@@ -288,7 +311,7 @@ export default function OperatorDashboard() {
                                 </div>
                             )}
 
-                            <div className="flex justify-center gap-6 mt-6">
+                            <div className="flex flex-wrap justify-center gap-3 sm:gap-6 mt-6">
                                 <div className="bg-white px-6 py-3 rounded-2xl shadow-sm border border-slate-100 text-left">
                                     <p className="text-[10px] uppercase font-bold text-slate-400 mb-1">Couleur</p>
                                     <p className="font-black text-slate-700">{selectedTask.order?.color || "STANDARDISE"}</p>
@@ -344,7 +367,7 @@ export default function OperatorDashboard() {
                             <div className={`absolute inset-0 blur-[60px] rounded-full transform scale-150 ${selectedTask.status === "PAUSED" ? "bg-orange-500/5" :
                                 selectedTask.status === "ISSUE" ? "bg-red-500/5" : "bg-blue-500/5"
                                 }`}></div>
-                            <div className={`relative text-[10rem] leading-none font-mono font-bold text-transparent bg-clip-text tracking-tighter drop-shadow-sm select-none ${selectedTask.status === "PAUSED" ? "bg-gradient-to-br from-orange-400 to-amber-600" :
+                            <div className={`relative text-7xl sm:text-8xl xl:text-[10rem] leading-none font-mono font-bold text-transparent bg-clip-text tracking-tighter drop-shadow-sm select-none ${selectedTask.status === "PAUSED" ? "bg-gradient-to-br from-orange-400 to-amber-600" :
                                 selectedTask.status === "ISSUE" ? "bg-gradient-to-br from-red-400 to-red-600" : "bg-gradient-to-br from-blue-600 to-indigo-600"
                                 }`}>
                                 {formatTime(timer)}
@@ -358,16 +381,16 @@ export default function OperatorDashboard() {
                                     disabled={!can('planning:start')}
                                     className="w-full max-w-md bg-emerald-500 hover:bg-emerald-600 text-white rounded-3xl py-10 transition-all flex items-center justify-center gap-6 shadow-2xl shadow-emerald-200 active:scale-95 group"
                                 >
-                                    <Clock className="w-16 h-16 group-hover:rotate-12 transition-transform" />
-                                    <span className="text-5xl font-black tracking-tighter">DÉMARRER</span>
+                                    <Clock className="w-8 h-8 sm:w-16 sm:h-16 group-hover:rotate-12 transition-transform" />
+                                    <span className="text-2xl sm:text-4xl xl:text-5xl font-black tracking-tighter">DÉMARRER</span>
                                 </button>
                             ) : (
-                                <div className="grid grid-cols-12 gap-4 w-full max-w-3xl">
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-4 w-full max-w-3xl">
                                     {/* Problem Button */}
                                     <button
                                         onClick={() => setShowIssueModal(true)}
                                         disabled={!can('planning:report_issue')}
-                                        className="col-span-3 bg-red-50 hover:bg-red-100 text-red-600 rounded-3xl py-6 transition-all flex flex-col items-center justify-center gap-2 border-2 border-transparent hover:border-red-200"
+                                        className="sm:col-span-3 bg-red-50 hover:bg-red-100 text-red-600 rounded-3xl py-6 transition-all flex flex-col items-center justify-center gap-2 border-2 border-transparent hover:border-red-200"
                                     >
                                         <AlertTriangle className="w-8 h-8" />
                                         <span className="text-xs font-black uppercase tracking-widest">Problème</span>
@@ -378,7 +401,7 @@ export default function OperatorDashboard() {
                                         <button
                                             onClick={() => handleStart(selectedTask)}
                                             disabled={!can('planning:start')}
-                                            className="col-span-4 bg-emerald-500 hover:bg-emerald-600 text-white rounded-3xl py-6 transition-all flex flex-col items-center justify-center gap-2 shadow-lg shadow-emerald-200"
+                                            className="sm:col-span-4 bg-emerald-500 hover:bg-emerald-600 text-white rounded-3xl py-6 transition-all flex flex-col items-center justify-center gap-2 shadow-lg shadow-emerald-200"
                                         >
                                             <Clock className="w-8 h-8" />
                                             <span className="text-xs font-black uppercase tracking-widest">Reprendre</span>
@@ -387,7 +410,7 @@ export default function OperatorDashboard() {
                                         <button
                                             onClick={handlePause}
                                             disabled={!can('planning:pause')}
-                                            className="col-span-4 bg-orange-100 hover:bg-orange-200 text-orange-600 rounded-3xl py-6 transition-all flex flex-col items-center justify-center gap-2 border-2 border-transparent hover:border-orange-200"
+                                            className="sm:col-span-4 bg-orange-100 hover:bg-orange-200 text-orange-600 rounded-3xl py-6 transition-all flex flex-col items-center justify-center gap-2 border-2 border-transparent hover:border-orange-200"
                                         >
                                             <Clock className="w-8 h-8" />
                                             <span className="text-xs font-black uppercase tracking-widest">Pause</span>
@@ -399,7 +422,7 @@ export default function OperatorDashboard() {
                                         onClick={() => setShowConfirm(true)}
                                         disabled={!canFinishTask}
                                         title={!canFinishTask && isDebitStation ? "Profil non autorisé à consommer le stock au débit" : undefined}
-                                        className="col-span-5 bg-gradient-to-br from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 disabled:from-slate-300 disabled:to-slate-400 disabled:shadow-none text-white rounded-3xl py-6 transition-all flex items-center justify-center gap-4 shadow-xl shadow-blue-200 active:scale-95"
+                                        className="sm:col-span-5 bg-gradient-to-br from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 disabled:from-slate-300 disabled:to-slate-400 disabled:shadow-none text-white rounded-3xl py-6 transition-all flex items-center justify-center gap-4 shadow-xl shadow-blue-200 active:scale-95"
                                     >
                                         <CheckCircle2 className="w-10 h-10" />
                                         <span className="text-2xl font-black tracking-tighter">TERMINER</span>

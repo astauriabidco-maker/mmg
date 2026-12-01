@@ -981,7 +981,7 @@ export default function MeasureMissionPage() {
                 )}
 
                 {isNew ? (
-                    <form onSubmit={submitPlan}>
+                    <form className="mmg-measure-dossier" onSubmit={submitPlan}>
                         <section className="border-b border-slate-200 bg-white px-4 py-7 md:px-7">
                             <p className="text-[10px] font-black uppercase tracking-widest text-blue-600">Avant-vente fabrication</p>
                             <h1 className="mt-1 text-2xl font-black text-slate-950 md:text-3xl">Créer un dossier de cotes</h1>

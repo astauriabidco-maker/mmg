@@ -8,6 +8,9 @@ export default function DriverDashboard() {
     const [selectedRoute, setSelectedRoute] = useState(null);
     const [selectedNote, setSelectedNote] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
+    const [readError, setReadError] = useState('');
+    const routeButtons = useRef(new Map());
+    const routeHeading = useRef(null);
     
     // For signature modal
     const [showSignatureModal, setShowSignatureModal] = useState(false);
@@ -17,8 +20,19 @@ export default function DriverDashboard() {
         fetchRoutes();
     }, []);
 
+    useEffect(() => {
+        if (selectedRoute) routeHeading.current?.focus();
+    }, [selectedRoute?.id]);
+
+    const returnToRoutes = () => {
+        const routeId = selectedRoute.id;
+        setSelectedRoute(null);
+        requestAnimationFrame(() => routeButtons.current.get(routeId)?.focus());
+    };
+
     const fetchRoutes = async () => {
         setIsLoading(true);
+        setReadError('');
         try {
             const res = await api.get('/v2/logistics/routes');
             // Filter to show IN_TRANSIT routes primarily
@@ -26,6 +40,7 @@ export default function DriverDashboard() {
             setRoutes(activeRoutes);
         } catch (error) {
             console.error("Error fetching routes", error);
+            setReadError("Impossible de charger les tournées. Réessayez.");
         } finally {
             setIsLoading(false);
         }
@@ -66,7 +81,7 @@ export default function DriverDashboard() {
     };
 
     if (isLoading && routes.length === 0) {
-        return <div className="min-h-screen bg-slate-50 flex items-center justify-center font-bold text-slate-500">Chargement...</div>;
+        return <div role="status" className="min-h-screen bg-slate-50 flex items-center justify-center font-bold text-slate-500">Chargement des tournées...</div>;
     }
 
     return (
@@ -75,7 +90,7 @@ export default function DriverDashboard() {
             <header className="bg-slate-900 text-white p-4 shadow-lg sticky top-0 z-30">
                 <div className="flex items-center gap-3">
                     {selectedRoute ? (
-                        <button onClick={() => setSelectedRoute(null)} className="p-2 bg-slate-800 rounded-full hover:bg-slate-700">
+                        <button onClick={returnToRoutes} aria-label="Retour aux tournées" className="p-2 bg-slate-800 rounded-full hover:bg-slate-700">
                             <ArrowLeft className="w-5 h-5"/>
                         </button>
                     ) : (
@@ -84,7 +99,7 @@ export default function DriverDashboard() {
                         </div>
                     )}
                     <div>
-                        <h1 className="text-lg font-black tracking-tight">{selectedRoute ? selectedRoute.reference : "Mes Tournées"}</h1>
+                        <h1 ref={routeHeading} tabIndex={-1} className="text-lg font-black tracking-tight">{selectedRoute ? selectedRoute.reference : "Mes Tournées"}</h1>
                         <p className="text-[10px] text-blue-300 font-bold uppercase tracking-widest">
                             {selectedRoute ? `${selectedRoute.notes.filter(n => n.status === "DELIVERED").length}/${selectedRoute.notes.length} Livraisons effectuées` : "Interface Chauffeur"}
                         </p>
@@ -92,11 +107,19 @@ export default function DriverDashboard() {
                 </div>
             </header>
 
-            <main className="p-4 max-w-md mx-auto">
+            <main className="p-4 max-w-md mx-auto" aria-busy={isLoading}>
+                {readError && (
+                    <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">
+                        <p role="alert">{readError}</p>
+                        {routes.length > 0 && <p className="mt-2 text-sm">Les dernières tournées reçues restent affichées.</p>}
+                        <button type="button" onClick={fetchRoutes} className="mt-3 rounded-lg border border-red-300 bg-white px-4 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Réessayer</button>
+                    </div>
+                )}
+                {isLoading && <p role="status">Actualisation des tournées...</p>}
                 {/* 1. ROUTE LIST */}
                 {!selectedRoute && (
                     <div className="space-y-4 animate-fade-in">
-                        {routes.length === 0 ? (
+                        {routes.length === 0 && !readError ? (
                             <div className="text-center p-10 bg-white rounded-2xl shadow-sm border border-slate-200">
                                 <CheckCircle className="w-12 h-12 text-emerald-400 mx-auto mb-3" />
                                 <h3 className="font-black text-slate-800">Aucune tournée</h3>
@@ -109,10 +132,12 @@ export default function DriverDashboard() {
                                 const progress = total > 0 ? (delivered / total) * 100 : 0;
                                 
                                 return (
-                                    <div 
+                                    <button
+                                        type="button"
+                                        ref={node => { if (node) routeButtons.current.set(route.id, node); else routeButtons.current.delete(route.id); }}
                                         key={route.id} 
                                         onClick={() => setSelectedRoute(route)}
-                                        className="bg-white rounded-2xl p-5 shadow-md border-b-4 border-blue-500 cursor-pointer active:scale-95 transition-transform"
+                                        className="w-full text-left bg-white rounded-2xl p-5 shadow-md border-b-4 border-blue-500 cursor-pointer active:scale-95 transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 focus-visible:outline-offset-4"
                                     >
                                         <div className="flex justify-between items-start mb-3">
                                             <h3 className="font-black text-xl text-slate-800">{route.reference}</h3>
@@ -128,7 +153,7 @@ export default function DriverDashboard() {
                                             <div className="bg-blue-500 h-2 rounded-full" style={{ width: `${progress}%` }}></div>
                                         </div>
                                         <p className="text-xs text-right font-bold text-slate-400">{delivered} / {total} Livrés</p>
-                                    </div>
+                                    </button>
                                 )
                             })
                         )}

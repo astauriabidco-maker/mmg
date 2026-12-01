@@ -838,21 +838,19 @@ export default function CRMClientsDashboard() {
                                         Toutes les priorités <ArrowRight className="h-4 w-4" aria-hidden="true" />
                                     </button>
                                 </div>
-                                {commercialActionRows.length > 0 && (
-                                    <div role="group" aria-label="Filtrer les actions" className="mt-4 flex flex-wrap gap-2">
-                                        {HOME_ACTION_FILTERS.map(filter => (
-                                            <button
-                                                key={filter.key}
-                                                type="button"
-                                                aria-pressed={homeActionFilter === filter.key}
-                                                onClick={() => setHomeActionFilter(filter.key)}
-                                                className={`rounded-lg px-3 py-2 text-sm font-semibold ${homeActionFilter === filter.key ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
-                                            >
-                                                {filter.label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
+                                <div role="group" aria-label="Filtrer les actions" className="mt-4 flex flex-wrap gap-2">
+                                    {HOME_ACTION_FILTERS.map(filter => (
+                                        <button
+                                            key={filter.key}
+                                            type="button"
+                                            aria-pressed={homeActionFilter === filter.key}
+                                            onClick={() => setHomeActionFilter(filter.key)}
+                                            className={`rounded-lg px-3 py-2 text-sm font-semibold ${homeActionFilter === filter.key ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+                                        >
+                                            {filter.label}
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
                             {homeError && (
                                 <p role="alert" className="bg-amber-50 px-5 py-3 text-sm text-amber-900 sm:px-6">

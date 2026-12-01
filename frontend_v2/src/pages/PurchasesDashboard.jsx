@@ -5266,7 +5266,7 @@ const SupplierProfile = ({ sup, purchases, disputes = [], openPODetails, setCurr
                                     <PackageOpen className="w-16 h-16 text-slate-200 mb-4" />
                                     <h3 className="font-black text-slate-800 text-2xl mb-2">Aucune commande</h3>
                                     <p className="font-medium text-slate-500 max-w-md">Vous n'avez pas encore passé de commande auprès de ce fournisseur.</p>
-                                    <button className="mt-6 bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-xl font-black shadow-lg shadow-emerald-500/30 flex items-center gap-2 transition-all">
+                                    <button onClick={() => canOrder && openCreatePOForSupplier(sup.name)} disabled={!canOrder} className="mt-6 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-3 rounded-xl font-black shadow-lg shadow-emerald-500/30 flex items-center gap-2 transition-all">
                                         <Plus className="w-5 h-5"/> Créer un Bon de Commande
                                     </button>
                                 </div>

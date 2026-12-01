@@ -89,6 +89,7 @@ export default function ManagerDashboard() {
     const [searchParams, setSearchParams] = useSearchParams();
 
     const requestedInitialView = location.state?.view || searchParams.get('view');
+    const unavailableDestination = requestedInitialView && !canAccessManagerView(user, requestedInitialView);
     const [activeView, setActiveView] = useState(() => (
         requestedInitialView && canAccessManagerView(user, requestedInitialView)
             ? requestedInitialView
@@ -105,6 +106,10 @@ export default function ManagerDashboard() {
     const [sortConfig, setSortConfig] = useState({ key: 'id', direction: 'desc' });
     const [currentPage, setCurrentPage] = useState(1);
     const ITEMS_PER_PAGE = 10;
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [searchTerm, materialFilter, statusFilter]);
     const saleDetailSource = searchParams.get('from');
     const canAccessManagerOperations = canAccessManagerView(user, 'dashboard');
     const sidebarActiveView = activeView === 'sale-detail'
@@ -263,6 +268,13 @@ export default function ManagerDashboard() {
 
                 {/* View Container */}
                 <div className="manager-view-shell p-0 sm:p-4 xl:p-8">
+                    {unavailableDestination && (
+                        <div role="status" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                            <p className="font-semibold">{requestedInitialView === 'orders' ? 'Suivi commandes indisponible pour votre profil.' : 'Cette destination est indisponible pour votre profil.'}</p>
+                            <p className="mt-1">Choisissez un module accessible dans la navigation.</p>
+                        </div>
+                    )}
+
                     {activeView === 'atelier-production' && renderAtelierProductionView()}
                     {activeView === 'workshop-dispatch' && <WorkshopDispatchPage />}
                     {activeView === 'dashboard' && renderDashboardView()}
@@ -679,7 +691,8 @@ export default function ManagerDashboard() {
 
         // Pagination
         const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE) || 1;
-        const currentData = filtered.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
+        const page = Math.min(currentPage, totalPages);
+        const currentData = filtered.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
 
         const handleSort = (key) => {
             let direction = 'asc';
@@ -720,7 +733,7 @@ export default function ManagerDashboard() {
                 </div>
 
                 {/* FILTERS BAR */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-3">
+                <div className="mmg-order-query bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-3">
                     <div className="flex-1 min-w-[250px] relative">
                         <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                         <input
@@ -769,7 +782,7 @@ export default function ManagerDashboard() {
                         {trackingLoading ? (
                             <div className="py-20 text-center"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto"></div></div>
                         ) : (
-                        <table className="w-full text-left border-collapse">
+                        <table className="mmg-order-register w-full text-left border-collapse">
                             <thead>
                                 <tr className="bg-slate-50/50 border-b border-slate-100">
                                     <th onClick={() => handleSort('reference')} className="py-4 px-6 text-xs font-black text-slate-400 uppercase tracking-widest cursor-pointer hover:bg-slate-100/50 transition-colors">
@@ -843,22 +856,22 @@ export default function ManagerDashboard() {
                         {!trackingLoading && filtered.length > 0 && (
                             <div className="p-4 border-t border-slate-100 flex items-center justify-between bg-slate-50/30">
                                 <span className="text-xs font-medium text-slate-500">
-                                    Affichage de {(currentPage - 1) * ITEMS_PER_PAGE + 1} à {Math.min(currentPage * ITEMS_PER_PAGE, filtered.length)} sur {filtered.length} commandes
+                                    Affichage de {(page - 1) * ITEMS_PER_PAGE + 1} à {Math.min(page * ITEMS_PER_PAGE, filtered.length)} sur {filtered.length} commandes
                                 </span>
                                 <div className="flex items-center gap-1">
                                     <button 
-                                        onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                                        disabled={currentPage === 1}
+                                        onClick={() => setCurrentPage(Math.max(1, page - 1))}
+                                        disabled={page === 1}
                                         className="p-1.5 rounded-lg text-slate-500 hover:bg-white hover:shadow-sm disabled:opacity-50 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-all"
                                     >
                                         <ChevronLeft className="w-4 h-4" />
                                     </button>
                                     <span className="px-3 py-1 text-xs font-bold text-slate-700 bg-white rounded-lg shadow-sm border border-slate-200">
-                                        Page {currentPage} / {totalPages}
+                                        Page {page} / {totalPages}
                                     </span>
                                     <button 
-                                        onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                                        disabled={currentPage === totalPages}
+                                        onClick={() => setCurrentPage(Math.min(totalPages, page + 1))}
+                                        disabled={page === totalPages}
                                         className="p-1.5 rounded-lg text-slate-500 hover:bg-white hover:shadow-sm disabled:opacity-50 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-all"
                                     >
                                         <ChevronRight className="w-4 h-4" />

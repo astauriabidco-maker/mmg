@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import VisualFoundation from './components/VisualFoundation';
 import FloatingInsightAssistant from './components/FloatingInsightAssistant';
 import { getDefaultManagerView, getDefaultPathForUser, userHasAnyRole } from './utils/roleNavigation';
 
@@ -77,6 +78,7 @@ export default function App() {
         <QueryClientProvider client={queryClient}>
             <AuthProvider>
                 <BrowserRouter>
+                    <VisualFoundation />
                     <Suspense fallback={<PageLoader />}>
                         <Routes>
                             <Route path="/login" element={<Login />} />

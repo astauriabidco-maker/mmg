@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
     LayoutDashboard, Activity, ClipboardList, Settings, LogOut, X, Box, Archive,
@@ -18,6 +18,48 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
     const activePurchaseMenu = rawPurchaseMenu === 'ai' ? 'needs' : rawPurchaseMenu;
     const activeLogisticsMenu = routeParams.get('logisticsMenu') || 'ship';
     const [expandedMenus, setExpandedMenus] = useState({});
+    const panelRef = useRef(null);
+    const [mobile, setMobile] = useState(() => window.innerWidth < 1024);
+    useEffect(() => {
+        const media = window.matchMedia('(max-width: 1023px)');
+        const update = () => setMobile(media.matches);
+        media.addEventListener('change', update);
+        return () => media.removeEventListener('change', update);
+    }, []);
+    useEffect(() => {
+        if (!mobile || !isOpen) return undefined;
+        const panel = panelRef.current;
+        const trigger = document.activeElement;
+        const main = panel.parentElement.querySelector('main');
+        const previousInert = main?.inert;
+        if (main) main.inert = true;
+        const controls = () => [...panel.querySelectorAll('a[href],button:not([disabled])')]
+            .filter(element => element.getClientRects().length);
+        controls()[0]?.focus();
+        const keydown = event => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                setIsOpen(false);
+            }
+            if (event.key === 'Tab') {
+                const items = controls();
+                const index = items.indexOf(document.activeElement);
+                if (event.shiftKey && index <= 0) {
+                    event.preventDefault();
+                    items.at(-1)?.focus();
+                } else if (!event.shiftKey && (index === items.length - 1 || index < 0)) {
+                    event.preventDefault();
+                    items[0]?.focus();
+                }
+            }
+        };
+        panel.addEventListener('keydown', keydown);
+        return () => {
+            panel.removeEventListener('keydown', keydown);
+            if (main) main.inert = previousInert;
+            if (trigger?.isConnected) trigger.focus();
+        };
+    }, [mobile, isOpen, setIsOpen]);
     const canAccess = (item) => {
         if (!canAccessManagerView(user, item.id)) return false;
         if (item.anyPermission) {
@@ -146,7 +188,7 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
             )}
 
             {/* Sidebar */}
-            <aside className={`
+            <aside data-workspace-part="navigation" ref={panelRef} inert={mobile && !isOpen ? '' : undefined} aria-hidden={mobile && !isOpen ? true : undefined} role={mobile && isOpen ? 'dialog' : undefined} aria-modal={mobile && isOpen ? true : undefined} aria-label="Navigation principale" className={`
                 fixed top-0 left-0 bottom-0 w-72 bg-slate-900 border-r border-slate-800 z-50 transform transition-transform duration-300 ease-in-out
                 ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
             `}>
@@ -162,19 +204,19 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
                                 <p className="text-slate-500 text-[10px] font-bold tracking-widest uppercase mt-1">Atelier Connecté</p>
                             </div>
                         </div>
-                        <button onClick={() => setIsOpen(false)} className="lg:hidden text-slate-400 p-2 hover:bg-slate-800 rounded-lg">
+                        <button aria-label="Fermer la navigation" onClick={() => setIsOpen(false)} className="lg:hidden text-slate-400 p-2 hover:bg-slate-800 rounded-lg">
                             <X className="w-6 h-6" />
                         </button>
                     </div>
 
                     {/* Navigation */}
-                    <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-6">
+                    <div className="mmg-navigation-tree flex-1 overflow-y-auto overflow-x-hidden px-4 py-6">
                         {menuCategories.map((category, catIndex) => (
                             <div key={catIndex} className="mb-8">
-                                <h3 className="px-4 text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">
+                                <h3 className="mmg-navigation-group px-4 text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">
                                     {category.title}
                                 </h3>
-                                <nav className="space-y-1">
+                                <nav aria-label={category.title} className="space-y-1">
                                     {category.items.filter(canAccess).map((item) => {
                                         const hasSubItems = item.subItems?.some(canAccessSubItem);
                                         const isSubViewSelected = hasSubItems && item.subItems.some(subItem => {
@@ -185,7 +227,7 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
                                         });
                                         const isSelected = activeView === item.id || isSubViewSelected || item.matchViews?.includes(activeView);
                                         const isExpanded = ['purchases', 'logistics'].includes(item.id)
-                                            ? expandedMenus[item.id] !== false && isSelected
+                                            ? (expandedMenus[item.id] ?? isSelected)
                                             : Boolean(expandedMenus[item.id]);
                                         const content = (
                                             <>
@@ -237,16 +279,18 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
                                                             onClick={(event) => {
                                                                 event.preventDefault();
                                                                 event.stopPropagation();
-                                                                setExpandedMenus(prev => ({ ...prev, [item.id]: !prev[item.id] }));
+                                                                setExpandedMenus(prev => ({ ...prev, [item.id]: !isExpanded }));
                                                             }}
                                                             className={`mr-2 rounded-lg p-1.5 transition-colors ${isSelected ? 'text-white/80 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-slate-700 hover:text-slate-200'}`}
+                                                            aria-expanded={isExpanded}
+                                                            aria-controls={"nav-group-" + item.id}
                                                             aria-label={isExpanded ? `Replier ${item.label}` : `Déplier ${item.label}`}
                                                         >
                                                             <ChevronDown className={`h-4 w-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                                                         </button>
                                                     </div>
-                                                    {isExpanded && isSelected && (
-                                                        <div className="mt-2 ml-4 max-h-[42vh] space-y-1 overflow-y-auto border-l border-slate-700/70 pl-3 pr-1">
+                                                    {isExpanded && (
+                                                        <div id={"nav-group-" + item.id} className="mt-2 ml-4 max-h-[42vh] space-y-1 overflow-y-auto border-l border-slate-700/70 pl-3 pr-1">
                                                             {item.subItems.filter(canAccessSubItem).map((subItem) => {
                                                                 const SubIcon = subItem.icon;
                                                                 const targetView = ['stock', 'purchases', 'logistics'].includes(item.id) ? item.id : (subItem.view || subItem.id);

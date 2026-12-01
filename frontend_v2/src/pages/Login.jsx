@@ -1,12 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { Lock, Delete, MailCheck } from 'lucide-react';
+import { Lock, Delete } from 'lucide-react';
 import api from '../services/api';
 import { getDefaultPathForUser } from '../utils/roleNavigation';
 
+import Button from '../components/ui/Button';
+import IconButton from '../components/ui/IconButton';
+import Input from '../components/ui/Input';
+import FormField from '../components/ui/FormField';
+import Alert from '../components/ui/Alert';
+
 export default function Login() {
     const [pin, setPin] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const submissionPending = useRef(false);
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [isKioskMode, setIsKioskMode] = useState(true);
@@ -44,6 +52,7 @@ export default function Login() {
 
     const handleSubmit = async (e) => {
         if (e) e.preventDefault();
+        if (submissionPending.current) return;
 
         const loginUsername = username.trim();
         if (!loginUsername) return;
@@ -51,153 +60,89 @@ export default function Login() {
         const loginPassword = isKioskMode ? pin : password;
         if (!loginPassword) return;
 
-        const loggedInUser = await login(loginUsername, loginPassword);
-        if (loggedInUser) {
-            navigate(getDefaultPathForUser(loggedInUser));
-        } else {
-            setError('Identifiants incorrects');
-            setPin('');
-            setPassword('');
+        submissionPending.current = true;
+        setSubmitting(true);
+        setError('');
+        try {
+            const loggedInUser = await login(loginUsername, loginPassword);
+            if (loggedInUser) {
+                navigate(getDefaultPathForUser(loggedInUser));
+            } else {
+                setError('Identifiants incorrects');
+                setPin('');
+                setPassword('');
+            }
+        } finally {
+            submissionPending.current = false;
+            setSubmitting(false);
         }
     };
 
     return (
-        <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
-            <div className="bg-slate-800 p-8 rounded-2xl shadow-2xl w-full max-w-md border border-slate-700">
-                <div className="text-center mb-8">
-                    <div className="w-16 h-16 bg-blue-600 rounded-full flex items-center justify-center mx-auto mb-4 shadow-lg shadow-blue-600/20">
-                        <Lock className="text-white w-8 h-8" />
-                    </div>
-                    <h1 className="text-2xl font-bold text-white mb-2">MMG Industrie</h1>
-                    <p className="text-slate-400">
-                        {isKioskMode ? "Atelier: Entrez votre code PIN" : "Bureau: Connectez-vous"}
-                    </p>
-                </div>
-                
-                <div className="flex bg-slate-700 p-1 rounded-xl mb-8">
-                    <button 
-                        onClick={() => { setIsKioskMode(true); setError(''); }}
-                        className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${isKioskMode ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-400 hover:text-white'}`}
-                    >
+        <main className="min-h-screen flex items-center justify-center p-4">
+            <section className="w-full max-w-md rounded-xl border p-5 sm:p-8 bg-white" aria-labelledby="login-title">
+                <header className="mb-6">
+                    <Lock aria-hidden="true" className="w-8 h-8 mb-3" />
+                    <h1 id="login-title" className="text-2xl font-bold">MMG Industrie</h1>
+                    <p className="mt-2">{isKioskMode ? "Atelier: Entrez votre code PIN" : "Bureau: Connectez-vous"}</p>
+                </header>
+
+                <div className="flex gap-2 mb-6" aria-label="Mode de connexion">
+                    <Button disabled={submitting} variant={isKioskMode ? 'primary' : 'secondary'} aria-pressed={isKioskMode}
+                        onClick={() => { setIsKioskMode(true); setError(''); }} className="flex-1">
                         Atelier (PIN)
-                    </button>
-                    <button 
-                        onClick={() => { setIsKioskMode(false); setError(''); }}
-                        className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${!isKioskMode ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-400 hover:text-white'}`}
-                    >
+                    </Button>
+                    <Button disabled={submitting} variant={!isKioskMode ? 'primary' : 'secondary'} aria-pressed={!isKioskMode}
+                        onClick={() => { setIsKioskMode(false); setError(''); }} className="flex-1">
                         Bureau (Login)
-                    </button>
+                    </Button>
                 </div>
 
-                {error && (
-                    <div className="text-red-500 text-center mb-4 font-bold animate-pulse">
-                        {error}
-                    </div>
-                )}
-
-                {inviteNotice && !error && (
-                    <div className="mb-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-emerald-100 text-sm font-semibold flex items-start gap-3">
-                        <MailCheck className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
-                        <span>{inviteNotice}</span>
-                    </div>
-                )}
+                {error && <Alert tone="error" description={error} className="mb-4" />}
+                {inviteNotice && !error && <Alert tone="info" description={inviteNotice} className="mb-4" />}
 
                 {isKioskMode ? (
                     <>
-                        <div className="mb-6">
-                            <label className="block text-slate-400 text-sm font-bold mb-2">Identifiant</label>
-                            <input
-                                type="text"
-                                value={username}
-                                onChange={(e) => { setUsername(e.target.value); setError(''); }}
-                                className="w-full bg-slate-700 border border-slate-600 text-white rounded-xl p-4 outline-none focus:border-blue-500 transition-colors"
-                                placeholder="ex: op_debit"
-                            />
-                        </div>
-
-                        <div className="flex justify-center gap-4 mb-8">
-                            {[0, 1, 2, 3].map((i) => (
-                                <div
-                                    key={i}
-                                    className={`w-4 h-4 rounded-full transition-all duration-300 ${i < pin.length ? 'bg-blue-500 scale-125' : 'bg-slate-600'}`}
-                                />
+                        <FormField controlId="login-pin-user" label="Identifiant" className="mb-6">
+                            <Input disabled={submitting} type="text" name="username" autoComplete="username" value={username}
+                                onChange={event => { setUsername(event.target.value); setError(''); }}
+                                placeholder="ex: op_debit" />
+                        </FormField>
+                        <div className="flex justify-center gap-4 mb-6" role="status" aria-label={`${pin.length} chiffres saisis sur 4`}>
+                            {[0, 1, 2, 3].map(index => (
+                                <span key={index} aria-hidden="true" className={`w-4 h-4 rounded-full border ${index < pin.length ? 'bg-slate-800' : 'bg-slate-200'}`} />
                             ))}
                         </div>
-
-                        <div className="grid grid-cols-3 gap-4 mb-6">
-                            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
-                        <button
-                            key={num}
-                            onClick={() => handleNum(num)}
-                            className="bg-slate-700 hover:bg-slate-600 text-white text-2xl font-bold py-6 rounded-xl transition-all active:scale-95 shadow-lg border border-slate-600"
-                        >
-                            {num}
-                        </button>
-                    ))}
-                    <div className="col-start-2">
-                        <button
-                            onClick={() => handleNum(0)}
-                            className="w-full bg-slate-700 hover:bg-slate-600 text-white text-2xl font-bold py-6 rounded-xl transition-all active:scale-95 shadow-lg border border-slate-600"
-                        >
-                            0
-                        </button>
+                        <div className="grid grid-cols-3 gap-3 mb-6">
+                            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(number => (
+                                <Button key={number} disabled={submitting} variant="secondary" onClick={() => handleNum(number)} className="text-xl">
+                                    {number}
+                                </Button>
+                            ))}
+                            <Button disabled={submitting} variant="secondary" onClick={() => handleNum(0)} className="col-start-2 text-xl">0</Button>
+                            <IconButton disabled={submitting} variant="secondary" label="Effacer le dernier chiffre"
+                                icon={<Delete />} onClick={handleDelete} className="col-start-3 w-full" />
                         </div>
-                        <div className="col-start-3">
-                            <button
-                                onClick={handleDelete}
-                                className="w-full bg-slate-700 hover:bg-slate-600 text-red-400 text-2xl font-bold py-6 rounded-xl transition-all active:scale-95 shadow-lg border border-slate-600 flex items-center justify-center"
-                            >
-                                <Delete className="w-8 h-8" />
-                            </button>
-                        </div>
-                    </div>
-
-                    <button
-                        onClick={() => handleSubmit()}
-                        disabled={pin.length !== 4 || !username.trim()}
-                        className={`w-full py-4 rounded-xl text-lg font-bold transition-all ${pin.length === 4 && username.trim()
-                            ? 'bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/30 active:scale-95'
-                            : 'bg-slate-700 text-slate-500 cursor-not-allowed'
-                            }`}
-                    >
-                        CONNEXION
-                    </button>
-                </>
+                        <Button busy={submitting} onClick={() => handleSubmit()} disabled={pin.length !== 4 || !username.trim()} className="w-full">
+                            CONNEXION
+                        </Button>
+                    </>
                 ) : (
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div>
-                        <label className="block text-slate-400 text-sm font-bold mb-2">Nom d'utilisateur</label>
-                        <input 
-                            type="text" 
-                            value={username}
-                            onChange={(e) => setUsername(e.target.value)}
-                            className="w-full bg-slate-700 border border-slate-600 text-white rounded-xl p-4 outline-none focus:border-blue-500 transition-colors"
-                            placeholder="ex: admin"
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-slate-400 text-sm font-bold mb-2">Mot de passe</label>
-                        <input 
-                            type="password" 
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            className="w-full bg-slate-700 border border-slate-600 text-white rounded-xl p-4 outline-none focus:border-blue-500 transition-colors"
-                            placeholder="••••••••"
-                        />
-                    </div>
-                    <button
-                        type="submit"
-                        disabled={!username || !password}
-                        className={`w-full py-4 mt-4 rounded-xl text-lg font-bold transition-all ${username && password
-                            ? 'bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/30 active:scale-95'
-                            : 'bg-slate-700 text-slate-500 cursor-not-allowed'
-                            }`}
-                    >
-                        SE CONNECTER
-                    </button>
-                </form>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <FormField controlId="login-user" label="Nom d'utilisateur">
+                            <Input disabled={submitting} type="text" name="username" autoComplete="username" value={username}
+                                onChange={event => setUsername(event.target.value)} placeholder="ex: admin" />
+                        </FormField>
+                        <FormField controlId="login-password" label="Mot de passe">
+                            <Input disabled={submitting} type="password" name="password" autoComplete="current-password" value={password}
+                                onChange={event => setPassword(event.target.value)} placeholder="••••••••" />
+                        </FormField>
+                        <Button busy={submitting} type="submit" disabled={!username || !password} className="w-full">
+                            SE CONNECTER
+                        </Button>
+                    </form>
                 )}
-            </div>
-        </div>
+            </section>
+        </main>
     );
 }

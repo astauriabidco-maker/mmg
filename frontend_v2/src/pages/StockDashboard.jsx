@@ -244,16 +244,16 @@ export default function StockDashboard({ surface = 'management' }) {
     const [locationDetailReturnMenu, setLocationDetailReturnMenu] = useState(null);
     const [supplierFixContext, setSupplierFixContext] = useState(null);
     const navigateStockMenu = (menu) => {
-        if (isDashboardSurface || location.pathname !== '/manager' || !STOCK_SIDEBAR_MENUS.includes(menu)) {
+        if (isDashboardSurface || !['/manager', '/stock'].includes(location.pathname) || !STOCK_SIDEBAR_MENUS.includes(menu)) {
             setCurrentMenu(menu);
             return;
         }
         const params = new URLSearchParams(location.search);
-        params.set('view', 'stock');
+        if (location.pathname === '/manager') params.set('view', 'stock');
         params.set('stockMenu', menu);
         const nextSearch = params.toString();
         if (`?${nextSearch}` !== location.search) {
-            navigate(`/manager?${nextSearch}`);
+            navigate(`${location.pathname}?${nextSearch}`);
         }
         setCurrentMenu(menu);
     };

@@ -2,6 +2,8 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import './index.css'
+import './styles/eplus.css'
+import './components/ui/primitives.css'
 import { registerServiceWorker } from './registerServiceWorker'
 
 ReactDOM.createRoot(document.getElementById('root')).render(

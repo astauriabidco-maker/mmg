@@ -1,16 +1,23 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
-import { Upload, FileText, CheckCircle, AlertCircle, ArrowLeft } from 'lucide-react';
+import { Upload, ArrowLeft } from 'lucide-react';
+
+import Button from '../components/ui/Button';
+import Alert from '../components/ui/Alert';
+import FileUpload from '../components/ui/FileUpload';
 
 export default function ManualUpload() {
     const navigate = useNavigate();
+    const fileInput = useRef(null);
     const [file, setFile] = useState(null);
     const [status, setStatus] = useState('idle'); // idle, uploading, success, error
     const [message, setMessage] = useState('');
 
     const handleFileChange = (e) => {
+        if (!e.target.files[0]) return;
         setFile(e.target.files[0]);
+        setMessage("Fichier sélectionné : " + e.target.files[0].name);
         setStatus('idle');
     };
 
@@ -22,14 +29,15 @@ export default function ManualUpload() {
         formData.append('file', file);
 
         try {
-            const response = await api.post('/v2/ingest/upload', formData, {
+            await api.post('/v2/ingest/upload', formData, {
                 headers: {
                     'Content-Type': 'multipart/form-data',
                 },
             });
             setStatus('success');
-            setMessage(response.data.message || 'Fichier déposé avec succès.');
+            setMessage('Fichier reçu par le serveur. Le résultat du traitement reste à vérifier.');
             setFile(null);
+            if (fileInput.current) fileInput.current.value = '';
         } catch (e) {
             console.error(e);
             setStatus('error');
@@ -38,91 +46,45 @@ export default function ManualUpload() {
     };
 
     return (
-        <div className="min-h-screen bg-slate-50 p-8 font-sans">
+        <main className="min-h-screen p-3 sm:p-8">
             <div className="max-w-2xl mx-auto">
-                <button
-                    onClick={() => navigate('/manager')}
-                    className="flex items-center gap-2 text-slate-500 hover:text-slate-800 transition-colors mb-8 group"
-                >
-                    <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
+                <Button variant="secondary" onClick={() => navigate('/manager')} className="mb-6">
+                    <ArrowLeft aria-hidden="true" className="w-5 h-5" />
                     Retour au Dashboard
-                </button>
-
-                <div className="bg-white p-10 rounded-3xl shadow-xl border border-slate-100">
-                    <div className="text-center mb-10">
-                        <div className="w-20 h-20 bg-blue-100 rounded-2xl flex items-center justify-center mx-auto mb-6">
-                            <Upload className="text-blue-600 w-10 h-10" />
-                        </div>
-                        <h1 className="text-3xl font-black text-slate-900 tracking-tight">Dépôt de Commande</h1>
-                        <p className="text-slate-500 mt-2">Uploadez vos fichiers PDF ou TXT pour traitement OCR</p>
-                    </div>
-
-                    <div className="space-y-6">
-                        <div
-                            className={`border-4 border-dashed rounded-3xl p-12 text-center transition-all ${file ? 'border-green-200 bg-green-50' : 'border-slate-100 hover:border-blue-200 hover:bg-blue-50'
-                                }`}
-                        >
-                            <input
-                                type="file"
-                                id="file-upload"
-                                className="hidden"
-                                accept=".pdf,.txt"
-                                onChange={handleFileChange}
-                            />
-                            <label htmlFor="file-upload" className="cursor-pointer block">
-                                {file ? (
-                                    <div className="flex flex-col items-center">
-                                        <FileText className="w-16 h-16 text-green-500 mb-4" />
-                                        <p className="text-green-700 font-bold text-lg">{file.name}</p>
-                                        <p className="text-green-600/60 text-sm">Prêt pour l'envoi</p>
-                                    </div>
-                                ) : (
-                                    <div className="flex flex-col items-center">
-                                        <Upload className="w-16 h-16 text-slate-300 mb-4" />
-                                        <p className="text-slate-600 font-bold text-lg">Cliquez pour choisir un fichier</p>
-                                        <p className="text-slate-400 text-sm">PDF ou TXT uniquement</p>
-                                    </div>
-                                )}
-                            </label>
-                        </div>
-
-                        {status === 'success' && (
-                            <div className="bg-green-100 text-green-700 p-4 rounded-xl flex items-center gap-3 animate-fade-in">
-                                <CheckCircle className="w-6 h-6 shrink-0" />
-                                <p className="font-semibold">{message}</p>
-                            </div>
-                        )}
-
-                        {status === 'error' && (
-                            <div className="bg-red-100 text-red-700 p-4 rounded-xl flex items-center gap-3 animate-fade-in">
-                                <AlertCircle className="w-6 h-6 shrink-0" />
-                                <p className="font-semibold">{message}</p>
-                            </div>
-                        )}
-
-                        <button
-                            onClick={handleUpload}
-                            disabled={!file || status === 'uploading'}
-                            className={`w-full py-5 rounded-2xl text-xl font-black transition-all shadow-lg ${!file || status === 'uploading'
-                                    ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                                    : 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-500/30 active:scale-[0.98]'
-                                }`}
-                        >
+                </Button>
+                <section className="bg-white border rounded-xl p-4 sm:p-8" aria-labelledby="upload-title">
+                    <header className="mb-6">
+                        <Upload aria-hidden="true" className="w-9 h-9 mb-3" />
+                        <h1 id="upload-title" className="text-2xl font-bold">Dépôt de Commande</h1>
+                        <p className="mt-2">Déposez un fichier PDF ou TXT pour réception et traitement.</p>
+                    </header>
+                    <div className="space-y-5">
+                        <FileUpload
+                            id="file-upload"
+                            ref={fileInput}
+                            label="Choisir un fichier PDF ou TXT"
+                            accept=".pdf,.txt"
+                            files={file ? [file] : []}
+                            onSelect={handleFileChange}
+                            disabled={status === 'uploading'}
+                            description={file ? "Prêt pour l'envoi" : "PDF ou TXT uniquement"}
+                        />
+                        {status === 'uploading' && <Alert description="Envoi en cours…" />}
+                        {status === 'success' && <Alert tone="success" description={message} />}
+                        {status === 'error' && <Alert tone="error" description={message} />}
+                        <Button onClick={handleUpload} disabled={!file} busy={status === 'uploading'} className="w-full">
                             {status === 'uploading' ? 'ENVOI EN COURS...' : 'DÉPOSER LA COMMANDE'}
-                        </button>
+                        </Button>
                     </div>
-                </div>
-
-                <div className="mt-10 bg-amber-50 border border-amber-100 p-6 rounded-2xl flex gap-4">
-                    <AlertCircle className="text-amber-500 w-6 h-6 shrink-0" />
-                    <div>
-                        <p className="text-amber-800 font-bold mb-1">Note pour les commerciaux</p>
-                        <p className="text-amber-700 text-sm leading-relaxed">
-                            Une fois le fichier déposé, l'OCR traitera les données sous 10 secondes. La commande apparaîtra ensuite automatiquement dans le planning de production.
-                        </p>
-                    </div>
-                </div>
+                </section>
+                <Alert
+                    tone="info"
+                    title="Note pour les commerciaux"
+                    description="Le reçu confirme la réception du fichier. Vérifiez le résultat du traitement avant de considérer la commande disponible dans le planning de production."
+                    announcement={false}
+                    className="mt-6"
+                />
             </div>
-        </div>
+        </main>
     );
 }

@@ -32,6 +32,7 @@ const MMGDossiers = ({ isEmbedded = false }) => {
     const [dossiers, setDossiers] = useState([]);
     const [clients, setClients] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [readError, setReadError] = useState('');
     const [selectedDossier, setSelectedDossier] = useState(null);
     const [importingId, setImportingId] = useState(null);
     const [activeTab, setActiveTab] = useState('tech'); // tech, sales, media
@@ -119,11 +120,14 @@ const MMGDossiers = ({ isEmbedded = false }) => {
     };
 
     const fetchDossiers = async () => {
+        setLoading(true);
+        setReadError('');
         try {
             const res = await api.get('/v2/mmg/');
             setDossiers(res.data);
         } catch (err) {
             console.error("Error fetching dossiers", err);
+            setReadError("Impossible de charger les dossiers techniques. Réessayez.");
         } finally {
             setLoading(false);
         }
@@ -337,9 +341,9 @@ const MMGDossiers = ({ isEmbedded = false }) => {
         }
     };
 
-    if (loading) return (
+    if (loading && dossiers.length === 0) return (
         <div className="flex items-center justify-center min-h-screen bg-slate-50">
-            <Loader2 className="w-12 h-12 text-blue-500 animate-spin" />
+            <div role="status"><Loader2 aria-hidden="true" className="w-12 h-12 text-blue-500 animate-spin" /><span className="sr-only">Chargement des dossiers techniques...</span></div>
         </div>
     );
 
@@ -400,7 +404,15 @@ const MMGDossiers = ({ isEmbedded = false }) => {
                             </button>
                         </div>
                     )}
-                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                    {readError && (
+                        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">
+                            <p role="alert">{readError}</p>
+                            {dossiers.length > 0 && <p className="mt-2 text-sm">Les derniers dossiers reçus restent affichés.</p>}
+                            <button type="button" onClick={fetchDossiers} className="mt-3 rounded-lg border border-red-300 bg-white px-4 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Réessayer</button>
+                        </div>
+                    )}
+                    {loading && <p role="status">Actualisation des dossiers techniques...</p>}
+                    <div aria-busy={loading} className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
                     <table className="w-full text-left border-collapse">
                         <thead>
                             <tr className="text-slate-400 text-xs font-bold uppercase tracking-wider border-b border-slate-50 bg-slate-50/50">
@@ -459,7 +471,7 @@ const MMGDossiers = ({ isEmbedded = false }) => {
                             ))}
                         </tbody>
                     </table>
-                    {dossiers.length === 0 && (
+                    {dossiers.length === 0 && !readError && !loading && (
                         <div className="py-20 text-center flex flex-col items-center gap-4">
                             <div className="p-4 bg-slate-50 rounded-full">
                                 <FileText className="w-12 h-12 text-slate-300" />
