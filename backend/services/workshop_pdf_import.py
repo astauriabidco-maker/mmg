@@ -6,6 +6,7 @@ Page numbers in the public contract are one-based. Crop indexes are zero-based.
 from __future__ import annotations
 
 import errno
+import fcntl
 from functools import lru_cache
 import hashlib
 import hmac
@@ -266,6 +267,90 @@ def _explicit_opening(section):
     return None
 
 
+
+def _croquis_positions(doc, default_material):
+    """Read explicit, spatially separate PROGES drawing cells, never price rows.
+
+    Commercial rows enrich a cell only on a unique quantity/dimension match.
+    Drawings retain their own repere, regardless of commercial ordering.
+    """
+    commercial = []
+    for page in doc:
+        text = _fold(page.get_text())
+        if "designation" not in text or "p.u." not in text:
+            continue
+        for block in page.get_text("blocks"):
+            lines = [line.strip() for line in block[4].splitlines() if line.strip()]
+            if len(lines) < 6 or not all(re.fullmatch(r"[\d .,]+", line) for line in lines[:5]):
+                continue
+            values = [_number(line.replace(" ", "")) for line in lines[:5]]
+            q, w, h = values[:3]
+            if q > 0 and q.is_integer() and w > 0 and h > 0:
+                commercial.append((int(q), w, h, "\n".join(lines[5:])))
+    positions, crops, seen, diagnostics = [], [], {}, []
+    for page_index, page in enumerate(doc):
+        if not re.search(r"edition du croquis des chassis\s*:", _fold(page.get_text())):
+            continue
+        headers = []
+        for block in page.get_text("dict")["blocks"]:
+            for line in block.get("lines", []):
+                text = "".join(span["text"] for span in line["spans"]).strip()
+                match = re.fullmatch(r"Rep[eè]re\s*:\s*([\w./-]+)", text, re.I)
+                if match:
+                    headers.append((fitz.Rect(line["bbox"]), match.group(1)))
+        headers.sort(key=lambda item: (item[0].y0, item[0].x0))
+        footer = min((b[1] for b in page.get_text("blocks") if b[1] > page.rect.height * .8
+                      and re.search(r"(?i)page\s*n[°ºo]", b[4])), default=page.rect.height)
+        for header, reference in headers:
+            right = min((other.x0 - 4 for other, _ in headers if other.x0 > header.x0 + 30), default=page.rect.x1)
+            bottom = min((other.y0 - 4 for other, _ in headers if abs(other.x0 - header.x0) < 30
+                          and other.y0 > header.y0 + 10), default=footer - 4)
+            region = fitz.Rect(max(0, header.x0 - 4), header.y0 - 1, right, bottom)
+            section = page.get_text(clip=region).strip()
+            count = re.search(r"Quantit[eé]\s*:\s*(" + _NUMBER + r")\b", section, re.I)
+            width, height = _dimensions(section)
+            if not count or width is None or height is None:
+                diagnostics.append(f"Repère {reference} page {page_index + 1} non importé : quantité ou dimensions absentes.")
+                continue
+            quantity = _number(count.group(1))
+            if not quantity.is_integer() or quantity <= 0 or width <= 0 or height <= 0:
+                diagnostics.append(f"Repère {reference} page {page_index + 1} non importé : quantité ou dimensions invalides.")
+                continue
+            quantity = int(quantity)
+            matches = [row[3] for row in commercial if row[:3] == (quantity, width, height)]
+            warnings = ["Devis et croquis : contrôle bureau requis avant fabrication."]
+            description = section
+            color, system = None, None
+            if len(matches) == 1:
+                description += "\n\nDescriptif du devis (correspondance unique quantité/dimensions) :\n" + matches[0]
+                color = _field(matches[0], r"finition|couleur|coloris")
+                system_match = re.search(r"(?im)^((?:KOMMERLING|VEKA|SALAMANDER)\b[^\n]*)", matches[0])
+                system = system_match.group(1) if system_match else _field(matches[0], r"syst[eè]me|gamme")
+            else:
+                warnings.append("Descriptif commercial non associé sans ambiguïté : vérifier manuellement le devis.")
+            material = _material(description) or default_material
+            if not material:
+                warnings.append("Matériau non identifié : à renseigner avant validation.")
+            position = {"reference": reference, "description": description[:4000], "position_type": "FABRICATION",
+                        "quantity": quantity, "width": width, "height": height, "material": material,
+                        "color": color, "system_type": system, "visual_url": None,
+                        "source_page": page_index + 1, "notes": None, "warnings": warnings}
+            key = _fold(reference)
+            if key in seen:
+                old = positions[seen[key]]
+                if any(old[k] != position[k] for k in ("quantity", "width", "height")):
+                    old["warnings"].append("Repère répété avec valeurs différentes : vérifier le croquis.")
+                continue
+            if len(positions) >= MAX_POSITIONS:
+                raise ValueError(f"Maximum {MAX_POSITIONS} positions par import.")
+            seen[key] = len(positions)
+            positions.append(position)
+            safe = not re.search(r"\b(?:client|iban|rib|devis)\b|@|€", _fold(section))
+            crops.append({"page": page_index, "rect": list(region), "technical":
+                          {"page": page_index, "rect": list(region), "format": "croquis-proges"} if safe else None})
+    return positions, crops, diagnostics
+
+
 def parse_workshop_pdf(content: bytes) -> dict:
     """Return editable contract fields and internal crop regions from PDF bytes.
 
@@ -295,6 +380,9 @@ def parse_workshop_pdf(content: bytes) -> dict:
         reference = reference_match.group(1) if reference_match else ""
         client_match = re.search(r"(?im)^[ \t]*(?:Client[ \t]+)?Nom du client[ \t]*:[ \t]*(?:\n[ \t]*)?([^\n]+)", all_text)
         client = client_match.group(1).strip() if client_match else (_field(all_text, r"client|nom d'affaire|[ée]tablissement") or "")
+        if not client:
+            company = re.search(r"(?im)^[ \t]*(?:Société|Societe)[ \t]+([^\n]+)$", doc[0].get_text())
+            client = company.group(0).strip() if company else ""
         if _bank_line(client):
             client = ""
         default_material = _material(all_text)
@@ -373,6 +461,9 @@ def parse_workshop_pdf(content: bytes) -> dict:
                 top = next((y for offset, y in reversed(offsets) if offset <= start), 0)
                 bottom = next((y for offset, y in offsets if offset >= stop), doc[page_index].rect.height)
                 crops.append({"page": page_index, "rect": [0, max(0, top - 4), doc[page_index].rect.width, min(doc[page_index].rect.height, bottom - 2)]})
+        if not positions:
+            positions, crops, croquis_warnings = _croquis_positions(doc, default_material)
+            warnings.extend(croquis_warnings)
         annexes = set()
         for page_index, (text, offsets) in enumerate(pages):
             annex_ref = _annex_reference(text)
@@ -401,6 +492,8 @@ def parse_workshop_pdf(content: bytes) -> dict:
             bottom = next((y for offset, y in offsets if footer and offset >= footer.start()), page.rect.height)
             crops[index] = {"page": page_index, "rect": [0, max(0, top - 4), page.rect.width, bottom - 2]}
         for position, crop in zip(positions, crops):
+            if crop.get("technical"):
+                continue
             if position["position_type"] != "ACCESSORY" and not crop.get("ambiguous_annex"):
                 annex = crop["page"] + 1 != position["source_page"]
                 crop["technical"] = _technical_crop(doc[crop["page"]], crop, annex=annex, material=position["material"])
@@ -455,11 +548,28 @@ def _signature(value):
 def create_preview(content: bytes, owner: str) -> dict:
     """Persist a new immutable source/manifest; return only the public preview."""
     parsed = parse_workshop_pdf(content)
-    source_id = hashlib.sha256(content).hexdigest()
     root = _storage_root()
+    # Directory flock serializes publishers without creating persistent lock files.
+    descriptor = os.open(root, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        return _publish_preview(content, owner, parsed, root)
+    finally:
+        os.close(descriptor)
+
+
+def _publish_preview(content, owner, parsed, root):
+    source_id = hashlib.sha256(content).hexdigest()
     destination = root / source_id
+    refresh_empty = False
     if destination.exists() or destination.is_symlink():
-        return resolve_preview(source_id)["preview"]
+        existing = resolve_preview(source_id)
+        # An empty preview cannot bind a confirmed dossier (confirmed_payload).
+        # Preserve populated manifests and every original PDF byte indefinitely.
+        if existing["preview"]["positions"] or not parsed["positions"]:
+            return existing["preview"]
+        refresh_empty = True
+        owner = existing["owner"]
     # Publish only a complete source and signed manifest. A rendering failure
     # must not leave an incomplete permanent folder blocking the next import.
     with tempfile.TemporaryDirectory(prefix=".pending-", dir=root) as temporary:
@@ -491,6 +601,24 @@ def create_preview(content: bytes, owner: str) -> dict:
         with (folder / "manifest.json").open("xb") as stream:
             os.chmod(folder / "manifest.json", 0o600)
             stream.write(_canonical(envelope))
+        if refresh_empty:
+            old_manifest = (destination / "manifest.json").read_bytes()
+            backup = root / (".empty-preview-" + source_id + "-" + hashlib.sha256(old_manifest).hexdigest() + ".json")
+            if not backup.exists():
+                with backup.open("xb") as stream:
+                    os.chmod(backup, 0o600)
+                    stream.write(old_manifest)
+            # Publish assets first and the signed manifest last. Existing readers
+            # see the complete empty or populated preview, never a partial one.
+            for name in assets:
+                if name == "source.pdf":
+                    continue
+                target = destination / name
+                if target.is_symlink() or (target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() != assets[name]):
+                    raise HTTPException(409, "Visuel d'import existant incompatible.")
+                os.replace(folder / name, target)
+            os.replace(folder / "manifest.json", destination / "manifest.json")
+            return parsed
         try:
             folder.rename(destination)
         except OSError as exc:
