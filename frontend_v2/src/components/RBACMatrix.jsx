@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, ShieldAlert, Check, Plus, Trash2, X, Users, Eye, Settings2, Mail, KeyRound } from 'lucide-react';
 import api from '../services/api';
+import UserPinDialog from './UserPinDialog';
 import { useAuth } from '../context/AuthContext';
 import { userHasAnyRole } from '../utils/roleNavigation';
 
@@ -90,6 +91,9 @@ const MODULE_PURPOSES = {
 
 export default function RBACMatrix() {
     const { user } = useAuth();
+    const [pinUser, setPinUser] = useState(null);
+    const [pinNotice, setPinNotice] = useState('');
+    const canEditPin = userHasAnyRole(user, ['ADMIN', 'MANAGER']);
     const canManagePermissions = userHasAnyRole(user, ['ADMIN', 'SUPER_ADMIN']);
     const [roles, setRoles] = useState([]);
     const [permissions, setPermissions] = useState([]);
@@ -341,6 +345,10 @@ export default function RBACMatrix() {
 
     return (
         <div className="min-w-0 space-y-5 font-sans">
+            {pinNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 font-semibold text-emerald-800">{pinNotice}</p>}
+            {pinUser && <UserPinDialog key={pinUser.id} user={pinUser} onClose={() => setPinUser(null)}
+                onSaved={() => { setPinNotice('PIN modifié pour ' + pinUser.username + '.'); setPinUser(null); }} />}
+
             <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
                 <div className="flex flex-col gap-4 border-b border-slate-100 p-4 sm:p-5 2xl:flex-row 2xl:items-center 2xl:justify-between">
                     <div>
@@ -675,6 +683,12 @@ export default function RBACMatrix() {
                                                 }`}>
                                                     {existingUser.invitation_status || 'ACTIVE'}
                                                 </span>
+                                                {canEditPin && ['OPERATOR', 'DEBIT_OPERATOR', 'QUALITY_CONTROLLER', 'WORKSHOP_LEAD', 'MAGASINIER'].includes(existingUser.role) && (
+                                                    <button type="button" onClick={() => { setPinNotice(''); setPinUser(existingUser); }}
+                                                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                                                        Modifier le PIN
+                                                    </button>
+                                                )}
                                                 {existingUser.email && (
                                                     <button
                                                         type="button"
