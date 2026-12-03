@@ -191,8 +191,8 @@ async def mutate(db, call):
 
 
 @router.get("/orders")
-def orders(db: Session = Depends(get_db), current_user: dict = Depends(view)):
-    return service.list_orders(db, current_user)
+def orders(bureau: bool = False, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.list_orders(db, current_user, bureau=bureau)
 
 
 @router.get("/orders/{order_id}")

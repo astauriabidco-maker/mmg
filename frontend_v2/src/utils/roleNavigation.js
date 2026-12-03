@@ -57,6 +57,7 @@ export function getDefaultManagerView(user) {
     if (userHasPermission(user, 'PURCHASES_VIEW')) return 'purchases';
     if (userHasPermission(user, 'inventory.approve_value')) return 'stock_dashboard';
     if (userHasPermission(user, 'STOCK_VIEW')) return 'stock_dashboard';
+    if (userHasPermission(user, 'SALES_EDIT')) return 'workshop-dispatch';
     return null;
 }
 
@@ -98,5 +99,6 @@ export function getDefaultPathForUser(user) {
         const stationCode = typeof firstStation === 'string' ? firstStation : firstStation?.code;
         return `/dashboard/${stationCode || 'PVC_DEBIT'}`;
     }
+    if (getDefaultManagerView(user) === 'workshop-dispatch') return '/manager?view=workshop-dispatch';
     return '/dashboard/PVC_DEBIT';
 }

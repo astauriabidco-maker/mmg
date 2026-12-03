@@ -383,15 +383,25 @@ def get_exception_assessment(db, batch_id, current_user):
     return load_exception_assessment(order, (order["bureau_review"] or {}).get("review") or {})
 
 
-def list_orders(db, current_user):
+def list_orders(db, current_user, bureau=False):
     user = actor(db, current_user)
     require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
     if not dispatcher(db, user):
         fail("Accès bureau ou répartition requis", 403)
+    if bureau:
+        require(db, user, "SALES_EDIT")
     batches = (db.query(m.WorkshopBatch).options(selectinload(m.WorkshopBatch.positions))
                .order_by(m.WorkshopBatch.id.desc()).all())
     snapshot = _load_execution_snapshot(db, [position.id for batch in batches for position in batch.positions])
-    return [atelier_order(db, batch, snapshot) for batch in batches]
+    orders = []
+    for batch in batches:
+        order = atelier_order(db, batch, snapshot)
+        if bureau:
+            # Commercial identity stays in the explicitly authorized office view.
+            order.update(reference=batch.reference, atelier_reference=f"AT-{batch.id}",
+                         client_name=batch.client_name)
+        orders.append(order)
+    return orders
 
 
 def list_tasks(db, current_user, mine=True):

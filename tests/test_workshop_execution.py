@@ -1140,3 +1140,68 @@ def test_position_assignment_guards_revision_permission_and_qualification(db):
     db.commit()
     assert db.get(models.Planning, second["id"]).assigned_to is None
     assert db.get(models.Planning, second["id"]).team == "EQUIPE-B"
+
+
+# Office handoff: synthetic identities and in-memory database only.
+def _bureau_flow_identity(db, username, permission_codes):
+    permissions = []
+    for code in permission_codes:
+        permission = db.query(models.Permission).filter_by(code=code).first()
+        permissions.append(permission or models.Permission(code=code))
+    role = models.Role(name="FLOW_" + username.upper(), permissions=permissions)
+    user = models.User(username=username, role=role.name, is_active=True, pin_hash="synthetic")
+    db.add_all([role, user]); db.commit()
+    return {"sub": username}
+
+
+def test_bureau_flow_private_list_is_explicit_and_preserves_shop_redaction(db):
+    created = create(db)
+    office = _bureau_flow_identity(db, "office_flow", ["SALES_EDIT"])
+    public = workshop.list_orders(db, office)[0]
+    private = workshop.list_orders(db, office, bureau=True)[0]
+    assert public["reference"] == f"AT-{created['id']}"
+    assert "client_name" not in public and "notes" not in public
+    assert private["reference"] == "FICTIF-001"
+    assert private["atelier_reference"] == public["reference"]
+    assert private["client_name"] == "CLIENT SYNTHETIQUE"
+    assert "notes" not in private and "description" not in private["positions"][0]
+
+
+def test_bureau_flow_private_list_rejects_workshop_only_permission_and_forged_jwt(db):
+    create(db)
+    chief = _bureau_flow_identity(db, "chief_flow", ["PROD_VIEW", "planning:assign"])
+    assert len(workshop.list_orders(db, chief)) == 1
+    reject(db, lambda: workshop.list_orders(db, chief, bureau=True), 403)
+    reject(db, lambda: workshop.list_orders(db, {**ALICE, "role":"ADMIN", "permissions":["*"]}, bureau=True), 403)
+
+
+def test_bureau_flow_transmit_requires_no_operator_assignment(db):
+    created = create(db)
+    office = _bureau_flow_identity(db, "office_handoff", ["SALES_EDIT"])
+    released_order = workshop.release_order(db, created["id"], office)
+    db.commit()
+    assert released_order["status"] == "TO_ASSIGN"
+    assert all(t["assigned_to"] is None for p in released_order["positions"] for t in p["operations"])
+    task = released_order["positions"][0]["operations"][0]
+    reject(db, lambda: workshop.assign_task(db, task["id"], {"assigned_to":"alice"}, office), 403)
+    assert workshop.list_tasks(db, ALICE) == []
+
+
+def test_bureau_flow_http_flag_cannot_expose_private_identity_to_chief(db):
+    create(db)
+    chief = _bureau_flow_identity(db, "chief_http", ["PROD_VIEW", "planning:assign"])
+    office = _bureau_flow_identity(db, "office_http", ["SALES_EDIT"])
+    who = [chief]
+    app = FastAPI(); app.include_router(router)
+    def session():
+        yield db
+    app.dependency_overrides[get_db] = session
+    app.dependency_overrides[get_current_user] = lambda: who[0]
+    with TestClient(app) as client:
+        assert client.get('/v2/workshop/orders').status_code == 200
+        assert client.get('/v2/workshop/orders?bureau=true').status_code == 403
+        who[0] = office
+        response = client.get('/v2/workshop/orders?bureau=true')
+        assert response.status_code == 200
+        assert response.json()[0]["client_name"] == "CLIENT SYNTHETIQUE"
+        assert "client_name" not in client.get('/v2/workshop/orders').json()[0]

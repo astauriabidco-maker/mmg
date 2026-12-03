@@ -17,12 +17,12 @@ const makeOrders = () => [{
 }];
 
 async function mockWorkshop(page, options = {}) {
-    const state = { orders: makeOrders(), writes: [], reads: 0, visualHeaders: null, failOrders: false, conflict: false, ...options };
-    await page.addInitScript(({ permissions }) => {
+    const state = { orders: makeOrders(), writes: [], reads: 0, visualHeaders: null, failOrders: false, conflict: false, listModes: [], resourceReads: 0, ...options };
+    await page.addInitScript(({ permissions, roles }) => {
         localStorage.setItem('token', 'synthetic-workshop-token');
         localStorage.setItem('username', 'chef-synthetique');
-        localStorage.setItem('role', 'WORKSHOP_LEAD');
-        localStorage.setItem('roles', JSON.stringify(['WORKSHOP_LEAD']));
+        localStorage.setItem('role', roles[0]);
+        localStorage.setItem('roles', JSON.stringify(roles));
         localStorage.setItem('stations', '[]');
         localStorage.setItem('permissions', JSON.stringify(permissions));
         window.__workshopBlobs = { created: [], revoked: [] };
@@ -30,7 +30,7 @@ async function mockWorkshop(page, options = {}) {
         const revoke = URL.revokeObjectURL.bind(URL);
         URL.createObjectURL = blob => { const value = create(blob); window.__workshopBlobs.created.push(value); return value; };
         URL.revokeObjectURL = value => { window.__workshopBlobs.revoked.push(value); revoke(value); };
-    }, { permissions: options.permissions || permissions });
+    }, { permissions: options.permissions || permissions, roles: options.roles || ['WORKSHOP_LEAD'] });
     // Mock both same-origin /api and configured API origins. No backend calls escape.
     await page.route('**/*', async route => {
         const request = route.request();
@@ -41,7 +41,9 @@ async function mockWorkshop(page, options = {}) {
         const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
         if (path === '/v2/workshop/orders' && request.method() === 'GET') {
             state.reads++;
-            return json(state.failOrders ? { detail: 'Service temporairement indisponible' } : state.orders, state.failOrders ? 503 : 200);
+            const office = url.searchParams.get('bureau') === 'true'; state.listModes.push(office);
+            const orders = office && state.officeIdentities ? state.orders.map(order => ({ ...order, ...state.officeIdentities[order.id] })) : state.orders;
+            return json(state.failOrders ? { detail: 'Service temporairement indisponible' } : orders, state.failOrders ? 503 : 200);
         }
         const detailMatch = path.match(/^\/v2\/workshop\/orders\/(\d+)$/);
         if (detailMatch && request.method() === 'GET' && url.searchParams.get('bureau') === 'true') {
@@ -75,12 +77,12 @@ async function mockWorkshop(page, options = {}) {
             state.orders[0].status = 'TO_ASSIGN';
             return json(state.orders[0]);
         }
-        if (path === '/v2/workshop/resources') return json({
+        if (path === '/v2/workshop/resources') { state.resourceReads++; return json({
             stations: [{ code: 'CUT', display_name: 'Débit', material: 'ALU', order_index: 1 }],
             operators: [{ username: 'synthetic-cut', full_name: 'Opérateur débit fictif', stations: ['CUT'] },
                 { username: 'synthetic-helper', full_name: 'Aide débit fictif', stations: ['CUT'] },
                 { username: 'synthetic-fit', full_name: 'Opérateur montage fictif', stations: ['FIT'] }], teams: [],
-        });
+        }); }
         if (path === '/v2/workshop/positions/911/visual' || path.endsWith('/atelier-suggestion')) {
             state.visualHeaders = request.headers();
             return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64') });
@@ -137,13 +139,15 @@ async function mockWorkshop(page, options = {}) {
             return json(state.orders[0]);
         }
         if (path === '/v2/workshop/orders/902/release') {
-            state.writes.push({ path }); state.orders[1].status = 'TO_ASSIGN';
+            state.writes.push({ path }); if (state.releaseFailure) return json({ detail: 'Transmission indisponible' }, 503); state.orders[1].status = 'TO_ASSIGN';
             return json(state.orders[1]);
         }
         return json({ detail: 'API hors du scénario synthétique' }, 404);
     });
     await page.goto('/manager?view=workshop-dispatch');
-    await expect(page.getByRole('region', { name: 'Répartition des commandes', exact: true }).getByRole('heading', { name: 'Répartition des commandes', level: 2, exact: true })).toBeVisible();
+    const office = (options.roles || ['WORKSHOP_LEAD']).every(role => role !== 'WORKSHOP_LEAD') && (options.permissions || permissions).some(p => ['SALES_EDIT', '*'].includes(p));
+    const title = office ? 'Préparation bureau' : 'Répartition des commandes';
+    await expect(page.getByRole('region', { name: title, exact: true }).getByRole('heading', { name: title, level: 2, exact: true })).toBeVisible();
     return state;
 }
 
@@ -413,7 +417,7 @@ test('contrôle par exception : une ouverture manquante, un plan proposé et une
     const [position] = orders[0].positions;
     Object.assign(orders[0], { status: 'DRAFT', bureau_control_required: true, bureau_blocker_count: 1,
         source_id: 'a'.repeat(64), positions: [position] });
-    const state = await mockWorkshop(page, { orders, assessment: { document_issues: [], positions: [{
+    const state = await mockWorkshop(page, { orders, roles: ['TECHNICO_COMMERCIAL'], permissions: ['SALES_EDIT'], assessment: { document_issues: [], positions: [{
         id: position.id, reference: position.reference, accessory: false, source_index: 0,
         automatic_crop: { page: 0 }, suggested_specs: {}, source_comparison: {}, source_uncertain: false,
         opening: '', technical_document: 'Page 1', accessory_preparation: '', resolution: '', atelier_crop: null,
@@ -432,6 +436,7 @@ test('contrôle par exception : une ouverture manquante, un plan proposé et une
     await authorize.check();
     await transmit.click();
     await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('Dossier transmis au chef d’atelier. Il est maintenant à répartir.', { exact: false })).toBeVisible();
     expect(state.writes).toHaveLength(1);
     expect(state.writes[0].body.authorized_and_visuals_checked).toBe(true);
 });
@@ -514,4 +519,62 @@ test('affectation groupée avec aperçu des postes et relais actualisé côté c
     const overview = page.getByRole('region', { name: 'Relais par position' });
     await expect(overview).toContainText('Débit → Montage');
     await expect(overview).toContainText('3 pièce(s) disponible(s)');
+});
+
+
+test('parcours bureau : référence commerciale et client sans commandes de répartition', async ({ page }, testInfo) => {
+    const state = await mockWorkshop(page, { roles: ['TECHNICO_COMMERCIAL'], permissions: ['SALES_EDIT', 'PROD_VIEW'],
+        officeIdentities: {901:{reference:'DEVIS-SYN-901',client_name:'CLIENT BUREAU DEMO',atelier_reference:'AT-SYN-901'}} });
+    await expect(page.getByRole('region',{name:'Parcours bureau',exact:true})).toContainText('Transmettre au chef d’atelier');
+    await expect(page.getByRole('button',{name:'Importer un PDF',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'DEVIS-SYN-901',exact:true})).toBeVisible();
+    await page.getByLabel('Rechercher',{exact:true}).fill('CLIENT BUREAU DEMO');
+    await expect(page.getByRole('heading',{name:'DEVIS-SYN-901',exact:true})).toBeVisible();
+    await expect(page.getByLabel('Opérateur autorisé')).toHaveCount(0);
+    await expect(page.getByRole('region',{name:'Pilotage atelier en direct',exact:true})).toHaveCount(0);
+    expect(state.resourceReads).toBe(0); expect(state.listModes.every(Boolean)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath('bureau-desktop.png'),fullPage:true});
+});
+
+test('parcours bureau : administrateur choisit explicitement la répartition atelier', async ({ page }) => {
+    const state = await mockWorkshop(page,{roles:['ADMIN']});
+    await expect(page.getByLabel('Opérateur autorisé')).toHaveCount(0);
+    await page.getByRole('button',{name:'Répartition atelier',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Répartition des commandes',exact:true})).toBeVisible();
+    await expect(page.getByLabel('Opérateur autorisé')).toBeVisible();
+    expect(state.listModes).toContain(false);
+    await page.getByRole('button',{name:'Préparation bureau',exact:true}).click();
+    await expect(page.getByLabel('Opérateur autorisé')).toHaveCount(0);
+    await expect(page.getByRole('region',{name:'Parcours bureau',exact:true})).toBeVisible();
+});
+
+test('parcours bureau : transmission sans opérateur et confirmation du relais au chef', async ({ page }) => {
+    const state=await mockWorkshop(page,{roles:['TECHNICO_COMMERCIAL'],permissions:['SALES_EDIT']});
+    await expect(page.getByRole('group',{name:'Espace de travail',exact:true})).toHaveCount(0);
+    await page.getByRole('button',{name:'Transmettre au chef d’atelier',exact:true}).click();
+    await expect(page.getByText('Dossier transmis au chef d’atelier. Il est maintenant à répartir.',{exact:false})).toBeVisible();
+    await expect(page.getByRole('region',{name:'Transmis au chef d’atelier',exact:true}).getByText('AT-SYN-902',{exact:true})).toBeVisible();
+    expect(state.writes.map(write=>write.path)).toEqual(['/v2/workshop/orders/902/release']);
+    expect(state.orders[0].positions[0].operations[0].assigned_to).toBeNull();
+});
+
+test('parcours bureau : une transmission refusée reste au bureau sans faux succès', async ({ page }) => {
+    const state=await mockWorkshop(page,{roles:['TECHNICO_COMMERCIAL'],permissions:['SALES_EDIT'],releaseFailure:true});
+    await page.getByRole('button',{name:'Transmettre au chef d’atelier',exact:true}).click();
+    await expect(page.getByRole('alert')).toContainText('Transmission indisponible');
+    await expect(page.getByText('Dossier transmis au chef d’atelier.',{exact:false})).toHaveCount(0);
+    expect(state.orders[1].status).toBe('DRAFT');
+});
+
+test('parcours bureau : téléphone 320 et 390 px sans débordement ni affectation', async ({ page },testInfo) => {
+    await page.setViewportSize({width:320,height:844});
+    await mockWorkshop(page,{roles:['TECHNICO_COMMERCIAL'],permissions:['SALES_EDIT','PROD_VIEW']});
+    for (const width of [320,390]) {
+        await page.setViewportSize({width,height:844});
+        await expect.poll(async () => (await page.locator('main').first().boundingBox()).x).toBe(0);
+        await expect(page.getByRole('button',{name:'Importer un PDF',exact:true})).toBeVisible();
+        await expect(page.getByLabel('Opérateur autorisé')).toHaveCount(0);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+        await page.screenshot({path:testInfo.outputPath(`bureau-${width}.png`),fullPage:true,animations:'disabled'});
+    }
 });
