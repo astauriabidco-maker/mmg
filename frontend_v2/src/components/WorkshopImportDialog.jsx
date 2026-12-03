@@ -149,7 +149,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                     <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <label>Référence<input required maxLength={200} className={inputClass} value={form.reference} onChange={e => setForm({ ...form, reference: e.target.value })} /></label>
                         <label>Client<input required maxLength={300} className={inputClass} value={form.client_name} onChange={e => setForm({ ...form, client_name: e.target.value })} /></label>
-                        <label>Priorité (0–100)<input type="number" required min="0" max="100" step="1" className={inputClass} value={form.priority} onChange={e => setForm({ ...form, priority: e.target.value })} /></label>
+                        <label>Priorité<select required className={inputClass} value={form.priority} onChange={e => setForm({ ...form, priority: Number(e.target.value) })}><option value={0}>Basse</option><option value={25}>Normale</option><option value={50}>Haute</option><option value={100}>Urgente</option></select></label>
                         <label>Échéance<input type="date" className={inputClass} value={form.due_date} onChange={e => setForm({ ...form, due_date: e.target.value })} /></label>
                     </div>
                     <label className="block">Notes bureau<textarea maxLength={10000} className={inputClass} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></label>

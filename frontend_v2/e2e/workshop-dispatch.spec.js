@@ -608,9 +608,12 @@ for (const unavailable of [false, true]) test(`import bureau : croquis coté ${u
     await dialog.getByText('Consulter le PDF source',{exact:true}).click();
     await expect(dialog.getByRole('complementary',{name:'PDF source du contrôle'})).toBeVisible();
     if(!unavailable) {
+        await expect(dialog.getByRole('combobox',{name:'Priorité',exact:true})).toHaveValue('25');
+        await dialog.getByRole('combobox',{name:'Priorité',exact:true}).selectOption({label:'Urgente'});
         await dialog.getByRole('textbox',{name:'Consignes de fabrication',exact:true}).fill('Ventilation fictive contrôlée au bureau');
         await dialog.getByRole('button',{name:'Enregistrer le brouillon',exact:true}).click();
         await expect(page.getByRole('dialog',{name:'Contrôle bureau DEVIS-SYN-CROQUIS',exact:true})).toBeVisible();
+        expect(confirmed.priority).toBe(100);
         expect(confirmed.positions[0].instructions).toBe('Ventilation fictive contrôlée au bureau');
         expect(confirmed.positions[0].description).toBe('Double vitrage et quincaillerie fictifs');
     }
