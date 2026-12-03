@@ -66,7 +66,7 @@ export default function WorkshopPositionCard({ position, order, day, children, r
                         {(position.width != null || position.height != null) && <div><dt className="text-slate-500">Largeur × hauteur (mm)</dt><dd>{position.width ?? '—'} × {position.height ?? '—'}</dd></div>}
                         {[[position.material, 'Matière'], [position.color, 'Couleur'], [position.system_type, 'Système']].map(([value, label]) => value != null && value !== '' && <div key={label}><dt className="text-slate-500">{label}</dt><dd>{value}</dd></div>)}
                     </dl>
-                    {position.bureau_spec && <dl className="space-y-2 text-sm">{Object.entries({ opening: 'Ouverture / point de vue', accessory_preparation: 'Préparation accessoire' }).map(([key, label]) => position.bureau_spec[key] ? <div key={key}><dt className="font-bold">{label}</dt><dd className="whitespace-pre-wrap">{position.bureau_spec[key]}</dd></div> : null)}</dl>}
+                    {position.bureau_spec && <dl className="space-y-2 text-sm">{Object.entries({ opening: 'Ouverture / point de vue', accessory_preparation: 'Préparation accessoire', instructions: 'Consignes de fabrication' }).map(([key, label]) => position.bureau_spec[key] ? <div key={key}><dt className="font-bold">{label}</dt><dd className="whitespace-pre-wrap">{position.bureau_spec[key]}</dd></div> : null)}</dl>}
                 </div>
             </div>
             {beforeOperations}

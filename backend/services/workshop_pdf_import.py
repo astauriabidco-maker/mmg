@@ -184,6 +184,44 @@ def _annex_reference(text):
     return None
 
 
+def _croquis_drawing(page, section, page_index):
+    """Keep a single dimensioned drawing, excluding cell labels and free notes."""
+    images = {tuple(info["bbox"]) for info in page.get_image_info()
+              if info["width"] >= 100 and info["height"] >= 100
+              and section.contains(fitz.Rect(info["bbox"]))}
+    if len(images) > 1:
+        return None  # Several illustrations cannot be associated safely.
+    if images:
+        region = fitz.Rect(next(iter(images)))
+    else:
+        # Vector plans: ignore the cell frame and everything after the first
+        # prose instruction. Keep nearby numeric dimension annotations.
+        lines = [(fitz.Rect(line["bbox"]), "".join(span["text"] for span in line["spans"]).strip())
+                 for block in page.get_text("dict")["blocks"] for line in block.get("lines", [])
+                 if section.contains(fitz.Rect(line["bbox"]))]
+        headers = [rect.y1 for rect, text in lines if re.search(r"Quantit[eé]\s*:", text, re.I)]
+        if len(headers) != 1:
+            return None
+        top = headers[0] + 2
+        numeric = lambda text: bool(re.fullmatch(r"[\d\s.,()+/×x°-]+(?:mm|cm)?", text, re.I))
+        bottom = min((rect.y0 - 2 for rect, text in lines
+                      if text and rect.y0 >= top and not numeric(text)), default=section.y1)
+        content = fitz.Rect(section.x0 + 2, top, section.x1 - 2, bottom)
+        strokes = [fitz.Rect(item["rect"]) for item in page.get_drawings()
+                   if "s" in item["type"] and content.contains(fitz.Rect(item["rect"]))]
+        shapes = [rect for rect in strokes if rect.width >= 15 and rect.height >= 15]
+        if not shapes:
+            return None
+        region = fitz.Rect(shapes[0])
+        for rect in strokes:
+            region |= rect
+        for rect, text in lines:
+            if text and numeric(text) and content.contains(rect):
+                region |= rect
+        region = fitz.Rect(region.x0 - 3, region.y0 - 3, region.x1 + 3, region.y1 + 3) & content
+    return {"page": page_index, "rect": list(region), "format": "croquis-proges"}
+
+
 def _technical_crop(page, crop, *, annex, material):
     """A candidate for office review, tied to one identifiable drawing or annex."""
     rect = page.rect
@@ -319,10 +357,23 @@ def _croquis_positions(doc, default_material):
             quantity = int(quantity)
             matches = [row[3] for row in commercial if row[:3] == (quantity, width, height)]
             warnings = ["Devis et croquis : contrôle bureau requis avant fabrication."]
+            drawing = _croquis_drawing(page, region, page_index)
+            instructions = None
             description = section
+            if drawing:
+                graphic = fitz.Rect(drawing["rect"])
+                lines = [(fitz.Rect(line["bbox"]), "".join(span["text"] for span in line["spans"]).strip())
+                         for block in page.get_text("dict")["blocks"] for line in block.get("lines", [])
+                         if region.contains(fitz.Rect(line["bbox"]))]
+                annotations = [text for box, text in lines if text and box.y0 >= graphic.y1 - 1]
+                instructions = "\n".join(annotations) or None
+                description = "\n".join(text for box, text in lines if text and box.y1 <= graphic.y0
+                                        and not re.match(r"(?i)^(?:Rep[eè]re|Quantit[eé])\s*:", text))
             color, system = None, None
             if len(matches) == 1:
-                description += "\n\nDescriptif du devis (correspondance unique quantité/dimensions) :\n" + matches[0]
+                annotations_folded = {_fold(line) for line in (instructions or "").splitlines()}
+                technical_lines = [line for line in matches[0].splitlines() if _fold(line) not in annotations_folded]
+                description += "\n\nDescriptif du devis (correspondance unique quantité/dimensions) :\n" + "\n".join(technical_lines)
                 color = _field(matches[0], r"finition|couleur|coloris")
                 system_match = re.search(r"(?im)^((?:KOMMERLING|VEKA|SALAMANDER)\b[^\n]*)", matches[0])
                 system = system_match.group(1) if system_match else _field(matches[0], r"syst[eè]me|gamme")
@@ -337,7 +388,7 @@ def _croquis_positions(doc, default_material):
             position = {"reference": reference, "description": description[:4000], "position_type": "FABRICATION",
                         "quantity": quantity, "width": width, "height": height, "material": material,
                         "color": color, "system_type": system, "visual_url": None,
-                        "source_page": page_index + 1, "notes": None, "warnings": warnings}
+                        "source_page": page_index + 1, "notes": None, "instructions": instructions, "warnings": warnings}
             key = _fold(reference)
             if key in seen:
                 old = positions[seen[key]]
@@ -349,8 +400,10 @@ def _croquis_positions(doc, default_material):
             seen[key] = len(positions)
             positions.append(position)
             safe = not re.search(r"\b(?:client|iban|rib|devis)\b|@|€", _fold(section))
-            crops.append({"page": page_index, "rect": list(region), "technical":
-                          {"page": page_index, "rect": list(region), "format": "croquis-proges"} if safe else None})
+            drawing = _croquis_drawing(page, region, page_index) if safe else None
+            if drawing is None:
+                position["warnings"].append("Croquis coté non isolé avec certitude : sélection manuelle nécessaire au bureau.")
+            crops.append({"page": page_index, "rect": list(region), "technical": drawing})
     return positions, crops, diagnostics
 
 
@@ -614,6 +667,17 @@ def create_preview(content: bytes, owner: str) -> dict:
         os.close(descriptor)
 
 
+def _current_preview_content(saved, parsed):
+    refreshed = {**saved, "positions": [dict(position) for position in saved["positions"]]}
+    candidates = {(position["reference"], position["source_page"]): position for position in parsed["positions"]
+                  if "instructions" in position}
+    for position in refreshed["positions"]:
+        candidate = candidates.get((position["reference"], position["source_page"]))
+        if candidate and all(candidate.get(key) == position.get(key) for key in ("quantity", "width", "height", "material")):
+            position.update(description=candidate["description"], instructions=candidate.get("instructions"))
+    return refreshed
+
+
 def _publish_preview(content, owner, parsed, root):
     source_id = hashlib.sha256(content).hexdigest()
     destination = root / source_id
@@ -623,7 +687,7 @@ def _publish_preview(content, owner, parsed, root):
         # An empty preview cannot bind a confirmed dossier (confirmed_payload).
         # Preserve populated manifests and every original PDF byte indefinitely.
         if existing["preview"]["positions"] or not parsed["positions"]:
-            return existing["preview"]
+            return _current_preview_content(existing["preview"], parsed)
         refresh_empty = True
         owner = existing["owner"]
     # Publish only a complete source and signed manifest. A rendering failure
@@ -642,8 +706,11 @@ def _publish_preview(content, owner, parsed, root):
         write_asset("source.pdf", content)
         with fitz.open(stream=content, filetype="pdf") as doc:
             for index, crop in enumerate(parsed.pop("_crops")):
-                page = doc[crop["page"]]
-                rect = fitz.Rect(crop["rect"]) & page.rect
+                # Prefer the isolated drawing for the import preview as well
+                # as the atelier suggestion; the full PDF remains immutable.
+                selected = crop.get("technical") or crop
+                page = doc[selected["page"]]
+                rect = fitz.Rect(selected["rect"]) & page.rect
                 if rect.is_empty:
                     continue
                 # Bound render memory even for pathological PDF page sizes.

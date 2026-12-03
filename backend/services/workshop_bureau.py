@@ -7,9 +7,11 @@ POSITION_CHECKS = ('quantity', 'dimensions', 'configuration', 'visual', 'opening
 
 
 def technical_snapshot(positions):
+    keys = ('reference', 'quantity', 'width', 'height', 'material', 'position_type', 'color', 'system_type', 'notes', 'visual_url')
+    if any(p.get('instructions') for p in positions):
+        keys += ('instructions',)
     return hashlib.sha256(json.dumps([
-        {key: float(p[key]) if key in ('width', 'height') and p.get(key) is not None else p.get(key) for key in ('reference', 'quantity', 'width', 'height', 'material',
-                                     'position_type', 'color', 'system_type', 'notes', 'visual_url')}
+        {key: float(p[key]) if key in ('width', 'height') and p.get(key) is not None else p.get(key) for key in keys}
         for p in positions], sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
 

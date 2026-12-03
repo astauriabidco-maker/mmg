@@ -1205,3 +1205,32 @@ def test_bureau_flow_http_flag_cannot_expose_private_identity_to_chief(db):
         assert response.status_code == 200
         assert response.json()[0]["client_name"] == "CLIENT SYNTHETIQUE"
         assert "client_name" not in client.get('/v2/workshop/orders').json()[0]
+
+
+def test_position_instructions_are_private_until_explicit_atelier_text_validation(db):
+    data = payload(bureau_control_required=True, bureau_source={"instructions":{"P1":"Ventilation synthétique à vérifier"}})
+    data["positions"][0]["notes"] = "NOTE BUREAU PRIVEE"
+    order = create(db, data)
+    position = db.get(models.Order, order["positions"][0]["id"])
+    batch = position.workshop_batch
+    assert order["positions"][0]["instructions"] == "Ventilation synthétique à vérifier"
+    assert "instructions" not in workshop.atelier_position(position)["bureau_spec"]
+    # Synthetic validation fixture; no real user authorization or dossier changed.
+    batch.status = "TO_ASSIGN"
+    batch.bureau_review = {**batch.bureau_review, "review":{"positions":[{"reference":"P1","checks":{"atelier_text":True}}]}}
+    safe = workshop.atelier_position(position)
+    assert safe["bureau_spec"]["instructions"] == "Ventilation synthétique à vérifier"
+    assert "NOTE BUREAU PRIVEE" not in str(safe)
+    batch.bureau_review = {**batch.bureau_review, "review":{"positions":[{"reference":"P1","checks":{"atelier_text":False}}]}}
+    assert "instructions" not in workshop.atelier_position(position)["bureau_spec"]
+
+
+def test_instruction_changes_invalidate_technical_snapshot_but_legacy_hashes_stay_stable():
+    import hashlib, json
+    from backend.services.workshop_bureau import technical_snapshot
+    row = {"reference":"P1","quantity":1,"width":10,"height":20,"material":"PVC"}
+    keys=('reference','quantity','width','height','material','position_type','color','system_type','notes','visual_url')
+    old = hashlib.sha256(json.dumps([{key:float(row[key]) if key in ('width','height') else row.get(key) for key in keys}],sort_keys=True,ensure_ascii=False,default=str).encode()).hexdigest()
+    assert technical_snapshot([row]) == old
+    assert technical_snapshot([{**row,"instructions":None}]) == old
+    assert technical_snapshot([{**row,"instructions":"Version A"}]) != technical_snapshot([{**row,"instructions":"Version B"}])

@@ -18,6 +18,7 @@ function PrivateVisual({ url }) {
     const [error, setError] = useState('');
     useEffect(() => {
         if (!url || !/^\/v2\/workshop-imports\/[a-f0-9]{64}\/visual\/\d+$/.test(url)) return undefined;
+        setBlob(null); setError('');
         const controller = new AbortController();
         let objectUrl;
         let started = false;
@@ -25,12 +26,13 @@ function PrivateVisual({ url }) {
             if (started) return;
             started = true;
             try {
-                const response = await api.get(url, { responseType: 'blob', signal: controller.signal });
+                const response = await api.get(`${url}/atelier-suggestion`, { responseType: 'blob', signal: controller.signal });
+                if (response.data.type !== 'image/png') throw new Error('Format inattendu');
                 if (controller.signal.aborted) return;
                 objectUrl = URL.createObjectURL(response.data);
                 setBlob(objectUrl);
             } catch (err) {
-                if (!controller.signal.aborted) setError('Visuel indisponible ; consultez le document avec le bureau.');
+                if (!controller.signal.aborted) setError('Croquis coté non isolé : consultez le PDF source et préparez un recadrage au contrôle bureau.');
             }
         };
         let observer;
@@ -45,7 +47,7 @@ function PrivateVisual({ url }) {
         };
     }, [url]);
     return <div ref={host} className="min-h-20 rounded-lg bg-slate-100 p-2">
-        {blob ? <img src={blob} alt="Extrait de la position dans le PDF" className="max-h-80 max-w-full mx-auto object-contain" />
+        {blob ? <img src={blob} alt="Croquis coté de la position" className="max-h-80 max-w-full mx-auto object-contain" />
             : <p className="text-sm text-slate-500">{error || (url ? 'Chargement du visuel…' : 'Aucun visuel extrait')}</p>}
     </div>;
 }
@@ -57,12 +59,13 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [created, setCreated] = useState(null);
+    const [sourceOpen, setSourceOpen] = useState(false);
     const request = useRef(null);
     const fileInput = useRef(null);
     useEffect(() => {
         if (!open) {
             request.current?.abort();
-            setFile(null); setPreview(null); setForm(null); setError(''); setBusy(false); setCreated(null);
+            setSourceOpen(false); setFile(null); setPreview(null); setForm(null); setError(''); setBusy(false); setCreated(null);
         }
         return () => request.current?.abort();
     }, [open]);
@@ -137,8 +140,8 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                     <p className="text-sm text-slate-600">Le document reste privé. Vérifiez les quantités, les matériaux, les mesures et les repères avant validation.</p>
                     <button type="submit" disabled={!file || busy} className="inline-flex gap-2 px-4 py-2 bg-indigo-700 text-white rounded-lg disabled:opacity-40">
                         <Upload size={18} />{busy ? 'Analyse du PDF…' : 'Extraire et prévisualiser'}</button>
-                </form> : <form onSubmit={confirm} className="grid gap-5 lg:grid-cols-2">
-                    <WorkshopPrivateDocument sourceId={preview.source_id} />
+                </form> : <form onSubmit={confirm} className="space-y-5">
+                    <details className="rounded-lg border p-3" onToggle={event => setSourceOpen(event.currentTarget.open)}><summary className="cursor-pointer font-medium">Consulter le PDF source</summary>{sourceOpen && <WorkshopPrivateDocument sourceId={preview.source_id} />}</details>
                     <div className="space-y-5">
                     {!!preview.warnings?.length && <div role="status" className="bg-amber-50 text-amber-900 rounded-lg p-3">
                         <AlertTriangle size={18} className="inline mr-2" />{preview.warnings.join(' ')}
@@ -170,12 +173,13 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                                 <label>Système<input maxLength={500} className={inputClass} value={position.system_type || ''} onChange={e => editPosition(index, 'system_type', e.target.value)} /></label>
                             </div>
                         </div>
-                        <label className="block">Description<textarea maxLength={4000} className={inputClass} rows={3} value={position.description || ''} onChange={e => editPosition(index, 'description', e.target.value)} /></label>
-                        <label className="block">Notes / longueur accessoire<textarea maxLength={4000} className={inputClass} value={position.notes || ''} onChange={e => editPosition(index, 'notes', e.target.value)} /></label>
+                        <label className="block">Informations techniques<textarea maxLength={4000} className={inputClass} rows={3} value={position.description || ''} onChange={e => editPosition(index, 'description', e.target.value)} /></label>
+                        <label className="block">Consignes de fabrication<textarea maxLength={4000} className={inputClass} rows={4} value={position.instructions || ''} placeholder="Aucune consigne repérée dans cette position ; vérifier le PDF source." onChange={e => editPosition(index, 'instructions', e.target.value)} /></label>
+                        <label className="block">Notes privées bureau / longueur accessoire<textarea maxLength={4000} className={inputClass} value={position.notes || ''} onChange={e => editPosition(index, 'notes', e.target.value)} /></label>
                     </article>)}
                     {!form.positions.length && <p role="alert" className="text-amber-800">Aucune position à confirmer. Choisissez un autre PDF.</p>}
                     <footer className="flex flex-wrap justify-between gap-3 border-t pt-4">
-                        <button type="button" disabled={busy} onClick={() => { setPreview(null); setForm(null); setError(''); }} className="px-4 py-2 border rounded-lg">Changer de PDF</button>
+                        <button type="button" disabled={busy} onClick={() => { setSourceOpen(false); setPreview(null); setForm(null); setError(''); }} className="px-4 py-2 border rounded-lg">Changer de PDF</button>
                         <button type="submit" disabled={busy || !form.positions.length} className="px-4 py-2 bg-indigo-700 text-white rounded-lg disabled:opacity-40">{busy ? 'Création…' : 'Enregistrer le brouillon'}</button>
                     </footer>
                     </div>

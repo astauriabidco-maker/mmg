@@ -64,6 +64,8 @@ function OfficePosition({ row, position, issues, update, ManualCrop, open, onTog
             event.preventDefault();
             onToggle(row.id, !open);
         }}>{row.reference} · {row.specs.quantity} {row.accessory ? 'unité(s)' : 'ouvrage(s)'} <span className={issues.length ? 'text-sm text-amber-900' : 'text-sm text-emerald-800'}>{issues.length ? issues.join(' · ') : 'Prête'}</span></summary>
+        {position.description && <section aria-label={`Informations techniques ${row.reference}`} className="mt-3 text-sm"><h4 className="font-semibold">Informations techniques</h4><p className="whitespace-pre-wrap break-words">{position.description}</p></section>}
+        {position.instructions && <section aria-label={`Consignes de fabrication ${row.reference}`} className="mt-3 rounded-lg border p-3 text-sm"><h4 className="font-semibold">Consignes de fabrication à vérifier</h4><p className="whitespace-pre-wrap break-words">{position.instructions}</p></section>}
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {Object.entries(labels).filter(([key]) => !row.accessory || key === 'quantity').map(([key, label]) => {
                 const numeric = ['quantity', 'width', 'height'].includes(key);

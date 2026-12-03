@@ -578,3 +578,40 @@ test('parcours bureau : téléphone 320 et 390 px sans débordement ni affectati
         await page.screenshot({path:testInfo.outputPath(`bureau-${width}.png`),fullPage:true,animations:'disabled'});
     }
 });
+
+
+for (const unavailable of [false, true]) test(`import bureau : croquis coté ${unavailable ? 'indisponible sans repli sur la page' : 'isolé et source repliée'}`, async ({page},testInfo) => {
+    await mockWorkshop(page,{roles:['TECHNICO_COMMERCIAL'],permissions:['SALES_EDIT']});
+    const source='b'.repeat(64), requested=[]; let confirmed=null;
+    await page.route('**/v2/workshop-imports/**',async route => {
+        const path=new URL(route.request().url()).pathname;
+        requested.push(path);
+        if(path.endsWith('/preview')) return route.fulfill({contentType:'application/json',body:JSON.stringify({source_id:source,reference:'DEVIS-SYN-CROQUIS',client_name:'CLIENT SYNTHETIQUE',warnings:[],positions:[{quantity:8,width:1200,height:900,material:'ALU',color:'Gris',system_type:'SYN',reference:'R1',description:'Double vitrage et quincaillerie fictifs',instructions:'Ventilation fictive : vérifier la place disponible',source_page:1,visual_url:`/v2/workshop-imports/${source}/visual/0`}]})});
+        if(path.endsWith('/confirm')) { confirmed=route.request().postDataJSON(); return route.fulfill({contentType:'application/json',body:JSON.stringify({...makeOrders()[1],reference:'DEVIS-SYN-CROQUIS'})}); }
+        if(path.endsWith('/atelier-suggestion')) return route.fulfill(unavailable ? {status:404,contentType:'application/json',body:JSON.stringify({detail:'Recadrage manuel nécessaire'})} : {contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=','base64')});
+        return route.fulfill({status:404,contentType:'application/json',body:'{}'});
+    });
+    await page.getByRole('button',{name:'Importer un PDF',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Importer un dossier atelier'});
+    await dialog.getByLabel('PDF de commande (10 Mo maximum)').setInputFiles({name:'croquis-synthetique.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
+    await dialog.getByRole('button',{name:'Extraire et prévisualiser'}).click();
+    if(unavailable) await expect(dialog.getByText('Croquis coté non isolé : consultez le PDF source et préparez un recadrage au contrôle bureau.')).toBeVisible();
+    else await expect(dialog.getByRole('img',{name:'Croquis coté de la position'})).toBeVisible();
+    await expect(dialog.getByLabel('Largeur (mm)',{exact:true})).toHaveValue('1200');
+    await expect(dialog.getByLabel('Hauteur (mm)',{exact:true})).toHaveValue('900');
+    await expect(dialog.getByRole('textbox',{name:'Informations techniques',exact:true})).toHaveValue('Double vitrage et quincaillerie fictifs');
+    await expect(dialog.getByRole('textbox',{name:'Consignes de fabrication',exact:true})).toHaveValue('Ventilation fictive : vérifier la place disponible');
+    await expect(dialog.locator('details')).not.toHaveAttribute('open');
+    expect(requested.some(path=>/\/visual\/0$/.test(path))).toBe(false);
+    expect(requested.some(path=>path.endsWith('/source') || path.endsWith('/confirm'))).toBe(false);
+    if(!unavailable) await page.screenshot({path:testInfo.outputPath('import-croquis.png'),fullPage:true});
+    await dialog.getByText('Consulter le PDF source',{exact:true}).click();
+    await expect(dialog.getByRole('complementary',{name:'PDF source du contrôle'})).toBeVisible();
+    if(!unavailable) {
+        await dialog.getByRole('textbox',{name:'Consignes de fabrication',exact:true}).fill('Ventilation fictive contrôlée au bureau');
+        await dialog.getByRole('button',{name:'Enregistrer le brouillon',exact:true}).click();
+        await expect(page.getByRole('dialog',{name:'Contrôle bureau DEVIS-SYN-CROQUIS',exact:true})).toBeVisible();
+        expect(confirmed.positions[0].instructions).toBe('Ventilation fictive contrôlée au bureau');
+        expect(confirmed.positions[0].description).toBe('Double vitrage et quincaillerie fictifs');
+    }
+});

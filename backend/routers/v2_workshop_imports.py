@@ -41,6 +41,7 @@ class ImportPosition(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reference: str = Field(min_length=1, max_length=100)
     description: str = Field(default="", max_length=4000)
+    instructions: str | None = Field(default=None, max_length=4000)
     quantity: int = Field(ge=1, le=1000000)
     width: float | None = Field(default=None, gt=0, le=1000000, allow_inf_nan=False)
     height: float | None = Field(default=None, gt=0, le=1000000, allow_inf_nan=False)
@@ -106,6 +107,8 @@ def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
         references.add(position.reference.casefold())
         original = originals[index]
         data = position.model_dump(exclude={"source_position_index", "warnings"})
+        if not data.get("instructions"):
+            data.pop("instructions", None)  # Keep legacy confirmation fingerprints stable.
         data["source_position_index"] = index
         # Immutable provenance, independent of any URL or page sent by a browser.
         data["source_page"] = original["source_page"]
@@ -116,6 +119,9 @@ def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
     payload.update(positions=positions, source_path=resolved["source_path"], bureau_control_required=True,
         bureau_source={"warnings": resolved["preview"].get("warnings", []),
                        "positions": {p["reference"]: {"warnings": p.get("warnings", []), "page": p.get("source_page")} for p in originals}})
+    instructions = {position["reference"]: position["instructions"] for position in positions if position.get("instructions")}
+    if instructions:
+        payload["bureau_source"]["instructions"] = instructions
     return payload
 
 

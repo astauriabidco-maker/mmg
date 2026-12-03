@@ -293,6 +293,11 @@ def atelier_visual_selection(position):
     return (*source, crop) if crop is not None else None
 
 
+def position_instructions(position):
+    source = (position.workshop_batch.bureau_review or {}).get("source") or {}
+    return (source.get("instructions") or {}).get(position.position_reference)
+
+
 def atelier_position(position):
     batch = position.workshop_batch
     row = bureau_position_review(batch, position.position_reference)
@@ -306,7 +311,9 @@ def atelier_position(position):
         "reference": (position.position_reference if labels_checked else None) or f"POS-{position.id}",
         "system_type": position.system_type if labels_checked else None,
         "color": position.color if labels_checked else None,
-        "bureau_spec": {key: row.get(key, "") for key in ("opening", "accessory_preparation")} if labels_checked else {},
+        "bureau_spec": ({**{key: row.get(key, "") for key in ("opening", "accessory_preparation")},
+                         **({"instructions": position_instructions(position)} if position_instructions(position) else {})}
+                        if labels_checked else {}),
         "visual_url": visual_url,
     }
 
@@ -338,7 +345,7 @@ def serialize_workshop_order(db, batch, snapshot=None):
             "description": p.description, "quantity": p.quantity,
             "width": p.width, "height": p.height, "material": value(p.material),
             "color": p.color, "system_type": p.system_type, "visual_url": p.visual_url,
-            "source_page": p.source_page, "notes": p.notes,
+            "source_page": p.source_page, "notes": p.notes, "instructions": position_instructions(p),
             "operations": [serialize_task(db, task, now, snapshot) for task in operations(db, p.id, snapshot)]})
     tasks = [t for p in positions for t in p["operations"]]
     return {"id": batch.id, "source_id": batch.source_id, "reference": batch.reference, "client_name": batch.client_name,
