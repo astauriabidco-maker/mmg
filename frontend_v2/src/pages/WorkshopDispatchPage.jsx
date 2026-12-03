@@ -1,3 +1,4 @@
+import WorkshopTechnicalRevision from '../components/WorkshopTechnicalRevision';
 import Button from '../components/ui/Button';
 import IconButton from '../components/ui/IconButton';
 import Input from '../components/ui/Input';
@@ -227,6 +228,7 @@ export default function WorkshopDispatchPage() {
     const [importOpen, setImportOpen] = useState(false);
     const [bureauOrder, setBureauOrder] = useState(null);
     const [technicalOrder, setTechnicalOrder] = useState(null);
+    const [technicalRevisionOrder, setTechnicalRevisionOrder] = useState(null);
     const ordersKey = ['workshop-orders', bureauMode ? 'bureau' : 'atelier'];
     const ordersQuery = useQuery({ queryKey: ordersKey, queryFn: async () => (await api.get('/v2/workshop/orders', { params: bureauMode ? { bureau: true } : undefined })).data, enabled: canView, refetchInterval: 5000, retry: 1 });
     const resourcesQuery = useQuery({ queryKey: ['workshop-resources'], queryFn: async () => (await api.get('/v2/workshop/resources')).data, enabled: canView && !bureauMode, refetchInterval: 30000, retry: 1 });
@@ -245,9 +247,10 @@ export default function WorkshopDispatchPage() {
     const changeWorkspace = value => { setWorkspace(value); setFeedback(''); setStatus('ALL'); setSignalFilter('ALL'); setSearch(''); };
 
     const openBureau = useMutation({
-        mutationFn: async ({ order, control, technical }) => ({ control, technical, detail: (await api.get(`/v2/workshop/orders/${order.id}`, { params: { bureau: true } })).data }),
-        onSuccess: ({ control, technical, detail }) => {
-            if (technical) setTechnicalOrder(detail);
+        mutationFn: async ({ order, control, technical, revision }) => ({ control, technical, revision, detail: (await api.get(`/v2/workshop/orders/${order.id}`, { params: { bureau: true } })).data }),
+        onSuccess: ({ control, technical, revision, detail }) => {
+            if (revision) setTechnicalRevisionOrder(detail);
+            else if (technical) setTechnicalOrder(detail);
             else if (control) setBureauOrder(detail);
             else setSelected(detail);
         },
@@ -301,8 +304,9 @@ export default function WorkshopDispatchPage() {
             <div><h2 className="text-xl font-bold">{group.title} <span className="text-sm text-slate-500">({group.items.length})</span></h2><p className="text-sm text-slate-500">{group.description}</p></div>
             {sortByAttention(group.items, signalsFor, day).map(order => <article id={`workshop-order-${order.id}`} key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
                 <div className="flex flex-wrap justify-between gap-4"><div><h3 className="text-lg font-bold">{order.reference}</h3>{bureauMode && <p className="mt-1 text-sm text-slate-600">{order.client_name || 'Client à renseigner au contrôle bureau'}{order.atelier_reference ? ` · ${order.atelier_reference}` : ''}</p>}<div className="mt-2 flex flex-wrap gap-2 text-xs"><WorkshopSignalBadges signals={signalsFor(order)} /><span className="px-1 py-1">Date attendue : {order.due_date?.slice(0, 10) || 'Non renseignée'}</span></div></div>
-                    <div className="flex flex-wrap items-start gap-2">{canEdit && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: false })}>Notes bureau et révision</Button>}{canEdit && (order.status !== 'DRAFT' || !order.bureau_control_required) && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, technical: true })}>Documents techniques</Button>}{order.status !== 'DRAFT' && canEdit && order.has_source_visuals && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: true })}>Contrôler les visuels atelier</Button>}{order.status === 'DRAFT' && (canEdit || (!order.bureau_control_required && userHasPermission(user, 'PROD_EDIT'))) && <Button variant="secondary"  disabled={release.isPending || openBureau.isPending || !order.positions?.length} onClick={() => order.bureau_control_required ? openBureau.mutate({ order, control: true }) : release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : order.bureau_control_required ? order.bureau_blocker_count != null ? 'Contrôle bureau' : `Contrôle bureau (${order.bureau_blockers?.length ?? 0} blocage(s))` : bureauMode ? 'Transmettre au chef d’atelier' : 'Valider et mettre à répartir'}</Button>}</div>
+                    <div className="flex flex-wrap items-start gap-2">{canEdit && order.status === 'TO_ASSIGN' && <Button variant="secondary" disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, revision: true })}>Révision technique</Button>}{canEdit && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: false })}>Notes bureau et révision</Button>}{canEdit && (order.status !== 'DRAFT' || !order.bureau_control_required) && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, technical: true })}>Documents techniques</Button>}{order.status !== 'DRAFT' && canEdit && order.has_source_visuals && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: true })}>Contrôler les visuels atelier</Button>}{order.status === 'DRAFT' && (canEdit || (!order.bureau_control_required && userHasPermission(user, 'PROD_EDIT'))) && <Button variant="secondary"  disabled={release.isPending || openBureau.isPending || !order.positions?.length} onClick={() => order.bureau_control_required ? openBureau.mutate({ order, control: true }) : release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : order.bureau_control_required ? order.bureau_blocker_count != null ? 'Contrôle bureau' : `Contrôle bureau (${order.bureau_blockers?.length ?? 0} blocage(s))` : bureauMode ? 'Transmettre au chef d’atelier' : 'Valider et mettre à répartir'}</Button>}</div>
                 </div>
+                {canEdit && order.status === 'DRAFT' && order.bureau_review?.technical_revision && <Alert tone="warning">Révision technique à contrôler · {order.bureau_review.technical_revision.reason} · Par {order.bureau_review.technical_revision.by}. Aucune nouvelle autorisation de fabrication.</Alert>}
                 {release.variables === order.id && <div className="mt-3"><ErrorMessage error={release.error} /></div>}
                 {openBureau.variables?.order.id === order.id && <ErrorMessage error={openBureau.error} />}
                 <div className="mt-4 grid items-start gap-4 2xl:grid-cols-2">{(order.positions || []).map(position => <WorkshopPositionCard key={position.id} position={position} order={order} day={day} showOperations={!bureauMode}
@@ -327,6 +331,7 @@ export default function WorkshopDispatchPage() {
         </section>)}
         {selected && <OrderDialog key={selected.id} order={selected} canEdit={canEdit} onClose={() => setSelected(null)} onSaved={refresh} />}
         {technicalOrder && <WorkshopTechnicalDocumentsDialog key={technicalOrder.id} order={technicalOrder} onClose={() => setTechnicalOrder(null)} />}
+        {technicalRevisionOrder && <WorkshopTechnicalRevision order={technicalRevisionOrder} onClose={() => setTechnicalRevisionOrder(null)} onSaved={async () => { await refresh(); setFeedback('Révision technique enregistrée. Dossier à contrôler au bureau, sans autorisation de fabrication.'); }} />}
         {bureauOrder && <WorkshopBureauDialog key={bureauOrder.id} order={bureauOrder} onClose={() => setBureauOrder(null)} onSaved={bureauSaved} />}
         {importOpen && <WorkshopImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={order => { setImportOpen(false); if (order?.status === 'DRAFT') setBureauOrder(order); return refresh(); }} />}
     </section>;

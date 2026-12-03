@@ -1234,3 +1234,107 @@ def test_instruction_changes_invalidate_technical_snapshot_but_legacy_hashes_sta
     assert technical_snapshot([row]) == old
     assert technical_snapshot([{**row,"instructions":None}]) == old
     assert technical_snapshot([{**row,"instructions":"Version A"}]) != technical_snapshot([{**row,"instructions":"Version B"}])
+
+
+# Synthetic regression coverage for post-transmission technical revisions.
+def revision_ready(db):
+    batch = create(db, bureau_payload())
+    saved = workshop.review_bureau_order(db, batch['id'], {'expected_revision': batch['revision'], 'review': valid_bureau_review()}, ADMIN)
+    order = workshop.release_order(db, saved['id'], ADMIN)
+    db.commit()
+    return workshop.get_workshop_order(db, order['id'], ADMIN, bureau=True)
+
+
+def technical_change(order, **overrides):
+    return {'expected_revision': order['revision'], 'reason': 'Correction explicite du sens selon document synthétique',
+            'positions': [{'position_id': order['positions'][0]['id'], 'opening': 'Ouvrant à droite'}], **overrides}
+
+
+def test_technical_revision_reopens_without_approval_preserves_data_and_audits(db):
+    order = revision_ready(db)
+    original = deepcopy(order)
+    result = workshop.revise_transmitted_openings(db, order['id'], technical_change(order), ADMIN)
+    db.commit()
+    assert result['status'] == 'DRAFT' and result['revision'] == order['revision'] + 1
+    assert result['positions'][0]['bureau_spec']['opening'] == 'Ouvrant à droite'
+    for key in ('quantity', 'width', 'height', 'color', 'system_type', 'visual_url'):
+        assert result['positions'][0][key] == original['positions'][0][key]
+    for previous, current in zip(original['positions'][0]['operations'], result['positions'][0]['operations']):
+        for key in ('id', 'station', 'status', 'quantity', 'completed_quantity', 'assigned_to', 'active_seconds', 'machine_seconds'):
+            assert current[key] == previous[key]
+    review = result['bureau_review']['review']
+    assert review['document']['authorized'] is False
+    assert review['positions'][0]['checks']['opening'] is False
+    assert review['positions'][0]['checks']['atelier_text'] is False
+    assert result['bureau_review']['source'] == original['bureau_review']['source']
+    assert 'snapshot' not in result['bureau_review']
+    event = db.query(models.WorkshopEvent).filter_by(action='technical-revision').one()
+    assert event.response['before'] == original['bureau_review']
+    assert event.response['after'] == result['bureau_review']
+    reject(db, lambda: workshop.release_order(db, order['id'], ADMIN), 422)
+    task = result['positions'][0]['operations'][0]
+    reject(db, lambda: workshop.assign_task(db, task['id'], {'assigned_to': 'alice'}, ADMIN))
+
+
+def test_technical_revision_rejects_operator_stale_duplicate_unknown_and_noop(db):
+    order = revision_ready(db)
+    reject(db, lambda: workshop.revise_transmitted_openings(db, order['id'], technical_change(order), ALICE), 403)
+    reject(db, lambda: workshop.revise_transmitted_openings(db, order['id'], technical_change(order, expected_revision=order['revision']-1), ADMIN))
+    changes = technical_change(order)['positions']
+    reject(db, lambda: workshop.revise_transmitted_openings(db, order['id'], technical_change(order, positions=changes+changes), ADMIN), 422)
+    reject(db, lambda: workshop.revise_transmitted_openings(db, order['id'], technical_change(order, positions=[{'position_id':999999, 'opening':'Droite'}]), ADMIN), 422)
+    reject(db, lambda: workshop.revise_transmitted_openings(db, order['id'], technical_change(order, positions=[{'position_id':order['positions'][0]['id'], 'opening':order['positions'][0]['bureau_spec']['opening']}]), ADMIN), 422)
+    assert db.get(models.WorkshopBatch, order['id']).revision == order['revision']
+    assert db.query(models.WorkshopEvent).filter_by(action='technical-revision').count() == 0
+
+
+@pytest.mark.parametrize('status', ['DRAFT', 'ASSIGNED', 'IN_PROGRESS', 'DONE', 'CANCELLED'])
+def test_technical_revision_rejects_non_unstarted_transmitted_dossier(db, status):
+    order = revision_ready(db)
+    db.get(models.WorkshopBatch, order['id']).status = status
+    db.commit()
+    reject(db, lambda: workshop.revise_transmitted_openings(db, order['id'], technical_change(order), ADMIN))
+
+
+def test_technical_revision_refuses_work_even_if_batch_status_is_stale(db):
+    order = revision_ready(db)
+    task = order['positions'][0]['operations'][0]
+    assign(db, task)
+    action(db, task, 'start', 'synthetic-start-before-revision')
+    action(db, task, 'pause', 'synthetic-pause-before-revision', reason='Pause fictive')
+    batch = db.get(models.WorkshopBatch, order['id']); batch.status = 'TO_ASSIGN'
+    db.get(models.Planning, task['id']).status = models.PlanningStatus.PENDING
+    db.commit()
+    reject(db, lambda: workshop.revise_transmitted_openings(db, order['id'], technical_change(order, expected_revision=batch.revision), ADMIN))
+
+
+def test_technical_revision_http_schema_auth_and_atomic_conflict(db):
+    order = revision_ready(db)
+    app = FastAPI(); app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: ADMIN
+    with TestClient(app) as client:
+        path = f"/v2/workshop/orders/{order['id']}/technical-revision"
+        assert client.post(path, json={**technical_change(order), 'positions':[{'position_id': order['positions'][0]['id'], 'opening':'  '}]}).status_code == 422
+        assert client.post(path, json={**technical_change(order), 'authorized':True}).status_code == 422
+        response = client.post(path, json=technical_change(order))
+        assert response.status_code == 200 and response.json()['status'] == 'DRAFT'
+        assert client.post(path, json=technical_change(order)).status_code == 409
+        assert db.query(models.WorkshopEvent).filter_by(action='technical-revision').count() == 1
+
+
+def test_technical_revision_three_positions_keep_distinct_quantities(db):
+    data = bureau_payload()
+    data['positions'] = [{**data['positions'][0], 'reference':f'P{i}', 'quantity':i} for i in range(1,4)]
+    data['bureau_source']['positions'] = {f'P{i}': {'warnings':[]} for i in range(1,4)}
+    order = create(db, data)
+    review = valid_bureau_review()
+    review['positions'] = [{**deepcopy(review['positions'][0]), 'reference':f'P{i}'} for i in range(1,4)]
+    workshop.review_bureau_order(db, order['id'], {'expected_revision':order['revision'],'review':review}, ADMIN)
+    order = workshop.release_order(db, order['id'], ADMIN);db.commit()
+    result=workshop.revise_transmitted_openings(db,order['id'],technical_change(order,positions=[{'position_id':p['id'],'opening':'Ouvrant à droite'} for p in order['positions']]),ADMIN)
+    db.commit()
+    assert [p['bureau_spec']['opening'] for p in result['positions']] == ['Ouvrant à droite']*3
+    assert [p['quantity'] for p in result['positions']] == [1,2,3]
+    assert result['status']=='DRAFT'
+    assert len(result['bureau_review']['technical_revision']['changes'])==3

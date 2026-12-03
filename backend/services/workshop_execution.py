@@ -1013,3 +1013,65 @@ def review_released_visuals(db, batch_id, payload, current_user):
             response={"before": previous, "after": changes, "by": user.username, "at": iso(utcnow())}))
     db.flush()
     return serialize_workshop_order(db, batch)
+
+
+def revise_transmitted_openings(db, batch_id, payload, current_user):
+    """Reopen an unstarted, transmitted dossier; never approve or release it."""
+    user = actor(db, current_user)
+    require(db, user, "SALES_EDIT")
+    batch = batch_by_id(db, batch_id, lock=True)
+    if batch.status != "TO_ASSIGN":
+        fail("Révision réservée aux dossiers transmis encore à répartir, avant tout travail atelier")
+    reason = payload["reason"].strip()
+    if len(reason) < 10:
+        fail("Précisez le motif de la révision technique", 422)
+    by_id = {position.id: position for position in batch.positions}
+    requested = payload["positions"]
+    ids = [row["position_id"] for row in requested]
+    if not ids or len(ids) != len(set(ids)) or not set(ids) <= by_id.keys():
+        fail("Positions inconnues ou répétées", 422)
+    tasks = [task for position in batch.positions for task in operations(db, position.id)]
+    task_ids = [task.id for task in tasks]
+    if not task_ids or any(value(task.status) != "PENDING" or task.completed_quantity
+                           for task in tasks):
+        fail("Travail atelier déjà engagé : révision technique non disponible")
+    if (db.query(m.WorkshopSession).filter(m.WorkshopSession.task_id.in_(task_ids)).first() or
+            db.query(m.WorkshopMachineCycle).filter(m.WorkshopMachineCycle.task_id.in_(task_ids)).first()):
+        fail("Historique atelier présent : révision technique non disponible")
+    before = json.loads(json.dumps(batch.bureau_review or {}))
+    envelope = json.loads(json.dumps(before))
+    review = envelope.setdefault("review", {})
+    rows = {row["reference"]: row for row in review.get("positions", [])}
+    changes = []
+    for item in requested:
+        position = by_id[item["position_id"]]
+        if (position.position_type or "FABRICATION") != "FABRICATION" or not item["opening"].strip():
+            fail("Une ouverture renseignée est requise pour une position de fabrication", 422)
+        row = rows.setdefault(position.position_reference, {"reference": position.position_reference, "checks": {}})
+        opening = item["opening"].strip()
+        if opening == row.get("opening", ""):
+            continue
+        changes.append({"position_id": position.id, "reference": position.position_reference,
+                        "before": row.get("opening", ""), "after": opening})
+        row["opening"] = opening
+        row["checks"] = {**row.get("checks", {}), "opening": False, "atelier_text": False}
+    if not changes:
+        fail("Aucune modification technique à enregistrer", 422)
+    old_revision = batch.revision
+    touch(db, batch, payload["expected_revision"], username=user.username)
+    review["positions"] = list(rows.values())
+    review["document"] = {**review.get("document", {}), "authorized": False, "version_checked": False,
+                          "counts_checked": False}
+    envelope.pop("snapshot", None)
+    envelope.pop("validated_positions", None)
+    envelope["technical_revision"] = {"reason": reason, "by": user.username, "at": iso(utcnow()),
+                                      "previous_revision": old_revision, "changes": changes}
+    batch.bureau_review = envelope
+    batch.bureau_control_required = True
+    batch.status = "DRAFT"
+    db.add(m.WorkshopEvent(request_id="technical-revision-" + uuid4().hex, task_id=tasks[0].id,
+        user_id=user.id, action="technical-revision", payload_hash=digest(payload),
+        response={"before": before, "after": envelope, "previous_status": "TO_ASSIGN", "status": "DRAFT",
+                  "previous_revision": old_revision, "revision": batch.revision}))
+    db.flush()
+    return serialize_workshop_order(db, batch)

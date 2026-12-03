@@ -90,6 +90,17 @@ class AtelierVisualReview(Request):
     selections: list[AtelierVisualSelection] = Field(min_length=1, max_length=500)
 
 
+class TechnicalOpeningChange(Request):
+    position_id: StrictInt = Field(gt=0)
+    opening: str = Field(min_length=1, max_length=1000)
+
+
+class TechnicalRevisionAction(Request):
+    expected_revision: StrictInt = Field(ge=1)
+    reason: str = Field(min_length=10, max_length=4000)
+    positions: list[TechnicalOpeningChange] = Field(min_length=1, max_length=500)
+
+
 class BureauPositionReview(Request):
     reference: str = Field(min_length=1, max_length=100)
     checks: BureauPositionChecks = Field(default_factory=BureauPositionChecks)
@@ -457,3 +468,9 @@ async def timer_stop(task_id: int, payload: ReasonAction, db: Session = Depends(
 async def bureau_review(order_id: int, payload: BureauReviewAction, db: Session = Depends(get_db),
                         current_user: dict = Depends(view)):
     return await mutate(db, lambda: service.review_bureau_order(db, order_id, payload.model_dump(), current_user))
+
+
+@router.post("/orders/{order_id}/technical-revision")
+async def technical_revision(order_id: int, payload: TechnicalRevisionAction, db: Session = Depends(get_db),
+                             current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.revise_transmitted_openings(db, order_id, payload.model_dump(), current_user))

@@ -10,7 +10,7 @@ const makeOrders = () => [{
         visual_url: '/v2/workshop/positions/911/visual', source_page: 1, notes: 'Note de fabrication fictive',
         operations: [{ id: 921, station: 'CUT', station_name: 'Débit', status: 'PENDING', assigned_to: null,
             team: null, priority: 0, quantity: 8, completed_quantity: 3, active_seconds: 121, estimated_minutes: 40, issue_notes: null }],
-    }, { id: 912, reference: 'ACC-SYN-01', description: 'Accessoire synthétique sans dimensions', quantity: 8, operations: [] }],
+    }, { id: 912, position_type: 'ACCESSORY', reference: 'ACC-SYN-01', description: 'Accessoire synthétique sans dimensions', quantity: 8, operations: [] }],
 }, { id: 902, reference: 'AT-SYN-902', client_name: 'Bureau synthétique', status: 'DRAFT', priority: 25,
     due_date: null, notes: 'À vérifier au bureau', revision: 1,
     positions: [{ id: 913, reference: 'P-SYN-02', description: 'Ouvrage synthétique', quantity: 1, width: 500, height: 500, operations: [] }],
@@ -44,6 +44,13 @@ async function mockWorkshop(page, options = {}) {
             const office = url.searchParams.get('bureau') === 'true'; state.listModes.push(office);
             const orders = office && state.officeIdentities ? state.orders.map(order => ({ ...order, ...state.officeIdentities[order.id] })) : state.orders;
             return json(state.failOrders ? { detail: 'Service temporairement indisponible' } : orders, state.failOrders ? 503 : 200);
+        }
+        if (path === '/v2/workshop/orders/901/technical-revision') {
+            const body = request.postDataJSON(); state.writes.push({path,body});
+            if (state.conflict) return json({detail:'Révision obsolète, rechargez le dossier'},409);
+            state.orders[0].status = 'DRAFT'; state.orders[0].revision++;
+            for(const change of body.positions) state.orders[0].positions.find(p=>p.id===change.position_id).bureau_spec = {opening:change.opening};
+            return json(state.orders[0]);
         }
         const detailMatch = path.match(/^\/v2\/workshop\/orders\/(\d+)$/);
         if (detailMatch && request.method() === 'GET' && url.searchParams.get('bureau') === 'true') {
@@ -617,4 +624,37 @@ for (const unavailable of [false, true]) test(`import bureau : croquis coté ${u
         expect(confirmed.positions[0].instructions).toBe('Ventilation fictive contrôlée au bureau');
         expect(confirmed.positions[0].description).toBe('Double vitrage et quincaillerie fictifs');
     }
+});
+
+
+test('révision technique après transmission remet au contrôle sans valider', async ({page}) => {
+    const state=await mockWorkshop(page,{roles:['SALES']});
+    const card=page.getByRole('article',{name:'Commande AT-SYN-901',exact:true});
+    await card.getByRole('button',{name:'Révision technique',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Révision technique · AT-SYN-901',exact:true});
+    const save=dialog.getByRole('button',{name:'Enregistrer la révision sans transmettre'});
+    await expect(save).toBeDisabled();
+    await dialog.getByLabel('Ouverture et point de vue — P-SYN-01').fill('Ouvrant à droite');
+    await dialog.getByLabel('Motif et documents de référence').fill('Correction selon devis et fiche de fabrication synthétiques');
+    await save.click();
+    await expect(dialog).not.toBeVisible();
+    expect(state.writes).toHaveLength(1);
+    expect(state.writes[0].path).toContain('/technical-revision');
+    expect(state.writes[0].body.expected_revision).toBe(3);
+    expect(state.writes[0].body.positions).toEqual([{position_id:911,opening:'Ouvrant à droite'}]);
+    expect(state.orders[0].status).toBe('DRAFT');
+    await expect(card).toContainText('Ouvrant à droite');
+});
+
+test('révision technique refuse un conflit sans écraser et sans transmettre', async ({page}) => {
+    const state=await mockWorkshop(page,{roles:['SALES'],conflict:true});
+    await page.getByRole('article',{name:'Commande AT-SYN-901',exact:true}).getByRole('button',{name:'Révision technique',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Révision technique · AT-SYN-901',exact:true});
+    await dialog.getByLabel('Ouverture et point de vue — P-SYN-01').fill('Ouvrant à droite');
+    await dialog.getByLabel('Motif et documents de référence').fill('Correction avec motif synthétique et référence');
+    await dialog.getByRole('button',{name:'Enregistrer la révision sans transmettre'}).click();
+    await expect(dialog.getByRole('alert')).toContainText('Révision obsolète');
+    await expect(dialog.getByRole('button',{name:'Enregistrer la révision sans transmettre'})).toBeDisabled();
+    expect(state.orders[0].status).toBe('TO_ASSIGN');
+    expect(state.writes).toHaveLength(1);
 });
