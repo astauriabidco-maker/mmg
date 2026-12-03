@@ -48,7 +48,7 @@ async function mockWorkshop(page, options = {}) {
         if (path === '/v2/workshop/orders/901/technical-revision') {
             const body = request.postDataJSON(); state.writes.push({path,body});
             if (state.conflict) return json({detail:'Révision obsolète, rechargez le dossier'},409);
-            state.orders[0].status = 'DRAFT'; state.orders[0].revision++;
+            state.orders[0].status = 'DRAFT'; state.orders[0].revision++; state.orders[0].technical_revision={reason:body.reason,by:'bureau-synthetique'};
             for(const change of body.positions) state.orders[0].positions.find(p=>p.id===change.position_id).bureau_spec = {opening:change.opening};
             return json(state.orders[0]);
         }
@@ -644,6 +644,9 @@ test('révision technique après transmission remet au contrôle sans valider', 
     expect(state.writes[0].body.positions).toEqual([{position_id:911,opening:'Ouvrant à droite'}]);
     expect(state.orders[0].status).toBe('DRAFT');
     await expect(card).toContainText('Ouvrant à droite');
+    await expect(card).toContainText('Révision technique à contrôler');
+    await page.getByRole('button',{name:'Voir les dossiers au contrôle'}).click();
+    await expect(card).toBeVisible();
 });
 
 test('révision technique refuse un conflit sans écraser et sans transmettre', async ({page}) => {

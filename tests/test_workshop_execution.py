@@ -1338,3 +1338,21 @@ def test_technical_revision_three_positions_keep_distinct_quantities(db):
     assert [p['quantity'] for p in result['positions']] == [1,2,3]
     assert result['status']=='DRAFT'
     assert len(result['bureau_review']['technical_revision']['changes'])==3
+
+
+def test_technical_revision_office_list_keeps_references_but_chief_cannot_read_private_revision(db):
+    order=revision_ready(db)
+    changed=workshop.revise_transmitted_openings(db,order['id'],technical_change(order),ADMIN)
+    db.commit()
+    office=_bureau_flow_identity(db,'revision_office',['SALES_EDIT'])
+    chief=_bureau_flow_identity(db,'revision_chief',['PROD_VIEW','planning:assign'])
+    private=workshop.list_orders(db,office,bureau=True)[0]
+    assert private['status']=='DRAFT'
+    assert private['positions'][0]['reference']=='P1'
+    assert private['positions'][0]['bureau_spec']['opening']=='Ouvrant à droite'
+    assert private['technical_revision']==changed['bureau_review']['technical_revision']
+    public=workshop.list_orders(db,chief)[0]
+    assert public['positions'][0]['reference'].startswith('POS-')
+    assert not public['positions'][0]['bureau_spec']
+    assert 'technical_revision' not in public
+    reject(db,lambda:workshop.list_orders(db,chief,bureau=True),403)

@@ -406,7 +406,13 @@ def list_orders(db, current_user, bureau=False):
         if bureau:
             # Commercial identity stays in the explicitly authorized office view.
             order.update(reference=batch.reference, atelier_reference=f"AT-{batch.id}",
-                         client_name=batch.client_name)
+                         client_name=batch.client_name,
+                         technical_revision=(batch.bureau_review or {}).get("technical_revision"))
+            office_positions = {position.id: position for position in batch.positions}
+            for entry in order["positions"]:
+                position = office_positions[entry["id"]]
+                entry.update(reference=position.position_reference, system_type=position.system_type,
+                             color=position.color, bureau_spec=bureau_position_spec(batch, position.position_reference))
         orders.append(order)
     return orders
 
