@@ -5,6 +5,9 @@ import './index.css'
 import './styles/eplus.css'
 import './components/ui/primitives.css'
 import { registerServiceWorker } from './registerServiceWorker'
+import { initializeAtelierInstall } from './services/atelierInstall'
+
+initializeAtelierInstall()
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>

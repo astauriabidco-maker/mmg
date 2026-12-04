@@ -12,3 +12,13 @@ html #root .mmg-kiosk-keypad button:disabled { opacity:.55; }
 html #root .mmg-kiosk-pin > button { min-height:72px; font-size:22px; background:#285d50; color:#fff; }
 html #root .mmg-kiosk-home :focus-visible { outline:3px solid #235c9d; outline-offset:3px; }
 @media (max-width:767px) { html #root .mmg-kiosk-home { padding:16px; grid-template-columns:minmax(0,1fr); gap:20px; } html #root .mmg-kiosk-welcome h1 { font-size:28px; } html #root .mmg-kiosk-welcome ol { display:none; } html #root .mmg-kiosk-welcome p { font-size:18px; } html #root .mmg-kiosk-pin { padding:16px; } html #root .mmg-kiosk-keypad button { min-height:64px; } }
+
+html #root .mmg-kiosk-welcome .mmg-atelier-install { margin-top:24px; padding:16px; border:1px solid #8a9690; border-radius:10px; background:#fff; }
+html #root .mmg-kiosk-welcome .mmg-atelier-install h2 { font-size:19px; line-height:1.35; font-weight:650; margin:0 0 8px; }
+html #root .mmg-kiosk-welcome .mmg-atelier-install p,
+html #root .mmg-kiosk-welcome .mmg-atelier-install li { font-size:16px; line-height:1.5; }
+html #root .mmg-kiosk-welcome .mmg-atelier-install ol { margin:8px 0; padding-left:24px; }
+html #root .mmg-kiosk-welcome .mmg-atelier-install summary { cursor:pointer; padding:12px 0; min-height:48px; font-size:16px; }
+html #root .mmg-kiosk-welcome .mmg-atelier-install button { min-height:56px; padding:12px 16px; margin-bottom:8px; font-size:18px; }
+html #root .mmg-kiosk-welcome .mmg-atelier-install a { display:inline-block; padding:12px 0; font-size:16px; text-decoration:underline; }
+html #root .mmg-kiosk-welcome .mmg-atelier-install [role="status"] { margin:8px 0; }
