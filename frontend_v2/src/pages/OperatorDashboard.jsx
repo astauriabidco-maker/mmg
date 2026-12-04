@@ -1,3 +1,4 @@
+import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Square, Clock, List, LogOut, ChevronDown, Repeat, AlertTriangle, CheckCircle2, Users } from 'lucide-react';
@@ -173,6 +174,7 @@ export default function OperatorDashboard() {
         <div className="flex min-h-screen flex-col lg:h-screen lg:flex-row bg-slate-100 lg:overflow-hidden font-sans">
             {/* LEFT COLUMN: QUEUE */}
             <div className="w-full lg:w-1/3 lg:min-h-0 bg-white border-r border-slate-200 flex flex-col z-10 shadow-xl">
+                <div className="max-h-[40vh] shrink-0 overflow-y-auto p-3"><WorkshopProductionGoals /></div>
                 <div className="p-6 border-b border-slate-100 bg-slate-50/50 backdrop-blur-sm relative">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                         <span className="text-[10px] text-slate-400 font-black tracking-widest uppercase">Poste Actuel</span>

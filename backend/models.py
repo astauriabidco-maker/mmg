@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Enum as SAEnum, DateTime, ForeignKey, Float, Boolean, Text, UniqueConstraint, Numeric, JSON, Index, CheckConstraint, LargeBinary
+from sqlalchemy import Date, Column, Integer, String, Enum as SAEnum, DateTime, ForeignKey, Float, Boolean, Text, UniqueConstraint, Numeric, JSON, Index, CheckConstraint, LargeBinary
 from sqlalchemy.orm import deferred, relationship
 from .database import Base
 from .core.time import utcnow
@@ -874,6 +874,26 @@ class WorkshopBatch(Base):
     updated_at = Column(DateTime, nullable=False, default=utcnow)
     updated_by = Column(String, nullable=True)
     positions = relationship("Order", back_populates="workshop_batch")
+
+
+class WorkshopProductionGoal(Base):
+    __tablename__ = "workshop_production_goals"
+    __table_args__ = (
+        CheckConstraint("target_quantity > 0", name="ck_workshop_goal_target"),
+        CheckConstraint("ends_on >= starts_on", name="ck_workshop_goal_period"),
+    )
+    id = Column(Integer, primary_key=True)
+    request_id = Column(String(128), nullable=False, unique=True)
+    label = Column(String(120), nullable=False)
+    operator_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    station = Column(String(120), nullable=False)
+    position_ids = Column(JSON, nullable=False)
+    target_quantity = Column(Integer, nullable=False)
+    starts_on = Column(Date, nullable=False)
+    ends_on = Column(Date, nullable=False)
+    archived = Column(Boolean, nullable=False, default=False, server_default="false")
+    created_by = Column(String(200), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
 
 class WorkshopTechnicalDocument(Base):

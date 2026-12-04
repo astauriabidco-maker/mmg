@@ -58,7 +58,7 @@ test('échéance au jour de Paris, échéance invalide ignorée et dossier termi
 
     const high = { ...makeOrder(1, 'IN_PROGRESS', '2026-07-20'), priority: 100 };
     assert.deepEqual(orderSignals(high, day).map(({ key, tone }) => [key, tone]), [
-        ['running', 'info'], ['late', 'critical'], ['priority', 'priority'],
+        ['running', 'info'], ['late', 'critical'], ['priority', 'warning'],
     ]);
     assert.deepEqual(orderSignals({ ...high, status: 'DONE' }, day).map(({ key, tone }) => [key, tone]), [['done', 'complete']]);
     assert.deepEqual(orderSignals({ ...high, status: 'DRAFT' }, day).map(({ key }) => key), ['draft']);

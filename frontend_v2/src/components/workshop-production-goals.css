@@ -1,0 +1,19 @@
+.mmg-goal-progress { display: block; width: 100%; height: 18px; border: 0; border-radius: 6px; overflow: hidden; background: #e2e8f0; accent-color: #1d4ed8; }
+.mmg-goal-progress::-webkit-progress-bar { background: #e2e8f0; }
+.mmg-goal-progress::-webkit-progress-value { background: #1d4ed8; }
+.mmg-goal-progress::-moz-progress-bar { background: #1d4ed8; }
+.mmg-production-goal--complete .mmg-goal-progress { accent-color: #047857; }
+.mmg-production-goal--complete .mmg-goal-progress::-webkit-progress-value { background: #047857; }
+.mmg-production-goal--complete .mmg-goal-progress::-moz-progress-bar { background: #047857; }
+.mmg-production-goal--warning .mmg-goal-progress { accent-color: #c2410c; }
+.mmg-production-goal--warning .mmg-goal-progress::-webkit-progress-value { background: #c2410c; }
+.mmg-production-goal--warning .mmg-goal-progress::-moz-progress-bar { background: #c2410c; }
+.mmg-production-goal--critical .mmg-goal-progress { accent-color: #b91c1c; }
+.mmg-production-goal--critical .mmg-goal-progress::-webkit-progress-value { background: #b91c1c; }
+.mmg-production-goal--critical .mmg-goal-progress::-moz-progress-bar { background: #b91c1c; }
+@keyframes mmg-urgency-pulse { 50% { opacity: .35; } }
+.mmg-urgency-pulse { animation: mmg-urgency-pulse 2s ease-in-out 3; }
+@media (prefers-reduced-motion: reduce) { .mmg-urgency-pulse { animation: none; } }
+
+html[data-mmg-theme] #root .mmg-operator-simple .operator-task-choice.border-red-400 { border-color:#b91c1c!important; background:#fff1f2!important; }
+html[data-mmg-theme] #root .mmg-operator-simple .operator-task-choice.border-orange-400 { border-color:#c2410c!important; background:#fff7ed!important; }

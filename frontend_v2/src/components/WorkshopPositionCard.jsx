@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import api from '../services/api';
-import { operationSignals } from '../utils/workshopSignals';
+import { operationSignals, urgencyClass } from '../utils/workshopSignals';
 import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopSignalBadges from './WorkshopSignalBadges';
 
@@ -84,7 +84,7 @@ export default function WorkshopPositionCard({ position, order, day, children, r
             {beforeOperations}
             {showOperations && <div className="space-y-3 border-t border-slate-100 p-5">
                 {(position.operations || []).length === 0 && <p className="text-sm text-slate-500">Aucune opération définie.</p>}
-                {(position.operations || []).map(operation => <OperationDisclosure key={operation.id} operation={operation} position={position} compact={compactOperations}><div className="rounded-xl bg-slate-50 p-4">
+                {(position.operations || []).map(operation => <OperationDisclosure key={operation.id} operation={operation} position={position} compact={compactOperations}><div className={`rounded-xl border-2 p-4 ${urgencyClass(operationSignals(operation, order, day))}`}>
                     <div className="flex flex-wrap justify-between gap-2 text-sm"><h4 className="font-bold">{operation.station_name || operation.station}</h4><WorkshopSignalBadges signals={operationSignals(operation, order, day)} /></div>
                     <p className="mt-2 text-sm text-slate-600">{operation.completed_quantity ?? 0} / {operation.quantity ?? position.quantity ?? '—'} unités réalisées · {operation.estimated_minutes == null ? 'Estimation non renseignée' : `${operation.estimated_minutes} min estimées`}</p>
                     <div aria-label="Bilan qualité de l’opération" className="my-3 grid grid-cols-3 gap-2 text-center text-sm">

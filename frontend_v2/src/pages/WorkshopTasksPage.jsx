@@ -1,3 +1,4 @@
+import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -8,7 +9,7 @@ import WorkshopPositionCard from '../components/WorkshopPositionCard';
 import { WorkshopTechnicalDocumentsOperator } from '../components/WorkshopTechnicalDocuments';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
-import { isBlocked, isClosed, isRunning, operationCanStart, operationSignals, sortByAttention, workshopDay } from '../utils/workshopSignals';
+import { isBlocked, isClosed, isRunning, operationCanStart, operationSignals, sortByAttention, workshopDay, urgencyClass } from '../utils/workshopSignals';
 import { productionSummary } from '../utils/workshopOverview';
 import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { userHasPermission } from '../utils/roleNavigation';
@@ -291,11 +292,12 @@ export default function WorkshopTasksPage() {
             <div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
                 <span>{!online ? 'Hors ligne — actions indisponibles' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</span>
                 <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
-                <Button variant="quiet" busy={pending} className="underline min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => void refetch()}>Actualiser</Button>
+                <Button variant="quiet" busy={pending} className="underline min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => { void refetch(); void queryClient.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }}>Actualiser</Button>
             </div>
             {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
             {failure && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}
             {notice && <Alert tone="success" description={notice} />}
+            <div className="mb-5"><WorkshopProductionGoals /></div>
             <section aria-label="Vigilance chronomètres">{tasks.filter(task => task.timer_monitors?.length).map(task => <div key={task.id}><WorkshopTimerAlerts task={task} /></div>)}</section>
             {tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
                 <h2 className="font-bold">Cycles machine en cours</h2>
@@ -315,7 +317,7 @@ export default function WorkshopTasksPage() {
                     </div>
                     {orderGroups.map(group => <div key={group.key} className="operator-order-group">
                         <h3>Commande {group.tasks[0].order_reference}</h3>
-                        {group.tasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-label={`${task.order_reference} / ${task.position_reference} ${stationLabel(task)} · ${relayStatus(task)} · ${task.completed_quantity || 0} / ${task.quantity} pièces · Affecté à : ${task.assigned_to || 'équipe'}`} aria-pressed={task.id === selectedId} onClick={() => selectOperation(task.id)} className="operator-task-choice">
+                        {group.tasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-label={`${task.order_reference} / ${task.position_reference} ${stationLabel(task)} · ${relayStatus(task)} · ${task.completed_quantity || 0} / ${task.quantity} pièces · Affecté à : ${task.assigned_to || 'équipe'}`} aria-pressed={task.id === selectedId} onClick={() => selectOperation(task.id)} className={`operator-task-choice ${urgencyClass(signalsFor(task))}`}>
                             <strong>{stationLabel(task)}</strong>
                             <span>Position {task.position_reference} · {task.material || task.station?.split('_')[0]}</span>
                             <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />

@@ -1,6 +1,6 @@
 """Authenticated workshop tracking API. No legacy launch or stock operation."""
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from hashlib import sha256
 from typing import Literal
 
@@ -16,6 +16,7 @@ from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..core.websocket import manager
 from ..database import get_db
 from .. import models
+from ..services import workshop_goals as goals
 from ..services import workshop_execution as service
 from ..services import workshop_technical_documents as documents
 
@@ -492,3 +493,29 @@ async def bureau_review(order_id: int, payload: BureauReviewAction, db: Session 
 async def technical_revision(order_id: int, payload: TechnicalRevisionAction, db: Session = Depends(get_db),
                              current_user: dict = Depends(view)):
     return await mutate(db, lambda: service.revise_transmitted_openings(db, order_id, payload.model_dump(), current_user))
+
+
+class ProductionGoal(Request):
+    request_id: str = Field(min_length=1, max_length=128)
+    label: str = Field(min_length=1, max_length=120)
+    operator: str = Field(min_length=1, max_length=200)
+    station: str = Field(min_length=1, max_length=120)
+    position_ids: list[StrictInt] = Field(min_length=1, max_length=1000)
+    target_quantity: StrictInt = Field(ge=1, le=1000000)
+    starts_on: date = Field(le=date(9999, 12, 24))
+    period: Literal["day", "week"]
+
+
+@router.get("/production-goals")
+def production_goals(db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return goals.list_goals(db, current_user)
+
+
+@router.post("/production-goals", status_code=201)
+async def create_production_goal(payload: ProductionGoal, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: {"id": goals.create(db, payload.model_dump(), current_user)})
+
+
+@router.post("/production-goals/{goal_id}/archive")
+async def archive_production_goal(goal_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: goals.archive(db, goal_id, current_user))

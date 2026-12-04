@@ -945,6 +945,14 @@ def execute_task(db, task_id, action, payload, current_user):
     if all_tasks and all(value(t.status) == "DONE" for t in all_tasks):
         batch.status = "DONE"
     response = serialize_task(db, task, now)
+    if action == "complete":
+        # Store the delta and attribution with the idempotent completion event.
+        # A later reassignment must never move somebody else's production.
+        response["production_report"] = {
+            "quantity": payload["quantity"], "scrap_quantity": payload.get("scrap_quantity", 0),
+            "operator": user.username, "position_id": task.order_id,
+            "station": task.station, "at": iso(now),
+        }
     if action == "complete" and payload.get("scrap_quantity", 0):
         report = {"quantity": payload["scrap_quantity"], "reason": payload["scrap_reason"].strip(),
                   "by": user.username, "at": iso(now)}
@@ -952,7 +960,7 @@ def execute_task(db, task_id, action, payload, current_user):
         response["last_scrap"] = report
         response["scrap_quantity"] += report["quantity"]
     db.add(m.WorkshopEvent(request_id=request_id, task_id=task.id, user_id=user.id,
-        action=action, payload_hash=fingerprint, response=response))
+        action=action, payload_hash=fingerprint, response=response, created_at=now))
     db.flush()
     return response
 

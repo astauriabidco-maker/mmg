@@ -54,7 +54,7 @@ function deadlineSignal(days) {
 
 function prioritySignal(priority) {
     if (!isPriority(priority)) return null;
-    return signal('priority', Number(priority) >= 100 ? 'Urgente' : 'Prioritaire', 'priority');
+    return signal('priority', Number(priority) >= 100 ? 'Urgente' : 'Prioritaire', 'warning');
 }
 
 export function isOverEstimate(task) {
@@ -87,6 +87,26 @@ function operationPhase(task) {
     return workflow[task.status] || signal('waiting', 'En attente', 'neutral');
 }
 
+// Calendar-day rules match the bureau's date-only deadline. No invented
+// hourly precision or working-hour forecast when those data aren't available.
+export function progressDeadlineSignal(task, order = task, day = workshopDay()) {
+    if (isClosed(task.status)) return null;
+    const priority = Math.max(task.priority || 0, order.order_priority ?? order.priority ?? 0);
+    const quantity = Number(task.quantity);
+    const done = Number(task.completed_quantity || 0);
+    if (isPriority(priority) && dueInDays(order.due_date, day) === 0 &&
+        quantity > 0 && done < quantity / 2) {
+        return signal('risk', 'Risque de retard · moins de 50 % à échéance', 'critical');
+    }
+    return null;
+}
+
+export function urgencyClass(signals) {
+    if (signals.some(item => item.tone === 'critical')) return 'border-red-400 bg-red-50';
+    if (signals.some(item => ['warning', 'priority'].includes(item.tone))) return 'border-orange-400 bg-orange-50';
+    return 'border-slate-200 bg-white';
+}
+
 export function operationSignals(task, order = task, day = workshopDay()) {
     const phase = operationPhase(task);
     if (isClosed(task.status)) return [phase];
@@ -94,6 +114,7 @@ export function operationSignals(task, order = task, day = workshopDay()) {
     if (order !== task && isClosed(order.status)) return [workflow[order.status]];
     const priority = Math.max(task.priority || 0, order.order_priority ?? order.priority ?? 0);
     return [phase, deadlineSignal(dueInDays(order.due_date, day)),
+        progressDeadlineSignal(task, order, day),
         isOverEstimate(task) ? signal('overrun', 'Estimation dépassée', 'critical') : null,
         prioritySignal(priority)].filter(Boolean);
 }
@@ -103,6 +124,7 @@ export function orderSignals(order, day = workshopDay()) {
     if (order.status === 'DRAFT' || isClosed(order.status)) return [phase];
     const operations = (order.positions || []).flatMap(position => position.operations || []);
     return [phase, deadlineSignal(dueInDays(order.due_date, day)),
+        operations.some(task => progressDeadlineSignal(task, order, day)) ? signal('risk', 'Opération prioritaire à risque de retard', 'critical') : null,
         operations.some(task => isBlocked(task.status)) ? signal('blocked', 'Opération bloquée', 'critical') : null,
         operations.some(isOverEstimate) ? signal('overrun', 'Estimation dépassée', 'critical') : null,
         prioritySignal(order.priority)].filter(Boolean);
@@ -111,7 +133,7 @@ export function orderSignals(order, day = workshopDay()) {
 export function attentionRank(signals) {
     const keys = signals.map(item => item.key);
     if (keys.includes('blocked')) return 0;
-    if (keys.includes('late')) return 1;
+    if (keys.includes('late') || keys.includes('risk')) return 1;
     if (keys.includes('overrun')) return 2;
     if (keys.includes('today')) return 3;
     if (keys.includes('priority')) return 4;
