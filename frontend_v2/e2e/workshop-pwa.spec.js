@@ -1,17 +1,19 @@
 import {test,expect,chromium} from '@playwright/test';
 import path from 'node:path';
+test.skip(process.env.MMG_PWA_TESTS !== '1', 'Run with playwright.pwa.config.js after building the application');
 const entry='/atelier?source=pwa';
+async function workerReady(page){await expect.poll(async()=>{try{return await page.evaluate(()=>Boolean(navigator.serviceWorker.controller));}catch{return false;}},{timeout:10000}).toBe(true);}
 test('PWA atelier : manifeste reconnu par Chrome, icônes et accueil PIN',async({page})=>{
  await page.goto(entry);await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href','/atelier.webmanifest');
  const cdp=await page.context().newCDPSession(page);const result=await cdp.send('Page.getAppManifest');expect(result.errors).toEqual([]);const m=JSON.parse(result.data);expect(m.id).toBe('/atelier');expect(m.start_url).toBe(entry);expect(m.name).toBe('MMG Atelier');expect(m.display).toBe('standalone');
  for(const icon of m.icons){const response=await page.request.get(icon.src);expect(response.ok()).toBe(true);}
- await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));await expect.poll(async()=>{const r=await cdp.send('Page.getInstallabilityErrors');return r.installabilityErrors.filter(error=>error.errorId!=='in-incognito');}).toEqual([]);
+ await workerReady(page);await expect.poll(async()=>{const r=await cdp.send('Page.getInstallabilityErrors');return r.installabilityErrors.filter(error=>error.errorId!=='in-incognito');}).toEqual([]);
 });
 test('PWA générale conservée avec son identité et sa page de connexion',async({page})=>{
  await page.goto('/login');await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href','/manifest.webmanifest');const response=await page.request.get('/manifest.webmanifest');const m=await response.json();expect(m.id).toBe('/');expect(m.start_url).toBe('/login?source=pwa');expect(m.name).toBe('MMG Operations');
 });
 test('hors ligne : accueil PIN conservé sans créer de session ni opération',async({page})=>{
- await page.goto(entry);await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+ await page.goto(entry);await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await workerReady(page);
  await expect.poll(()=>page.evaluate(async()=>Boolean(await caches.match('/atelier.html')))).toBe(true);
  await page.context().setOffline(true);await page.reload();await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');
 });
@@ -32,9 +34,9 @@ test.describe('parcours PWA avec services synthétiques uniquement',()=>{
 });
 
 test('profil Chrome isolé non privé : installation proposée sans erreur',async({},info)=>{
- const context=await chromium.launchPersistentContext(path.join(info.outputDir,'chrome-profile'),{headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+ const context=await chromium.launchPersistentContext(path.join(info.outputDir,'chrome-profile'),{headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? {executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH} : {channel:'chrome'})});
  try{
-  const page=context.pages()[0]||await context.newPage();await page.goto('http://127.0.0.1:5191'+entry);await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));const cdp=await context.newCDPSession(page);await expect.poll(async()=>{const r=await cdp.send('Page.getInstallabilityErrors');return r.installabilityErrors;}).toEqual([]);
+  const page=context.pages()[0]||await context.newPage();await page.goto(info.project.use.baseURL+entry);await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await workerReady(page);const cdp=await context.newCDPSession(page);await expect.poll(async()=>{const r=await cdp.send('Page.getInstallabilityErrors');return r.installabilityErrors;}).toEqual([]);
   await info.attach('chrome-installability.json',{body:JSON.stringify(await cdp.send('Page.getInstallabilityErrors')),contentType:'application/json'});await page.screenshot({path:info.outputPath('atelier-pwa-ready.png'),fullPage:true});
  }finally{await context.close();}
 });
