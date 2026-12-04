@@ -56,3 +56,21 @@ test('borne : accueil tactile 2560 sans étirement ni débordement',async({page}
  await mock(page);await page.setViewportSize({width:2560,height:1440});await page.goto('/atelier');await expect(page.getByLabel('PIN personnel',{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect((await page.locator('.mmg-kiosk-home').boundingBox()).width).toBeLessThanOrEqual(1280);await page.screenshot({path:info.outputPath('kiosk-home-2560.png'),fullPage:true});
 });
+
+for(const width of [1920,2560]) {
+ test(`borne alignée ${width} : tâches, fiche et objectifs sans action métier`,async({page},info)=>{
+  const calls=await mock(page);await page.setViewportSize({width,height:1080});
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
+  await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:701,label:'Fenêtres PVC — objectif du jour',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:today,ends_on:today,completed_quantity:6,target_quantity:10,percent:60,remaining_quantity:4,state:'current',archived:false}])}));
+  await page.goto('/atelier');await enter(page);
+  const list=page.getByRole('region',{name:'Mes opérations'}),detail=page.getByRole('region',{name:'Opération sélectionnée'}),goals=page.getByRole('complementary',{name:'Mes objectifs de production'});
+  await expect(goals.getByRole('progressbar')).toHaveAttribute('value','6');
+  const a=await list.boundingBox(),b=await detail.boundingBox(),c=await goals.boundingBox();expect(a.x).toBeLessThan(b.x);expect(b.x).toBeLessThan(c.x);expect(Math.abs(a.y-b.y)).toBeLessThan(2);expect(Math.abs(c.y-b.y)).toBeLessThan(2);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await expect(goals).toContainText('60 %');await expect(goals).toContainText('Reste 4');
+  const action=await detail.getByRole('button',{name:'Déclarer une quantité terminée',exact:true}).boundingBox();expect(action.y+action.height).toBeLessThan(1080);
+  expect(mutations(calls)).toEqual([]);await page.screenshot({path:info.outputPath(`operator-aligned-goals-${width}.png`),fullPage:true});
+  expect(await page.getByRole('button',{name:/^KIOSK-TEST \/ POSITION-A/}).evaluate(el=>{el.classList.add('border-red-400');return getComputedStyle(el).backgroundColor;})).toBe('rgb(255, 241, 242)');
+
+ });
+}

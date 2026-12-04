@@ -82,3 +82,43 @@ html #root .mmg-operator-kiosk .operator-task-choice { min-height:100px!importan
 html #root .mmg-operator-kiosk .operator-task-choice strong { font-size:22px; }
 html #root .mmg-operator-kiosk .operator-secondary-actions button { min-height:64px!important; font-size:20px; }
 @media (max-width:600px) { html #root main.mmg-operator-kiosk { padding:12px 12px 40px; } }
+
+/* One aligned workspace: task navigation, execution, then personal objectives. */
+html #root main.mmg-operator-simple { max-width:1760px; margin:auto; }
+html #root .mmg-operator-simple .operator-page-header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:24px; margin-bottom:16px; }
+html #root .mmg-operator-simple .operator-page-header h1 { margin:0; }
+html #root .mmg-operator-simple .operator-session-controls { display:flex; flex-direction:column; align-items:flex-end; gap:6px; max-width:420px; }
+html #root .mmg-operator-simple .operator-session-controls p { font-size:13px; text-align:right; margin:0; }
+html #root .mmg-operator-simple .operator-sync { margin:4px 0 0; gap:8px; font-size:13px; }
+html #root .mmg-operator-simple .operator-sync button { min-height:44px!important; padding:8px 12px; font-size:15px; }
+html #root .mmg-operator-simple .operator-task-panel { padding:16px; border:1px solid #8a9690; border-radius:12px; background:#fff; max-height:calc(100dvh - 180px)!important; overflow-y:auto; scrollbar-gutter:auto; }
+html #root .mmg-operator-simple .operator-task-panel > h2 { font-size:22px; font-weight:650; line-height:1.3; margin:0 0 12px; }
+html #root .mmg-operator-simple .operator-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 12px; }
+html #root .mmg-operator-simple .operator-filters label { min-width:0; font-size:14px; }
+html #root .mmg-operator-simple .operator-filters select { width:100%; min-width:0; padding:8px; font-size:15px; }
+html #root .mmg-operator-simple .operator-task-views { gap:8px; margin:0 0 12px; }
+html #root .mmg-operator-simple .operator-task-views button { min-height:48px!important; padding:8px!important; font-size:14px; }
+html #root .mmg-operator-simple [aria-label="Opération sélectionnée"] { padding:16px; border:1px solid #8a9690; border-radius:12px; }
+html #root .mmg-operator-simple .operator-goals-slot { grid-column:1 / -1; min-width:0; }
+html #root .mmg-operator-simple .operator-goals-slot > section { margin:0; padding:16px; border:1px solid #8a9690; border-radius:12px; }
+html #root .mmg-operator-simple .operator-goals-slot h2 { font-size:22px; font-weight:650; line-height:1.3; }
+html #root .mmg-operator-simple .operator-goals-slot h3 { font-size:18px; }
+html #root .mmg-operator-simple .operator-goals-slot button { min-height:48px; font-size:15px; padding:8px 12px; }
+html #root .mmg-operator-simple .operator-goals-slot progress { max-width:100%; }
+@media (min-width:1560px) {
+ html #root .mmg-operator-simple .mmg-operation-workspace { grid-template-columns:minmax(280px,320px) minmax(0,1fr) minmax(280px,300px); gap:20px; }
+ html #root .mmg-operator-simple .operator-goals-slot { grid-column:3; grid-row:1; }
+}
+@media (max-width:1023px) {
+ html #root .mmg-operator-simple .operator-task-panel { grid-row:3; max-height:none!important; overflow:visible; }
+ html #root .mmg-operator-simple .operator-goals-slot { grid-row:2; }
+}
+@media (max-width:600px) {
+ html #root .mmg-operator-simple .operator-page-header { grid-template-columns:minmax(0,1fr); gap:8px; }
+ html #root .mmg-operator-simple .operator-session-controls { align-items:flex-start; max-width:100%; }
+ html #root .mmg-operator-simple .operator-session-controls p { text-align:left; }
+ html #root .mmg-operator-simple .operator-sync span:nth-child(2) { flex-basis:100%; }
+}
+
+html #root .mmg-operator-simple .operator-goals-slot [aria-label="Période des objectifs"] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+html #root .mmg-operator-simple .operator-goals-slot [aria-label="Période des objectifs"] button { min-width:0; font-size:14px; padding:8px; }

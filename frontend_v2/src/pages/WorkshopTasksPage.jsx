@@ -281,35 +281,37 @@ export default function WorkshopTasksPage() {
     if (!canView) return <main className="p-6"><h1>Mes tâches opérateur</h1><p>Accès non autorisé.</p><Button variant="secondary" onClick={logout}>Déconnexion</Button></main>;
     return (
         <main className={`mmg-operator-simple ${user?.kiosk ? 'mmg-operator-kiosk' : ''} min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900`}>
-            <header className="flex flex-wrap items-center justify-between gap-4 mb-6">
-                <div><h1 className="text-3xl font-bold">Mes tâches opérateur</h1><p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p></div>
-                <div className="flex flex-wrap items-center gap-4">
-                    {!user?.kiosk && <Link className="underline py-3" to={`/dashboard/${encodeURIComponent(firstStationCode)}`}>Postes atelier</Link>}
-                    <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && (pending || Boolean(attempt.current))} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>
-                    {user?.kiosk && <p className="text-sm">{pending || attempt.current ? 'Enregistrement à confirmer : restez sur cet écran avant de le libérer.' : 'Retour accueil après 90 s sans interaction. La tâche continue.'}</p>}
-                </div>
-            </header>
+            <header className="operator-page-header">
+                <div><h1 className="text-3xl font-bold">Mes tâches opérateur</h1><p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p>
             <div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
                 <span>{!online ? 'Hors ligne — actions indisponibles' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</span>
                 <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
                 <Button variant="quiet" busy={pending} className="underline min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => { void refetch(); void queryClient.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }}>Actualiser</Button>
             </div>
+                </div>
+                <div className="operator-session-controls">
+                    {!user?.kiosk && <Link className="underline py-3" to={`/dashboard/${encodeURIComponent(firstStationCode)}`}>Postes atelier</Link>}
+                    <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && (pending || Boolean(attempt.current))} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>
+                    {user?.kiosk && <p className="text-sm">{pending || attempt.current ? 'Enregistrement à confirmer : restez sur cet écran avant de le libérer.' : 'Retour accueil après 90 s sans interaction. La tâche continue.'}</p>}
+                </div>
+            </header>
+
             {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
             {failure && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}
             {notice && <Alert tone="success" description={notice} />}
-            <div className="mb-5"><WorkshopProductionGoals /></div>
             <section aria-label="Vigilance chronomètres">{tasks.filter(task => task.timer_monitors?.length).map(task => <div key={task.id}><WorkshopTimerAlerts task={task} /></div>)}</section>
             {tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
                 <h2 className="font-bold">Cycles machine en cours</h2>
                 <p className="text-sm mb-2">Ces cycles continuent pendant votre travail sur une autre commande.</p>
                 <div className="flex flex-wrap gap-2">{tasks.filter(task => task.machine_running).map(task => <Button variant="secondary" busy={pending} key={task.id} className={`${buttonStyle} bg-white text-indigo-900`} disabled={disabled} onClick={() => { setSelectedId(task.id); setDialog(null); setStation(''); setTeam(''); setNotice(''); setFailure(null); }}>{task.machine_name} · {task.order_reference} / {task.position_reference}</Button>)}</div>
             </section>}
-            <div className="operator-filters flex flex-wrap gap-4 mb-5">
-                <label>Poste<select aria-label="Poste" className="block min-h-12 rounded-lg p-3" value={station} onChange={event => setStation(event.target.value)}><option value="">Tous mes postes</option>{[...new Set(tasks.map(task => task.station).filter(Boolean))].map(code => <option key={code} value={code}>{tasks.find(task => task.station === code)?.station_name || code}</option>)}</select></label>
-                <label>Équipe<select aria-label="Équipe" className="block min-h-12 rounded-lg p-3" value={team} onChange={event => setTeam(event.target.value)}><option value="">Toutes mes équipes</option>{[...new Set(tasks.map(task => task.team).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select></label>
-            </div>
+
             <div className="mmg-operation-workspace grid lg:grid-cols-[minmax(260px,1fr)_2fr] gap-6">
-                <section id="operator-task-list" aria-label="Mes opérations" className="space-y-3">
+                <section id="operator-task-list" aria-label="Mes opérations" className="operator-task-panel space-y-3"><h2>Mes tâches</h2>
+            <div className="operator-filters flex flex-wrap gap-4 mb-5">
+                <label>Poste<select aria-label="Poste" className="block min-h-12 rounded-lg p-3" value={station} onChange={event => setStation(event.target.value)}><option value="">Tous</option>{[...new Set(tasks.map(task => task.station).filter(Boolean))].map(code => <option key={code} value={code}>{tasks.find(task => task.station === code)?.station_name || code}</option>)}</select></label>
+                <label>Équipe<select aria-label="Équipe" className="block min-h-12 rounded-lg p-3" value={team} onChange={event => setTeam(event.target.value)}><option value="">Toutes</option>{[...new Set(tasks.map(task => task.team).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select></label>
+            </div>
                     {tasksQuery.isLoading && <p>Chargement des tâches…</p>}
                     {!tasksQuery.isLoading && !tasksQuery.isError && visibleTasks.length === 0 && <p>Aucune tâche pour ces filtres.</p>}
                     <div className="operator-task-views" aria-label="Affichage des tâches">
@@ -411,6 +413,7 @@ export default function WorkshopTasksPage() {
 
                     </>}
                 </section>
+                <aside className="operator-goals-slot" aria-label="Mes objectifs de production"><WorkshopProductionGoals /></aside>
             </div>
         </main>
     );
