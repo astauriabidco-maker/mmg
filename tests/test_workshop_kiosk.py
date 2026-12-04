@@ -67,3 +67,21 @@ def test_failed_attempts_share_ip_budget_without_username(setup):
 @pytest.mark.parametrize("pin",["12","12345","abcd"])
 def test_only_four_numeric_digits_are_accepted(setup,pin):
     client,_=setup; assert client.post("/workshop-kiosk/token",json={"pin":pin}).status_code==422
+
+def test_operator_keeps_existing_debit_role_and_permissions(setup):
+    client,sessions=setup; add(sessions)
+    with sessions() as db:
+        extra_permission=models.Permission(code="planning:start",description="Start test")
+        extra=models.Role(name="DEBIT_OPERATOR",permissions=[extra_permission]);db.add(extra)
+        user=db.query(models.User).one();user.secondary_roles.append(extra);db.commit()
+    response=client.post("/workshop-kiosk/token",json={"pin":"1234"});assert response.status_code==200
+    data=response.json();assert set(data["roles"])=={"OPERATOR","DEBIT_OPERATOR"};assert set(data["permissions"])=={"PROD_VIEW","planning:start"}
+    with sessions() as db:
+        claims=security.authenticate_token(data["access_token"],db);assert set(claims["roles"])=={"OPERATOR","DEBIT_OPERATOR"}
+        user=db.query(models.User).one();assert user.additional_roles==["DEBIT_OPERATOR"] and user.last_login_at is None
+
+def test_shared_pin_remains_ambiguous_with_debit_secondary_role(setup):
+    client,sessions=setup;add(sessions);add(sessions,"operator-b")
+    with sessions() as db:
+        extra=models.Role(name="DEBIT_OPERATOR");db.add(extra);user=db.query(models.User).filter(models.User.username=="operator-b").one();user.secondary_roles.append(extra);db.commit()
+    assert client.post("/workshop-kiosk/token",json={"pin":"1234"}).status_code==401

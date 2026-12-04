@@ -23,7 +23,7 @@ def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = D
     candidates = db.query(models.User).filter(models.User.role == "OPERATOR", models.User.is_active.is_(True)).all()
     matches = []
     for user in candidates:
-        if set(user.role_names) != {"OPERATOR"} or user.access_mode not in ("PIN", "HYBRID") or user.invitation_status != "ACTIVE":
+        if not set(user.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"}) or user.access_mode not in ("PIN", "HYBRID") or user.invitation_status != "ACTIVE":
             continue
         try:
             matched = bool(user.pin_hash) and security.verify_password(credentials.pin, user.pin_hash)
