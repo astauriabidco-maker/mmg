@@ -103,6 +103,7 @@ async function mockWorkshop(page, options = {}) {
             state.orders[0].status = 'TO_ASSIGN';
             return json(state.orders[0]);
         }
+        if (path === '/v2/workshop/production-goals') return json(state.failGoals ? {detail:'Service temporairement indisponible'} : state.goals || [], state.failGoals ? 503 : 200);
         if (path === '/v2/workshop/resources') { state.resourceReads++; return json({
             stations: [{ code: 'CUT', display_name: 'Débit', material: 'ALU', order_index: 1 }],
             operators: state.operatorResources || [{ username: 'synthetic-cut', full_name: 'Opérateur débit fictif', stations: ['CUT'] },
@@ -817,6 +818,7 @@ test('accueil pragmatique : filtre les postes libres et ouvre directement leur p
 });
 for(const width of [1280,390])test('accueil pragmatique : commandes accessibles rapidement à '+width+'px',async({page},testInfo)=>{
  await page.setViewportSize({width,height:width===1280?800:844});const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});
+ await expect(page.getByRole('region',{name:'Objectifs de production',exact:true})).toHaveAttribute('data-operator-empty','true');
  const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});const box=await card.boundingBox();expect(box.y).toBeLessThan(width===1280?430:610);
  const action=await card.getByRole('button',{name:/Attribuer|Organiser cette commande/}).boundingBox(),help=await page.getByRole('button',{name:'Ouvrir Aya'}).boundingBox();
  expect(action.x+action.width<=help.x||help.x+help.width<=action.x||action.y+action.height<=help.y||help.y+help.height<=action.y).toBeTruthy();
@@ -984,4 +986,28 @@ test('atelier : un changement de matière refusé conserve les choix de commande
  const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});await openCoordinationPosition(page);await page.getByText('Confier cette commande à un opérateur',{exact:true}).click();const form=page.getByRole('form',{name:'Affectation de la commande entière'});await form.getByLabel('Opérateur de la commande').selectOption('synthetic-cut');
  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('group',{name:'Atelier de destination'}).getByRole('button',{name:/Atelier ALU/}).click();await expect(form.getByLabel('Opérateur de la commande')).toHaveValue('synthetic-cut');
  await form.getByRole('button',{name:'Annuler les choix de commande'}).click();await page.getByRole('group',{name:'Atelier de destination'}).getByRole('button',{name:/Atelier ALU/}).click();await expect(page.getByRole('heading',{name:'Mon atelier',exact:true})).toBeVisible();expect(state.writes).toEqual([]);
+});
+
+for(const width of [1280,390])test('densité : objectifs vides, historique, progression et erreur à '+width+'px',async({page},testInfo)=>{
+ await page.setViewportSize({width,height:width===1280?800:844});
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});
+ const goals=page.getByRole('region',{name:'Objectifs de production',exact:true});
+ await expect(goals).toHaveAttribute('data-operator-empty','true');
+ const height=(await goals.boundingBox()).height;expect(height).toBeLessThan(width===1280?110:170);
+ for(const button of await goals.getByRole('button').all())expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+ await goals.getByRole('button',{name:'Historique',exact:true}).click();
+ await expect(goals.getByText('Aucun objectif dans l’historique.',{exact:true})).toBeVisible();
+ await goals.getByRole('button',{name:'En cours et à venir',exact:true}).click();
+ state.goals=[{id:8,label:'Portes et ensembles fictifs',operator_name:'Opérateur synthétique',station:'Débit',starts_on:'2026-01-01',ends_on:'2099-12-31',completed_quantity:1,target_quantity:4,percent:25,remaining_quantity:3,state:'active',archived:false}];
+ await page.getByRole('button',{name:'Actualiser',exact:true}).click();
+ await expect(goals.getByRole('progressbar')).toHaveAttribute('value','1');
+ await expect(goals).not.toHaveAttribute('data-operator-empty','true');
+ await expect(goals.locator('p').filter({hasText:/^25 %$/})).toBeVisible();
+ await expect(goals.getByText('Pièces bonnes déclarées au poste · Tous types d’ouvrages · Rebuts exclus',{exact:true})).toBeVisible();
+ await page.screenshot({path:testInfo.outputPath('objectifs-actifs-'+width+'.png'),fullPage:true});
+ state.failGoals=true;await page.getByRole('button',{name:'Actualiser',exact:true}).click();
+ await expect(goals.getByRole('button',{name:'Réessayer les objectifs',exact:true})).toBeVisible({timeout:15000});
+ await expect(goals).not.toHaveAttribute('data-operator-empty','true');
+ await expect(goals.getByRole('progressbar')).toHaveAttribute('value','1');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();expect(state.writes).toEqual([]);
 });
