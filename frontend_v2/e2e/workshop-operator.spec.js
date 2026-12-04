@@ -645,9 +645,15 @@ for (const width of [390,1440]) {
   const action=selected(page).getByRole('region',{name:'Prochaine action'});const resume=action.getByRole('button',{name:'Reprendre',exact:true});await expect(resume).toBeVisible();
   const summary=action.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('1Pièces faites');await expect(summary).toContainText('1Restantes à faire');
   const a=await summary.boundingBox(),b=await resume.boundingBox();expect(a.y+a.height).toBeLessThan(b.y);expect(b.y-a.y-a.height).toBeLessThan(160);
+  const made=await summary.locator('.operator-good').boundingBox(),left=await summary.locator('.operator-remaining').boundingBox();expect(left.x-made.x).toBeLessThan(190);
+  expect((await selected(page).getByRole('region',{name:'Consignes du bureau'}).boundingBox()).height).toBeLessThan(180);
+  expect((await selected(page).getByRole('region',{name:'Temps de l’opération'}).boundingBox()).height).toBeLessThan(140);
+  await expect(selected(page).getByLabel('Temps actif',{exact:true})).toHaveText('00:00:00');
+  await expect(selected(page).getByLabel('Temps machine autonome',{exact:true})).toHaveText('00:00:00');
+
   const plan=page.getByRole('img',{name:'Plan de la position POS-TEST-A',exact:true});await expect(plan).toBeVisible();expect((await plan.boundingBox()).height).toBeLessThanOrEqual(181);
   await page.getByRole('button',{name:'Agrandir le schéma',exact:true}).click();await expect(page.getByRole('img',{name:'Schéma agrandi de la position POS-TEST-A',exact:true})).toBeVisible();
   expect(state.commands).toEqual([]);expect(state.tasks[0].completed_quantity).toBe(1);expect(state.tasks[0].assigned_to).toBe('operator-a');
-  await page.keyboard.press('Escape');await page.screenshot({path:testInfo.outputPath(`operator-compact-${width}.png`),fullPage:true});
+  await page.keyboard.press('Escape');await page.screenshot({path:testInfo.outputPath(`operator-density-${width}.png`),fullPage:true});
  });
 }

@@ -50,7 +50,7 @@ html #root .mmg-operator-simple { padding-bottom:88px; }
 }
 
 /* Keep production progress beside the action and the sketch enlargeable. */
-html #root .mmg-operator-simple .operator-production-summary { display:grid; grid-template-columns:1fr 1fr; gap:8px 20px; margin:0 0 12px; }
+html #root .mmg-operator-simple .operator-production-summary { display:grid; grid-template-columns:1fr 1fr; gap:8px 24px; width:100%; max-width:340px; margin:0 0 12px; }
 html #root .mmg-operator-simple .operator-production-summary > div { background:transparent; color:#182b26; text-align:left; padding:0; }
 html #root .mmg-operator-simple .operator-production-summary strong { font-size:32px; font-variant-numeric:tabular-nums; line-height:1.15; }
 html #root .mmg-operator-simple .operator-production-summary span { font-size:16px; font-weight:600; }
@@ -58,3 +58,19 @@ html #root .mmg-operator-simple .operator-production-summary .operator-scrap { g
 html #root .mmg-operator-simple .operator-production-summary .operator-scrap strong { font-size:16px; }
 html #root .mmg-operator-simple [aria-label="Fiche technique de la position"] > article > div:first-child { padding:12px; gap:16px; }
 html #root .mmg-operator-simple [aria-label="Fiche technique de la position"] > article > div:first-child img { max-height:180px; min-height:0; width:auto; max-width:100%; object-fit:contain; }
+
+/* Compact supporting information without hiding instructions or timer values. */
+html #root .mmg-operator-simple .operator-guidance { display:flex; flex-wrap:wrap; align-items:start; gap:0 24px; margin:8px 0; padding:10px 12px; border:1px solid #8a9690; border-radius:10px; background:transparent!important; }
+html #root .mmg-operator-simple .operator-guidance > * { margin:0!important; min-width:0; }
+html #root .mmg-operator-simple .operator-guidance h3 { flex-basis:100%; font-size:16px; font-weight:650; }
+html #root .mmg-operator-simple .operator-guidance .operator-followup { max-width:100%; }
+html #root .mmg-operator-simple .operator-guidance .operator-followup[open] { flex-basis:100%; }
+html #root .mmg-operator-simple .operator-guidance .operator-followup summary { padding:8px 0; min-height:44px; font-size:15px; }
+html #root .mmg-operator-simple .operator-guidance [role="alert"] { flex-basis:100%; }
+html #root .mmg-operator-simple .operator-progress-meta { display:flex; flex-wrap:wrap; gap:4px 20px; margin:8px 0; font-size:14px; }
+html #root .mmg-operator-simple .operator-progress-meta p { margin:0; }
+html #root .mmg-operator-simple .operator-time-summary { display:grid; grid-template-columns:repeat(2,minmax(0,200px)); gap:16px; padding:10px 0; margin:0; border-top:1px solid #8a9690; }
+html #root .mmg-operator-simple .operator-time-summary h3 { font-size:14px; font-weight:600; margin:0 0 2px; }
+html #root .mmg-operator-simple .operator-time-summary p { margin:0; }
+html #root .mmg-operator-simple .operator-time-summary [aria-label] { font-family:ui-monospace,monospace; font-size:22px; line-height:1.2; font-variant-numeric:tabular-nums; }
+html #root .mmg-operator-simple .operator-time-summary .operator-time-help { font-size:13px; line-height:1.4; margin-top:4px; }

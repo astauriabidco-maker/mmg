@@ -352,7 +352,7 @@ export default function WorkshopTasksPage() {
                         </div>{selected.last_scrap && <p className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-900">Dernier rebut : {selected.last_scrap.reason} · {selected.last_scrap.by}. Le reste à produire compte uniquement les pièces bonnes manquantes.</p>}
 
                         <WorkshopTechnicalDocumentsOperator key={selected.position_id} positionId={selected.position_id} username={user?.username} />
-                        <section aria-label="Consignes du bureau" className="my-5 rounded-xl border-2 border-blue-200 bg-blue-50 p-4 space-y-3">
+                        <section aria-label="Consignes du bureau" className="operator-guidance">
                             <h3 className="text-lg font-bold">Consignes du bureau</h3><details className="operator-followup"><summary>Affectation et priorité du poste</summary><p>Affecté à : {selected.assigned_to || 'équipe'} · Équipe : {selected.team || 'Sans équipe'} · Priorité opération : {selected.priority ?? '—'}</p></details>
                             {bureauChanged && <Alert tone="warning" announcement="assertive"><p className="font-bold">Consignes modifiées pendant votre consultation. Vérifiez la priorité et la date avant de poursuivre.</p><Button variant="quiet" className="underline min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</Button></Alert>}
                             <details className="operator-followup"><summary>Priorité, date et révision</summary>                            <dl className="flex flex-wrap gap-5">
@@ -364,12 +364,12 @@ export default function WorkshopTasksPage() {
 
                         {selected.issue_notes && <p className="bg-amber-50 p-3 mb-4 whitespace-pre-wrap">Blocage : {selected.issue_notes}</p>}
                         {blocked && <Alert tone="warning" className="mb-4" description="Le chef d’atelier doit lever ce blocage avant reprise." />}
-                        <p className="text-lg">Réalisé : {selected.completed_quantity || 0} / {selected.quantity} pièces</p>
-                        <p>Disponible en amont : {selected.available_quantity == null ? 'en attente de synchronisation' : `${available(selected)} pièce(s)`}</p>
-                        <p className="text-4xl font-mono my-5" aria-label="Temps actif">{formatTime(Number(selected.active_seconds || 0) + elapsed)}</p>
-                        <p className="text-sm text-slate-500 mb-4">Temps cumulé serveur{ownActive ? ' + session en cours' : ''}{!online || tasksQuery.isError ? ' · estimation depuis la dernière synchronisation' : ''}</p>
-                        <p className="text-xl font-mono" aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds || 0) + machineElapsed)}</p>
-                        <p className="text-sm text-slate-500 mb-4">Temps machine autonome, séparé du temps opérateur.</p>
+                        <div className="operator-progress-meta"><p>Réalisé : {selected.completed_quantity || 0} / {selected.quantity} pièces</p>
+                        <p>Disponible en amont : {selected.available_quantity == null ? 'en attente de synchronisation' : `${available(selected)} pièce(s)`}</p></div>
+                        <section aria-label="Temps de l’opération" className="operator-time-summary">
+                            <div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number(selected.active_seconds || 0) + elapsed)}</p><p className="operator-time-help">Temps cumulé serveur{ownActive ? ' + session en cours' : ''}{!online || tasksQuery.isError ? ' · estimation depuis la dernière synchronisation' : ''}</p></div>
+                            <div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds || 0) + machineElapsed)}</p><p className="operator-time-help">Cycle autonome, séparé du temps opérateur.</p></div>
+                        </section>
                         {selected.machine_running && <Alert tone="info" className="mb-4">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Vous pouvez travailler sur une autre tâche. La fin du cycle ne valide aucune pièce automatiquement.</Alert>}
                         {selected.participant_usernames?.length > 0 && <section aria-label="Travail en équipe" className="mb-4 rounded-xl border border-blue-200 p-4">
                             <h3 className="font-bold">Travail en équipe</h3><p>Responsable : {owner(selected) || selected.assigned_to}. Seul le responsable déclare les pièces produites.</p>
