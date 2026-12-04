@@ -40,3 +40,25 @@ export function tasksByOrder(rows) {
  }
  return [...groups.values()];
 }
+
+
+export function orderGuidance(order) {
+ const summary=positionSummary(order);
+ const candidates=(order.positions||[]).flatMap(position=>(position.operations||[]).map(task=>({position,task})));
+ const base={summary,targetPositionId:null};
+ if(order.status==='DRAFT')return {...base,kind:'bureau',rank:5,label:'En attente du bureau',action:'Contrôle bureau requis'};
+ if(['CANCELLED','DONE','COMPLETED'].includes(order.status))return {...base,kind:'history',rank:6,label:order.status==='CANCELLED'?'Commande annulée':'Commande terminée',action:'Consulter la répartition'};
+ if(summary.blocked) return {...base,kind:'blocked',rank:0,label:summary.blocked===1?'Un blocage à traiter':summary.blocked+' blocages à traiter',action:'Voir le blocage',targetPositionId:candidates.find(row=>isBlocked(row.task.status))?.position.id};
+ if(summary.unassigned)return {...base,kind:'assign',rank:1,label:summary.unassigned===1?'Un poste reste à attribuer':summary.unassigned+' postes restent à attribuer',action:'Organiser cette commande',targetPositionId:candidates.find(row=>canAssignTogether(row.task))?.position.id};
+ if(!summary.operations)return {...base,kind:'check',rank:2,label:'Aucun poste défini · à vérifier',action:'Consulter la répartition'};
+ if(summary.running)return {...base,kind:'running',rank:3,label:'Travail en cours',action:'Consulter la répartition'};
+ return {...base,kind:'organized',rank:4,label:summary.open?'Affectations en place':'Opérations terminées',action:'Consulter la répartition'};
+}
+
+export function sortCoordinationOrders(orders) {
+ return orders.map((order,index)=>({order,index,guidance:orderGuidance(order)})).sort((a,b)=>
+  a.guidance.rank-b.guidance.rank ||
+  Number(b.order.priority||0)-Number(a.order.priority||0) ||
+  String(a.order.due_date||'9999').localeCompare(String(b.order.due_date||'9999')) ||
+  a.index-b.index).map(row=>row.order);
+}

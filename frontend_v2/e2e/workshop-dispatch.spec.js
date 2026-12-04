@@ -671,12 +671,13 @@ const chiefPermissions=['PROD_VIEW','PROD_EDIT','planning:assign','planning:unbl
 async function openCoordinationPosition(page){
  await page.getByRole('article',{name:'Dossier reçu AT-SYN-901',exact:true}).getByRole('button',{name:/Organiser|Consulter la répartition/}).click();
  const section=page.getByRole('region',{name:'Dossier à organiser',exact:true});
- await section.locator('summary').filter({hasText:'Position P-SYN-01'}).click();return section;
+ const position=section.locator('details.mmg-coordination-position').filter({has:page.locator('summary').filter({hasText:'Position P-SYN-01'})});
+ if(await position.getAttribute('open')===null)await position.locator(':scope > summary').click();return section;
 }
 test('Mon atelier conserve les affectations et donne accès au détail',async({page},testInfo)=>{
  const data=makeOrders();data[0].positions[0].operations[0].assigned_to='synthetic-cut';
  const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,orders:data});
- await expect(page.getByRole('link',{name:/Mes tâches personnelles/})).toBeVisible();
+ await page.getByText('Filtres complémentaires',{exact:true}).click();await expect(page.getByRole('link',{name:/Mes tâches personnelles/})).toBeVisible();await page.getByText('Filtres complémentaires',{exact:true}).click();
  await expect(page.getByLabel('Opérateur autorisé')).toHaveCount(0);
  await expect(page.getByRole('article',{name:'Dossier reçu AT-SYN-901'})).toContainText('Affectations en place');
  await page.screenshot({path:testInfo.outputPath('mon-atelier-commandes.png'),fullPage:true});
@@ -766,4 +767,27 @@ test('suivi chef : les opérations restent regroupées par commande',async({page
  await expect(group).toHaveCount(1);await expect(group.locator('summary')).toContainText('1 opération(s)');
  await expect(group.getByRole('button',{name:/AT-SYN-901/})).not.toBeVisible();
  await group.locator('summary').click();await expect(group.getByRole('button',{name:/AT-SYN-901/})).toBeVisible();expect(state.writes).toEqual([]);
+});
+
+
+test('accueil pragmatique : filtre les postes libres et ouvre directement leur position',async({page})=>{
+ const data=makeOrders();data[0].positions[0].operations[0].assigned_to='synthetic-cut';
+ data[0].positions.push({id:914,reference:'P-LIBRE',quantity:1,width:600,height:900,operations:[{id:925,station:'CUT',station_name:'Débit',status:'PENDING',assigned_to:null,quantity:1}]});
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,orders:data});
+ await page.getByRole('group',{name:'Travail à traiter'}).getByRole('button',{name:/À répartir/}).click();
+ await expect(page.getByRole('article',{name:'Dossier reçu AT-SYN-902'})).toHaveCount(0);
+ await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:'Organiser cette commande'}).click();
+ const section=page.getByRole('region',{name:'Dossier à organiser'});
+ await expect(section.locator('details.mmg-coordination-position').filter({hasText:'Position P-LIBRE'})).toHaveAttribute('open','');
+ await expect(section.getByLabel('Opérateur de la position')).toBeVisible();expect(state.writes).toEqual([]);
+});
+for(const width of [1280,390])test('accueil pragmatique : commandes accessibles rapidement à '+width+'px',async({page},testInfo)=>{
+ await page.setViewportSize({width,height:width===1280?800:844});const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});
+ const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});const box=await card.boundingBox();expect(box.y).toBeLessThan(width===1280?360:610);
+ const action=await card.getByRole('button',{name:'Organiser cette commande'}).boundingBox(),help=await page.getByRole('button',{name:'Ouvrir Aya'}).boundingBox();
+ expect(action.x+action.width<=help.x||help.x+help.width<=action.x||action.y+action.height<=help.y||help.y+help.height<=action.y).toBeTruthy();
+ await testInfo.attach('mesures-espace',{body:JSON.stringify({viewport:width,firstCommandTop:box.y,cardHeight:box.height,assistantDoesNotCoverAction:true}),contentType:'application/json'});
+
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+ await page.screenshot({path:testInfo.outputPath('accueil-pragmatique-'+width+'.png'),fullPage:true});expect(state.writes).toEqual([]);
 });

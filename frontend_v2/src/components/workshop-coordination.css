@@ -49,3 +49,41 @@ html[data-mmg-theme="industrial"] #root .mmg-coordination-nav button.is-current[
 .mmg-coordination-extra-filters>div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;margin-top:.75rem;}
 .mmg-coordination-extra-filters[open] {grid-column:1/-1;}
 @media(max-width:650px){.mmg-coordination-filters {grid-template-columns:minmax(0,1fr);}.mmg-coordination-extra-filters>div {grid-template-columns:minmax(0,1fr);}}
+
+
+/* Compact coordination: decisions first, details on demand; touch targets stay >=44px. */
+.mmg-chief-workspace {padding:1rem;}
+.mmg-chief-workspace.space-y-6>*+* {margin-top:1rem;}
+.mmg-chief-workspace>header {align-items:center;}
+.mmg-chief-workspace>header h2 {font-size:1.375rem;}
+.mmg-chief-sync {font-size:.8125rem;color:#425560;padding-top:.75rem;border-top:1px solid #cbd5da;}
+.mmg-chief-sync>summary {cursor:pointer;min-height:44px;padding:.65rem 0;}
+.mmg-coordination-nav {padding-bottom:.5rem;}
+.mmg-coordination-nav button {min-height:44px;padding:.55rem .75rem;border-radius:8px;font-size:.875rem;}
+.mmg-coordination-filters {margin:.75rem 0;gap:.75rem;}
+.mmg-coordination-filters label {font-size:.8125rem;}
+.mmg-coordination-extra-filters .mmg-coordination-link {font-size:.875rem;grid-column:1/-1;}
+.mmg-coordination-focus {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;max-width:560px;margin:.75rem 0 .25rem;}
+.mmg-coordination-focus button {min-height:44px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.4rem;border:1px solid #bac8cf;background:#fff;border-radius:8px;padding:.5rem;font-size:.875rem;}
+.mmg-coordination-focus button[aria-pressed=true] {border-color:#153e47;font-weight:600;background:#e8f0f1;color:#153e47;}
+.mmg-coordination-focus button span {font-variant-numeric:tabular-nums;}
+.mmg-coordination-section-heading {padding:.6rem 0;gap:.5rem;}
+.mmg-coordination-order-grid {gap:1rem;}
+.mmg-coordination-order-grid .mmg-coordination-order {padding:1rem;gap:.75rem;}
+.mmg-coordination-order-title {display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:.75rem;}
+.mmg-coordination-order-title h4 {font-size:1.125rem;margin:0 0 .25rem;}
+.mmg-coordination-order-title p {font-size:.8125rem;line-height:1.5;}
+.mmg-order-thumbnail {height:88px;margin:0;}
+.mmg-coordination-order-grid .mmg-coordination-order-state {font-size:.875rem;gap:.25rem;}
+.mmg-coordination-order-state strong {display:flex;gap:.5rem;align-items:center;}
+.mmg-coordination-order-state>span {font-size:.8125rem;color:#425560;line-height:1.5;}
+.mmg-coordination-order-grid .mmg-coordination-order--blocked {border-color:#a6382e;}
+.mmg-coordination-order--blocked .mmg-coordination-order-state strong {color:#8f241d;}
+.mmg-coordination-detail {margin-top:1rem;padding-top:.75rem;}
+.mmg-coordination-detail>p {margin:.5rem 0 .75rem;}
+@media(max-width:650px){.mmg-chief-workspace {padding:.75rem;}.mmg-coordination-order-grid {gap:.75rem;}.mmg-coordination-nav {display:flex;flex-wrap:nowrap;}.mmg-coordination-nav button {flex:1;min-width:0;width:auto;padding:.5rem;font-size:.8125rem;}.mmg-coordination-nav button svg {flex-shrink:0;width:18px;}.mmg-coordination-nav button span {overflow-wrap:anywhere;}.mmg-order-thumbnail {height:88px;}.mmg-coordination-focus button {font-size:.8125rem;}}
+
+html[data-mmg-theme="industrial"] #root section.mmg-chief-workspace {padding:1rem;}
+.mmg-chief-workspace.space-y-6>:not([hidden])~:not([hidden]) {margin-top:1rem;}
+#root:has(.mmg-chief-workspace) button[aria-label="Ouvrir Aya"] {position:relative;inset:auto;margin:.75rem 1rem .75rem auto;width:48px;height:48px;box-shadow:none;}
+@media(max-width:650px){html[data-mmg-theme="industrial"] #root section.mmg-chief-workspace {padding:.75rem;}}
