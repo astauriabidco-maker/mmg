@@ -95,6 +95,7 @@ export function getDefaultPathForUser(user) {
     if (userHasPermission(user, 'PURCHASES_VIEW')) return '/manager?view=purchases';
     if (roles.some(role => STOCK_HOME_ROLES.has(role))) return shouldUseStockMobile() ? '/stock-mobile' : '/stock/dashboard';
     if (roles.some(role => ATELIER_HOME_ROLES.has(role))) {
+        if (userHasPermission(user, 'PROD_VIEW')) return '/workshop/tasks';
         const firstStation = Array.isArray(user?.stations) && user.stations.length > 0 ? user.stations[0] : null;
         const stationCode = typeof firstStation === 'string' ? firstStation : firstStation?.code;
         return `/dashboard/${stationCode || 'PVC_DEBIT'}`;
