@@ -4,7 +4,8 @@ import { Link } from 'react-router-dom';
 import { Inbox, Users, ArrowRight, AlertTriangle } from 'lucide-react';
 import Button from './ui/Button';
 import { coordinationRows, teamRows, coordinationPriority, tasksByOrder, orderGuidance, sortCoordinationOrders, positionsForWorkshop, materialsForOrder, workshopLabel } from '../utils/workshopCoordination';
-import { isBlocked } from '../utils/workshopSignals';
+import { isBlocked, orderSignals, workshopDay } from '../utils/workshopSignals';
+import WorkshopSignalBadges from './WorkshopSignalBadges';
 import { relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopOrderThumbnail from './WorkshopOrderThumbnail';
 import './workshop-coordination.css';
@@ -46,8 +47,13 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     }
     function navigate(value) {setPane(value);}
     const tabs=[['received','Commandes reçues',Inbox],['team','Équipes et suivi',Users]];
-    function renderOrder(order){const guide=orderGuidance(order);const summary=guide.summary;const draft=order.status==='DRAFT';return <article aria-label={`Dossier reçu ${order.reference}`} key={order.id} className={"mmg-coordination-order mmg-coordination-order--"+guide.kind}>
-                <div className="mmg-coordination-order-title"><WorkshopOrderThumbnail position={(order.positions||[]).find(position=>position.visual_url)} /><div><h4>{workshopLabel(order)}</h4>{order.commercial_reference&&order.commercial_reference!==order.reference?<p className="mmg-coordination-secondary">{[order.commercial_reference,order.reference].filter(Boolean).join(' · ')}</p>:null}<p>{summary.positions} position(s) · {summary.quantity} unité(s) · {materialsForOrder(orders.find(full=>full.id===order.id)||order).join(' + ')}</p>{material!=='ALL'&&<p className="mmg-coordination-secondary">Partie {material} · {summary.positions} / {(orders.find(full=>full.id===order.id)?.positions||[]).length} positions du dossier</p>}<p className="mmg-coordination-secondary">Priorité : {coordinationPriority(order.priority)}</p><p className="mmg-coordination-secondary">{order.due_date?'Échéance : '+order.due_date.slice(0,10).split('-').reverse().join('/'):'Sans échéance'}</p></div></div>
+    const day=workshopDay();
+    function renderOrder(order){
+        const guide=orderGuidance(order);const summary=guide.summary;const draft=order.status==='DRAFT';
+        const alerts=orderSignals(order,day).filter(signal=>['priority','today','tomorrow','late','risk','blocked','overrun'].includes(signal.key));
+        const urgency=alerts.some(signal=>signal.tone==='critical')?'critical':alerts.length?'warning':undefined;
+        return <article aria-label={`Dossier reçu ${order.reference}`} key={order.id} data-urgency={urgency} className={"mmg-coordination-order mmg-coordination-order--"+guide.kind}>
+                <div className="mmg-coordination-order-title"><WorkshopOrderThumbnail position={(order.positions||[]).find(position=>position.visual_url)} /><div><h4>{workshopLabel(order)}</h4>{order.commercial_reference&&order.commercial_reference!==order.reference?<p className="mmg-coordination-secondary">{[order.commercial_reference,order.reference].filter(Boolean).join(' · ')}</p>:null}<p>{summary.positions} position(s) · {summary.quantity} unité(s) · {materialsForOrder(orders.find(full=>full.id===order.id)||order).join(' + ')}</p>{material!=='ALL'&&<p className="mmg-coordination-secondary">Partie {material} · {summary.positions} / {(orders.find(full=>full.id===order.id)?.positions||[]).length} positions du dossier</p>}<p className="mmg-coordination-secondary">Priorité : {coordinationPriority(order.priority)}</p><p className="mmg-coordination-secondary">{order.due_date?'Échéance : '+order.due_date.slice(0,10).split('-').reverse().join('/'):'Sans échéance'}</p>{alerts.length>0&&<WorkshopSignalBadges signals={alerts} className="mmg-coordination-order-urgency"/>}</div></div>
                 <div className="mmg-coordination-order-state"><strong>{guide.kind==='blocked'&&<AlertTriangle size={18} aria-hidden="true"/>}{guide.label}</strong>{!draft&&<span>{summary.assigned} / {summary.open} postes ouverts attribués{summary.unassigned>0?' · Affectations existantes conservées':''}</span>}</div>
                 <Button variant={canAssign&&(guide.kind==='blocked'||guide.kind==='assign')?'primary':'secondary'} disabled={draft||loading} onClick={()=>open(order)}>{canAssign?guide.action:draft?'Contrôle bureau requis':'Consulter la répartition'} <ArrowRight size={16} aria-hidden="true" /></Button>
             </article>}

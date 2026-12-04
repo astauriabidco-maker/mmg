@@ -154,3 +154,14 @@ html[data-mmg-theme="industrial"] #root .mmg-workshop-layout button[aria-pressed
 
 .mmg-workshop-layout {flex-shrink:0;}.mmg-workshop-layout button {white-space:nowrap;min-width:60px;}
 @media(max-width:650px){.mmg-workshop-column.is-empty {display:none;}}
+
+/* Reuse the workshop signals on the first card view, in both layouts. */
+.mmg-coordination-order-urgency {margin-top:.5rem;}
+html[data-mmg-theme] #root .mmg-chief-workspace .mmg-coordination-order[data-urgency="warning"] {
+    border:2px solid #c2410c;background:#fff7ed;
+}
+html[data-mmg-theme] #root .mmg-chief-workspace .mmg-coordination-order[data-urgency="critical"] {
+    border:2px solid #b91c1c;background:#fff1f2;
+}
+html[data-mmg-theme] #root .mmg-chief-workspace .mmg-coordination-order[data-urgency="warning"] .mmg-coordination-secondary {color:#7c2d12;}
+html[data-mmg-theme] #root .mmg-chief-workspace .mmg-coordination-order[data-urgency="critical"] .mmg-coordination-secondary {color:#7f1d1d;}
