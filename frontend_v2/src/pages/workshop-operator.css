@@ -75,7 +75,7 @@ html #root .mmg-operator-simple .operator-time-summary p { margin:0; }
 html #root .mmg-operator-simple .operator-time-summary [aria-label] { font-family:ui-monospace,monospace; font-size:22px; line-height:1.2; font-variant-numeric:tabular-nums; }
 html #root .mmg-operator-simple .operator-time-summary .operator-time-help { font-size:13px; line-height:1.4; margin-top:4px; }
 
-html #root main.mmg-operator-kiosk { max-width:1600px; margin:auto; padding:24px; }
+html #root main.mmg-operator-kiosk { width:100%; max-width:none; margin:0; padding:24px; }
 html #root .mmg-operator-kiosk header > div:last-child { max-width:560px; }
 html #root .mmg-operator-kiosk header button { min-height:64px!important; font-size:20px; }
 html #root .mmg-operator-kiosk .operator-task-choice { min-height:100px!important; padding:16px!important; }
@@ -84,7 +84,7 @@ html #root .mmg-operator-kiosk .operator-secondary-actions button { min-height:6
 @media (max-width:600px) { html #root main.mmg-operator-kiosk { padding:12px 12px 40px; } }
 
 /* One aligned workspace: task navigation, execution, then personal objectives. */
-html #root main.mmg-operator-simple { max-width:1760px; margin:auto; }
+html #root main.mmg-operator-simple { width:100%; min-width:0; max-width:none; margin:0; min-height:100dvh; }
 html #root .mmg-operator-simple .operator-page-header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:24px; margin-bottom:16px; }
 html #root .mmg-operator-simple .operator-page-header h1 { margin:0; }
 html #root .mmg-operator-simple .operator-session-controls { display:flex; flex-direction:column; align-items:flex-end; gap:6px; max-width:420px; }
@@ -214,4 +214,15 @@ html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="tru
  html #root .mmg-operator-kiosk [aria-label="Fiche technique de la position"] dl { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
  html #root .mmg-operator-kiosk [aria-label="Fiche technique de la position"] button { min-height:48px; font-size:15px; }
  html #root .mmg-operator-kiosk .operator-support-grid { margin-top:8px; }
+}
+
+/* A rotated touch terminal uses the whole page, with the selected task first. */
+@media (orientation:portrait) and (min-width:768px) and (max-width:1199px) {
+ html #root .mmg-operator-kiosk .mmg-operation-workspace,
+ html #root .mmg-operator-kiosk .mmg-operation-workspace:has(.operator-goals-slot > [data-operator-empty="true"]) { grid-template-columns:minmax(0,1fr); }
+ html #root .mmg-operator-kiosk .operator-detail-column:has(.operator-goals-slot > [data-operator-empty="true"]) { grid-column:1; grid-row:1; }
+ html #root .mmg-operator-kiosk [aria-label="Opération sélectionnée"] { grid-row:1; }
+ html #root .mmg-operator-kiosk .operator-goals-slot { grid-column:1; grid-row:2; }
+ html #root .mmg-operator-kiosk .operator-task-panel { grid-row:3; max-height:none!important; overflow:visible; }
+ html #root .mmg-operator-kiosk .operator-support-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }

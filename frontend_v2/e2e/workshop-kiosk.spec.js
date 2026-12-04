@@ -52,9 +52,9 @@ test('borne : quitter une connexion en attente empêche toute connexion tardive'
  await page.goto('/atelier');await page.getByLabel('PIN personnel',{exact:true}).fill('1234');await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();await page.goto('/login');release();
  await expect(page.getByRole('heading',{name:'MMG Industrie',exact:true})).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();
 });
-test('borne : accueil tactile 2560 sans étirement ni débordement',async({page},info)=>{
+test('borne : accueil tactile 2560 pleine largeur sans débordement',async({page},info)=>{
  await mock(page);await page.setViewportSize({width:2560,height:1440});await page.goto('/atelier');await expect(page.getByLabel('PIN personnel',{exact:true})).toBeVisible();
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect((await page.locator('.mmg-kiosk-home').boundingBox()).width).toBeLessThanOrEqual(1280);await page.screenshot({path:info.outputPath('kiosk-home-2560.png'),fullPage:true});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect((await page.locator('.mmg-kiosk-home').boundingBox()).width).toBe(2560);await page.screenshot({path:info.outputPath('kiosk-home-2560.png'),fullPage:true});
 });
 
 for(const width of [1920,2560]) {
@@ -116,5 +116,35 @@ for(const [width,height] of [[1512,893],[1920,1080],[2560,1440]]) {
   for(const item of [summary,resume,plan,detail.getByRole('button',{name:'Agrandir le schéma',exact:true})]){const r=await item.boundingBox();expect(r.y).toBeGreaterThanOrEqual(0);expect(r.y+r.height).toBeLessThan(height);}
   const a=await detail.getByRole('region',{name:'Prochaine action'}).boundingBox(),b=await detail.getByRole('region',{name:'Fiche technique de la position'}).boundingBox();expect(b.x).toBeGreaterThan(a.x);expect(Math.abs(a.y-b.y)).toBeLessThan(2);expect((await resume.boundingBox()).height).toBeGreaterThanOrEqual(72);expect((await plan.boundingBox()).height).toBeGreaterThanOrEqual(160);expect(await page.evaluate(()=>scrollY)).toBe(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:info.outputPath(`operator-essential-${width}.png`),fullPage:true});expect(mutations(calls)).toEqual([]);
+ });
+}
+
+for (const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,800],[1920,1080],[2560,1440],[3840,2160]]) {
+ test(`borne pleine page ${width}x${height} : PIN puis fiche partielle sans mutation`,async({page},info)=>{
+  const calls=await mock(page);await page.setViewportSize({width,height});
+  await page.route('**/api/v2/workshop/tasks?*',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:101,order_id:10,order_reference:'KIOSK-TEST',position_id:20,position_reference:'POSITION-A',station:'PVC_PACKAGING',station_name:'Emballage PVC',material:'PVC',assigned_to:'operator-a',active_operator:null,status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,active_seconds:35,priority:25,visual_url:'/api/v2/workshop/positions/20/visual',width:900,height:1100,bureau_spec:{opening:'Ouvrant test à droite'}}])}));
+  await page.goto('/atelier');
+  const visual=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=480;c.height=700;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,480,700);x.strokeStyle='#253f36';x.lineWidth=8;x.strokeRect(40,40,400,620);return c.toDataURL('image/png').split(',')[1];});
+  await page.route('**/api/v2/workshop/positions/20/visual',route=>route.fulfill({contentType:'image/png',body:Buffer.from(visual,'base64')}));await expect(page.getByLabel('PIN personnel',{exact:true})).toBeVisible();
+  const home=await page.locator('.mmg-kiosk-home').boundingBox();expect(home.x).toBe(0);expect(home.width).toBe(width);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if(width===1080) await page.screenshot({path:info.outputPath('pin-portrait-synthetic.png'),fullPage:true});
+  await enter(page);
+  const main=page.locator('main.mmg-operator-kiosk'),detail=page.getByRole('region',{name:'Opération sélectionnée'}),summary=detail.getByRole('region',{name:'Bilan de production'}),resume=detail.getByRole('button',{name:'Reprendre',exact:true});
+  await expect(summary).toContainText('1Pièces faites');await expect(summary).toContainText('1Restantes à faire');await expect(resume).toBeVisible();
+  await expect(detail.getByRole('img',{name:'Plan de la position POSITION-A',exact:true})).toBeVisible();
+  const box=await main.boundingBox();expect(box.x).toBe(0);expect(box.width).toBe(width);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  const end=await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).boundingBox();expect(end.height).toBeGreaterThanOrEqual(64);
+  if(width>=768) { const b=await resume.boundingBox();expect(b.y+b.height).toBeLessThan(height); }
+  if(width===1080) { const a=await detail.boundingBox(),b=await page.getByRole('region',{name:'Mes opérations'}).boundingBox();expect(a.y).toBeLessThan(b.y);expect(a.width).toBeGreaterThan(width-100); }
+  await page.screenshot({path:info.outputPath(`operator-fluid-${width}x${height}-synthetic.png`),fullPage:true});
+  if(width===1920) {
+   await page.setViewportSize({width:1080,height:1920});await expect(summary).toContainText('1Restantes à faire');
+   expect((await main.boundingBox()).width).toBe(1080);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+   await page.setViewportSize({width:1920,height:1080});expect((await main.boundingBox()).width).toBe(1920);
+  }
+  expect(mutations(calls)).toEqual([]);await expect(detail.getByText('En pause',{exact:true})).toBeVisible();
+  await expect(detail.getByLabel('Temps actif',{exact:true})).toHaveText('00:00:35');
  });
 }
