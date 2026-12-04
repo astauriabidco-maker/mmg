@@ -15,6 +15,7 @@ import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import FormField from '../components/ui/FormField';
 import Alert from '../components/ui/Alert';
+import './workshop-operator.css';
 
 const running = task => isRunning(task.status);
 const finished = task => isClosed(task.status);
@@ -23,6 +24,8 @@ const owner = task => Object.prototype.hasOwnProperty.call(task, 'active_operato
     : task.active_username ?? task.active_user?.username ?? (typeof task.active_user === 'string' ? task.active_user : null) ?? task.active_session?.username ?? task.assigned_to;
 const available = task => Math.max(0, Math.min(Number(task.quantity) - Number(task.completed_quantity || 0), Number(task.available_quantity ?? 0)));
 const actionPermissions = { start: 'planning:start', pause: 'planning:pause', complete: 'planning:stop', issue: 'planning:report_issue', 'machine-start': 'planning:start', 'machine-stop': 'planning:stop', join: 'planning:start', leave: 'planning:pause' };
+const pauseReasons = ['Pause prévue', 'Changement d’outil', 'Réglage du poste', 'Consigne du chef', 'Autre pause'];
+const blockingReasons = ['Pièce manquante', 'Matière manquante', 'Panne machine', 'Défaut qualité', 'Consigne technique à préciser', 'Sécurité au poste', 'Autre blocage'];
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3';
 
 function errorText(error) {
@@ -52,6 +55,7 @@ export default function WorkshopTasksPage() {
     const can = permission => userHasPermission(user, permission);
     const canView = can('PROD_VIEW');
     const [station, setStation] = useState('');
+    const [taskView, setTaskView] = useState('ready');
     const [team, setTeam] = useState('');
     const [selectedId, setSelectedId] = useState(null);
     const [dialog, setDialog] = useState(null);
@@ -70,6 +74,10 @@ export default function WorkshopTasksPage() {
     const [now, setNow] = useState(Date.now());
     const busy = useRef(false);
     const attempt = useRef(null);
+    const formRef = useRef(null);
+    useEffect(() => {
+        if (dialog) { formRef.current?.scrollIntoView?.({ block: 'nearest' }); formRef.current?.querySelector('select, input, textarea')?.focus(); }
+    }, [dialog]);
     const lifecycle = useRef(0);
     const tasksKey = ['workshop', 'tasks', 'mine', user?.username];
     const tasksQuery = useQuery({
@@ -136,8 +144,14 @@ export default function WorkshopTasksPage() {
     const day = workshopDay(now);
     const signalsFor = task => operationSignals(task, task, day);
     const canStartTask = task => operationCanStart(task) && !task.participant_usernames?.includes(user?.username);
-    const visibleTasks = sortByAttention(tasks.filter(task => (!station || task.station === station) && (!team || task.team === team)), signalsFor, day)
-        .sort((a, b) => Number(canStartTask(b)) - Number(canStartTask(a)));
+    const filteredTasks = sortByAttention(tasks.filter(task => (!station || task.station === station) && (!team || task.team === team)), signalsFor, day)
+        .sort((a, b) => Number(Boolean(running(b) && (owner(b) === user?.username || b.active_operators?.some(person => person.username === user?.username)))) - Number(Boolean(running(a) && (owner(a) === user?.username || a.active_operators?.some(person => person.username === user?.username)))) || Number(canStartTask(b)) - Number(canStartTask(a)));
+    const inView = (task, view) => view === 'all' || (view === 'done' ? finished(task) : view === 'waiting' ? !finished(task) && !running(task) && !canStartTask(task) : !finished(task) && (running(task) || canStartTask(task)));
+    const visibleTasks = filteredTasks.filter(task => inView(task, taskView));
+    const orderGroups = [...new Set(visibleTasks.map(task => task.order_id ?? task.order_reference))].map(key => ({ key, tasks: visibleTasks.filter(task => (task.order_id ?? task.order_reference) === key) }));
+    useEffect(() => {
+        if (selectedId === null && filteredTasks.length) setSelectedId((filteredTasks.find(task => inView(task, 'ready')) || filteredTasks[0]).id);
+    }, [filteredTasks, selectedId]);
     const selected = tasks.find(task => task.id === selectedId);
     useEffect(() => {
         if (!selected) { bureauSnapshot.current = null; setBureauChanged(false); return; }
@@ -220,6 +234,8 @@ export default function WorkshopTasksPage() {
         }
         if (['pause', 'issue', 'leave'].includes(action)) {
             if (!reason.trim()) return;
+            if (action === 'pause' && !pauseReasons.includes(reason)) return;
+            if (action === 'issue' && !blockingReasons.includes(reason)) return;
             body.reason = reason.trim();
         }
         if (action === 'complete') {
@@ -245,7 +261,7 @@ export default function WorkshopTasksPage() {
 
     if (!canView) return <main className="p-6"><h1>Mes tâches opérateur</h1><p>Accès non autorisé.</p><Button variant="secondary" onClick={logout}>Déconnexion</Button></main>;
     return (
-        <main className="min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900">
+        <main className="mmg-operator-simple min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900">
             <header className="flex flex-wrap items-center justify-between gap-4 mb-6">
                 <div><h1 className="text-3xl font-bold">Mes tâches opérateur</h1><p>{user?.username}</p></div>
                 <div className="flex flex-wrap items-center gap-4">
@@ -253,7 +269,7 @@ export default function WorkshopTasksPage() {
                     <Button variant="secondary" className={`${buttonStyle} bg-white`} onClick={logout}>Déconnexion</Button>
                 </div>
             </header>
-            <div className="flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
+            <div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
                 <span>{!online ? 'Hors ligne — actions indisponibles' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</span>
                 <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
                 <Button variant="quiet" busy={pending} className="underline min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => void refetch()}>Actualiser</Button>
@@ -267,33 +283,61 @@ export default function WorkshopTasksPage() {
                 <p className="text-sm mb-2">Ces cycles continuent pendant votre travail sur une autre commande.</p>
                 <div className="flex flex-wrap gap-2">{tasks.filter(task => task.machine_running).map(task => <Button variant="secondary" busy={pending} key={task.id} className={`${buttonStyle} bg-white text-indigo-900`} disabled={disabled} onClick={() => { setSelectedId(task.id); setDialog(null); setStation(''); setTeam(''); setNotice(''); setFailure(null); }}>{task.machine_name} · {task.order_reference} / {task.position_reference}</Button>)}</div>
             </section>}
-            <div className="flex flex-wrap gap-4 mb-5">
+            <div className="operator-filters flex flex-wrap gap-4 mb-5">
                 <label>Poste<select aria-label="Poste" className="block min-h-12 rounded-lg p-3" value={station} onChange={event => setStation(event.target.value)}><option value="">Tous mes postes</option>{[...new Set(tasks.map(task => task.station).filter(Boolean))].map(code => <option key={code} value={code}>{tasks.find(task => task.station === code)?.station_name || code}</option>)}</select></label>
                 <label>Équipe<select aria-label="Équipe" className="block min-h-12 rounded-lg p-3" value={team} onChange={event => setTeam(event.target.value)}><option value="">Toutes mes équipes</option>{[...new Set(tasks.map(task => task.team).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select></label>
             </div>
             <div className="mmg-operation-workspace grid lg:grid-cols-[minmax(260px,1fr)_2fr] gap-6">
-                <section aria-label="Mes opérations" className="space-y-3">
+                <section id="operator-task-list" aria-label="Mes opérations" className="space-y-3">
                     {tasksQuery.isLoading && <p>Chargement des tâches…</p>}
                     {!tasksQuery.isLoading && !tasksQuery.isError && visibleTasks.length === 0 && <p>Aucune tâche pour ces filtres.</p>}
-                    {visibleTasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-pressed={task.id === selectedId} onClick={() => selectOperation(task.id)} className={`w-full text-left rounded-xl border-2 p-4 bg-white ${task.id === selectedId ? 'border-blue-600' : 'border-slate-200'}`}>
-                        <span className="block font-bold text-xl">{task.order_reference} / {task.position_reference}</span>
-                        <span className="block">{task.station_name || task.station} · {task.team || 'Sans équipe'}</span>
-                        <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />
-                        <span className="block">{task.completed_quantity || 0} / {task.quantity} pièces{task.machine_running && task.machine_name ? ` · ${task.machine_name}` : ''}</span>
-                        <span className="block text-sm">Affecté à : {task.assigned_to || 'équipe'} · Priorité opération {task.priority ?? '—'}</span>
-                        <span className="block text-sm font-semibold">Priorité commande {task.order_priority ?? '—'} · Date attendue : {formatDate(task.due_date)}</span>
-                    </button>)}
+                    <div className="operator-task-views" aria-label="Affichage des tâches">
+                        {[['ready', 'À faire'], ['waiting', 'En attente'], ['done', 'Terminées'], ['all', 'Toutes les tâches']].map(([value, label]) => <button type="button" key={value} aria-pressed={taskView === value} onClick={() => setTaskView(value)}>{label} ({filteredTasks.filter(task => inView(task, value)).length})</button>)}
+                    </div>
+                    {orderGroups.map(group => <div key={group.key} className="operator-order-group">
+                        <h3>Commande {group.tasks[0].order_reference}</h3>
+                        {group.tasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-label={`${task.order_reference} / ${task.position_reference} ${stationLabel(task)} · ${relayStatus(task)} · ${task.completed_quantity || 0} / ${task.quantity} pièces · Affecté à : ${task.assigned_to || 'équipe'}`} aria-pressed={task.id === selectedId} onClick={() => selectOperation(task.id)} className="operator-task-choice">
+                            <strong>{stationLabel(task)}</strong>
+                            <span>Position {task.position_reference} · {task.material || task.station?.split('_')[0]}</span>
+                            <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />
+                            <span>{task.completed_quantity || 0} / {task.quantity} pièces réalisées{task.machine_running && task.machine_name ? ` · ${task.machine_name}` : ''}</span>
+                            {!finished(task) && <span className="operator-available">{available(task)} pièce(s) disponible(s)</span>}
+                        </button>)}
+                    </div>)}
                 </section>
                 <section aria-label="Opération sélectionnée" className="bg-white p-5 md:p-8 rounded-2xl">
                     {!selected ? <p>Sélectionnez une tâche pour commencer.</p> : <>
                         <WorkshopTimerAlerts task={{ ...selected, timer_monitors: [] }} />
-                        <h2 className="text-2xl font-bold mb-2">{selected.order_reference} / {selected.position_reference}</h2>
+                        <div className="operator-task-heading"><p className="operator-station">{stationLabel(selected)}</p><h2 className="text-2xl font-bold mb-2">{selected.order_reference} / {selected.position_reference}</h2><a href="#operator-task-list">Choisir une autre tâche</a></div>
                         <WorkshopSignalBadges signals={signalsFor(selected)} />
                         <div className="mmg-execution-zone"><section aria-label="Prochaine action" className="my-5 rounded-2xl border-2 border-blue-600 bg-blue-50 p-5">
-                            <p className="text-xs font-bold uppercase tracking-widest text-blue-800">Prochaine action</p>
-                            <p className="my-2 text-lg font-bold">{terminal ? 'Cette opération est terminée.' : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Le cycle est autonome. Terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Vous participez à cette opération. Votre temps est enregistré séparément.' : primary ? 'Démarrer votre chronomètre pour réaliser cette opération.' : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>
+
+                            <p className="my-2 text-lg font-bold">{terminal ? 'Cette opération est terminée.' : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Le cycle est autonome. Terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Vous participez à cette opération. Votre temps est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le croquis et les consignes, puis commencez.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>
                             {primary && <Button variant="primary" busy={pending} className={`${buttonStyle} w-full bg-blue-700 text-xl text-white`} disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}>{primary.label}</Button>}
                         </section>
+                        <div className="operator-secondary-actions grid sm:grid-cols-2 gap-3">
+                            {primary?.action !== 'start' && <Button variant="primary" busy={pending} className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || terminal || blocked || running(selected) || assignedParticipant || ownOtherActive || available(selected) <= 0 || !can('planning:start')} onClick={() => submit('start')}>{selected.status === 'PAUSED' || blocked ? 'Reprendre' : 'Démarrer'}</Button>}
+                            <Button variant="secondary" busy={pending} style={{ backgroundColor: "var(--mmg-warning-bg, #fef3c7)", color: "var(--mmg-warning-text, #78350f)" }} className={`${buttonStyle} bg-amber-100`} disabled={disabled || !ownActive || !can('planning:pause')} onClick={() => { setDialog('pause'); setReason(''); }}>Pause avec motif</Button>
+                            {primary?.action !== 'complete' && <Button variant="primary" busy={pending} className={`${buttonStyle} bg-emerald-700 text-white`} disabled={disabled || !ownActive || available(selected) <= 0 || !can('planning:stop')} onClick={openReport}>Déclarer une quantité terminée</Button>}
+                            <Button variant="secondary" busy={pending} style={{ backgroundColor: "var(--mmg-danger-bg, #fee2e2)", color: "var(--mmg-danger-text, #7f1d1d)" }} className={`${buttonStyle} bg-red-100 text-red-900`} disabled={disabled || !ownActive || !can('planning:report_issue')} onClick={() => { setDialog('issue'); setReason(''); }}>Signaler un blocage</Button>
+                        </div>
+                        {dialog && <form ref={formRef} className="operator-action-form mt-5 border rounded-xl p-4" onSubmit={event => { event.preventDefault(); submit(dialog); }}>
+                            {dialog === 'machine-start' ? <FormField controlId="workshop-machine-name" label="Identifiant de la machine" description="Utilisez toujours le même identifiant physique, par exemple SOUDEUSE-01. Votre chronomètre opérateur s’arrêtera ; seul le temps machine continuera."><Input className="min-h-14" required maxLength={120} value={machineName} disabled={pending || Boolean(attempt.current)} onChange={event => setMachineName(event.target.value)} /></FormField> : dialog === 'complete' ? <fieldset className="space-y-4" aria-label="Déclaration de production">
+                                <legend className="text-xl font-bold">Pièces bonnes, rebuts et reste à produire</legend><p>{selected.order_reference} · Position {selected.position_reference} · {stationLabel(selected)}</p><p>Déjà réalisé : {summary.good} / {selected.quantity} · Disponible maintenant : {available(selected)}</p>
+                                <FormField controlId="workshop-good-quantity" label="Quantité terminée maintenant" description="Pièces bonnes uniquement. Ajout au réalisé existant."><Input className="min-h-14" type="number" min="0" max={available(selected)} step="1" required value={quantity} disabled={pending || Boolean(attempt.current)} onChange={event => setQuantity(event.target.value)} /></FormField>
+                                <FormField controlId="workshop-scrap-quantity" label="Rebuts de cette déclaration"><Input className="min-h-14" type="number" min="0" max={available(selected)} step="1" required value={scrapQuantity} disabled={pending || Boolean(attempt.current)} onChange={event => setScrapQuantity(event.target.value)} /></FormField>
+                                {Number(scrapQuantity) > 0 && <FormField controlId="workshop-scrap-reason" label="Motif du rebut"><textarea required maxLength={4000} className="block border rounded-lg p-3 w-full" value={scrapReason} disabled={pending || Boolean(attempt.current)} onChange={event => setScrapReason(event.target.value)} /></FormField>}
+                                <p className="rounded-lg bg-blue-50 p-3 font-bold">Après déclaration : {Math.max(0, summary.remaining - (Number(quantity) || 0))} pièce(s) bonne(s) restant à produire.</p>
+                                {Number(scrapQuantity) > 0 && <p className="text-sm font-semibold text-red-900">Un rebut bloque l’opération : le chef doit contrôler le défaut et valider les conditions de reprise. Aucun stock matière n’est ajusté automatiquement.</p>}
+                                {quantity !== '' && Number(quantity) + Number(scrapQuantity) > available(selected) && <Alert tone="error" description="Bonnes + rebuts dépassent le disponible à ce poste." />}
+                            </fieldset> : <FormField controlId="workshop-action-reason" label={dialog === 'leave' ? 'Motif de départ' : dialog === 'pause' ? 'Motif de pause' : 'Raison du blocage'}>
+                                {dialog === 'leave' ? <textarea className="block border rounded-lg p-3 w-full" required value={reason} disabled={pending || Boolean(attempt.current)} onChange={event => setReason(event.target.value)} /> : <select required className="operator-reason-select" value={reason} disabled={pending || Boolean(attempt.current)} onChange={event => setReason(event.target.value)}><option value="">Choisir un motif</option>{(dialog === 'pause' ? pauseReasons : blockingReasons).map(label => <option key={label} value={label}>{label}</option>)}</select>}
+                            </FormField>}
+                            {['pause', 'issue'].includes(dialog) && <p className="operator-reason-help">{dialog === 'pause' ? 'Votre travail est conservé. Vous pourrez le reprendre.' : 'À la confirmation, le blocage sera enregistré. Le chef d’atelier devra le traiter avant la reprise.'}</p>}
+                            {['pause', 'complete', 'issue'].includes(dialog) && activePeople > 1 && <p className="mt-3 text-sm text-amber-900">Cette action arrêtera les chronomètres de tous les participants. La quantité sera déclarée une seule fois.</p>}
+                            <div className="flex flex-wrap gap-3 mt-4"><Button variant="primary" busy={pending} className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || (dialog === 'leave' ? !ownParticipation : !ownActive) || (dialog === 'complete' ? !validReport : dialog === 'machine-start' ? !machineName.trim() : !reason.trim())} type="submit">{pending ? 'Enregistrement…' : 'Confirmer'}</Button><Button variant="secondary" busy={pending} className={buttonStyle} type="button" disabled={pending || Boolean(attempt.current)} onClick={() => setDialog(null)}>Annuler</Button></div>
+                        </form>}
+                        <section aria-label="Fiche technique de la position" className="my-5"><h3 className="font-bold mb-2">Fiche technique de la position</h3><WorkshopPositionCard key={selected.id} position={{ ...selected, reference: selected.position_reference, id: selected.position_id }} showOperations={false} prominent /></section>
                         {next && <section aria-label="Relais vers le poste suivant" className="my-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
                             <h3 className="font-bold">Poste suivant · {stationLabel(next)}</h3>
                             <p>{relayOwner(next) || 'Sans opérateur'} · {relayStatus(next)}</p>
@@ -305,16 +349,16 @@ export default function WorkshopTasksPage() {
                             {[[summary.good, 'Pièces bonnes', 'bg-blue-50 text-blue-900'], [summary.scrap, 'Rebuts cumulés', 'bg-red-50 text-red-900'], [summary.remaining, 'Reste à produire', 'bg-slate-100 text-slate-800']].map(([count, label, style]) => <div key={label} className={`rounded-xl p-3 ${style}`}><strong className="block text-3xl">{count}</strong><span className="text-sm font-semibold">{label}</span></div>)}
                         </section>
                         </div>{selected.last_scrap && <p className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-900">Dernier rebut : {selected.last_scrap.reason} · {selected.last_scrap.by}. Le reste à produire compte uniquement les pièces bonnes manquantes.</p>}
-                        <section aria-label="Fiche technique de la position" className="my-5"><h3 className="font-bold mb-2">Fiche technique de la position</h3><WorkshopPositionCard key={selected.id} position={{ ...selected, reference: selected.position_reference, id: selected.position_id }} showOperations={false} prominent /></section>
+
                         <WorkshopTechnicalDocumentsOperator key={selected.position_id} positionId={selected.position_id} username={user?.username} />
                         <section aria-label="Consignes du bureau" className="my-5 rounded-xl border-2 border-blue-200 bg-blue-50 p-4 space-y-3">
-                            <h3 className="text-lg font-bold">Consignes du bureau</h3>
+                            <h3 className="text-lg font-bold">Consignes du bureau</h3><details className="operator-followup"><summary>Affectation et priorité du poste</summary><p>Affecté à : {selected.assigned_to || 'équipe'} · Équipe : {selected.team || 'Sans équipe'} · Priorité opération : {selected.priority ?? '—'}</p></details>
                             {bureauChanged && <Alert tone="warning" announcement="assertive"><p className="font-bold">Consignes modifiées pendant votre consultation. Vérifiez la priorité et la date avant de poursuivre.</p><Button variant="quiet" className="underline min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</Button></Alert>}
-                            <dl className="flex flex-wrap gap-5">
+                            <details className="operator-followup"><summary>Priorité, date et révision</summary>                            <dl className="flex flex-wrap gap-5">
                                 <div><dt>Priorité commande</dt><dd className="text-xl font-bold">{selected.order_priority ?? 'Non renseignée'}</dd></div>
                                 <div><dt>Date attendue</dt><dd className="text-xl font-bold">{formatDate(selected.due_date)}</dd></div>
                             </dl>
-                            <p className="text-sm text-slate-600">Révision {selected.revision ?? '—'} · Dernière modification : {formatDate(selected.updated_at, true)}{selected.updated_by ? ` · Par ${selected.updated_by}` : ''}</p>
+                            <p className="text-sm text-slate-600">Révision {selected.revision ?? '—'} · Dernière modification : {formatDate(selected.updated_at, true)}{selected.updated_by ? ` · Par ${selected.updated_by}` : ''}</p></details>
                         </section>
 
                         {selected.issue_notes && <p className="bg-amber-50 p-3 mb-4 whitespace-pre-wrap">Blocage : {selected.issue_notes}</p>}
@@ -336,30 +380,13 @@ export default function WorkshopTasksPage() {
                         </section>}
                         {foreignActive && !ownParticipation && <p className="mb-3 text-amber-800">En cours par {owner(selected) || 'un autre opérateur'}.</p>}
                         {ownOtherActive && <p className="mb-3 text-amber-800">Une autre tâche est déjà en cours pour vous.</p>}
-                        <div className="grid sm:grid-cols-2 gap-3">
-                            {primary?.action !== 'start' && <Button variant="primary" busy={pending} className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || terminal || blocked || running(selected) || assignedParticipant || ownOtherActive || available(selected) <= 0 || !can('planning:start')} onClick={() => submit('start')}>{selected.status === 'PAUSED' || blocked ? 'Reprendre' : 'Démarrer'}</Button>}
-                            <Button variant="secondary" busy={pending} style={{ backgroundColor: "var(--mmg-warning-bg, #fef3c7)", color: "var(--mmg-warning-text, #78350f)" }} className={`${buttonStyle} bg-amber-100`} disabled={disabled || !ownActive || !can('planning:pause')} onClick={() => { setDialog('pause'); setReason(''); }}>Pause avec motif</Button>
-                            {primary?.action !== 'complete' && <Button variant="primary" busy={pending} className={`${buttonStyle} bg-emerald-700 text-white`} disabled={disabled || !ownActive || available(selected) <= 0 || !can('planning:stop')} onClick={openReport}>Déclarer une quantité terminée</Button>}
-                            <Button variant="secondary" busy={pending} style={{ backgroundColor: "var(--mmg-danger-bg, #fee2e2)", color: "var(--mmg-danger-text, #7f1d1d)" }} className={`${buttonStyle} bg-red-100 text-red-900`} disabled={disabled || !ownActive || !can('planning:report_issue')} onClick={() => { setDialog('issue'); setReason(''); }}>Signaler un blocage</Button>
-                        </div>
+
                         {selected.autonomous_allowed && <div className="mt-3 grid sm:grid-cols-2 gap-3">
                             <Button variant="primary" busy={pending} className={`${buttonStyle} bg-indigo-700 text-white`} disabled={disabled || !ownActive || activePeople > 1 || !can('planning:start')} onClick={() => { setDialog('machine-start'); setMachineName(''); }}>Lancer un cycle autonome</Button>
                             {primary?.action !== 'machine-stop' && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-indigo-100`} disabled={disabled || !ownMachine || !can('planning:stop')} onClick={() => submit('machine-stop')}>Terminer le cycle machine</Button>}
                         </div>}
                         {ownMachine && <p className="mt-2 text-sm">Après le cycle : reprenez le travail opérateur pour contrôler les pièces puis déclarer la quantité terminée.</p>}
-                        {dialog && <form className="mt-5 border rounded-xl p-4" onSubmit={event => { event.preventDefault(); submit(dialog); }}>
-                            {dialog === 'machine-start' ? <FormField controlId="workshop-machine-name" label="Identifiant de la machine" description="Utilisez toujours le même identifiant physique, par exemple SOUDEUSE-01. Votre chronomètre opérateur s’arrêtera ; seul le temps machine continuera."><Input className="min-h-14" required maxLength={120} value={machineName} disabled={pending || Boolean(attempt.current)} onChange={event => setMachineName(event.target.value)} /></FormField> : dialog === 'complete' ? <fieldset className="space-y-4" aria-label="Déclaration de production">
-                                <legend className="text-xl font-bold">Pièces bonnes, rebuts et reste à produire</legend>
-                                <FormField controlId="workshop-good-quantity" label="Quantité terminée maintenant" description="Pièces bonnes uniquement. Ajout au réalisé existant."><Input className="min-h-14" type="number" min="0" max={available(selected)} step="1" required value={quantity} disabled={pending || Boolean(attempt.current)} onChange={event => setQuantity(event.target.value)} /></FormField>
-                                <FormField controlId="workshop-scrap-quantity" label="Rebuts de cette déclaration"><Input className="min-h-14" type="number" min="0" max={available(selected)} step="1" required value={scrapQuantity} disabled={pending || Boolean(attempt.current)} onChange={event => setScrapQuantity(event.target.value)} /></FormField>
-                                {Number(scrapQuantity) > 0 && <FormField controlId="workshop-scrap-reason" label="Motif du rebut"><textarea required maxLength={4000} className="block border rounded-lg p-3 w-full" value={scrapReason} disabled={pending || Boolean(attempt.current)} onChange={event => setScrapReason(event.target.value)} /></FormField>}
-                                <p className="rounded-lg bg-blue-50 p-3 font-bold">Après déclaration : {Math.max(0, summary.remaining - (Number(quantity) || 0))} pièce(s) bonne(s) restant à produire.</p>
-                                {Number(scrapQuantity) > 0 && <p className="text-sm font-semibold text-red-900">Un rebut bloque l’opération : le chef doit contrôler le défaut et valider les conditions de reprise. Aucun stock matière n’est ajusté automatiquement.</p>}
-                                {quantity !== '' && Number(quantity) + Number(scrapQuantity) > available(selected) && <Alert tone="error" description="Bonnes + rebuts dépassent le disponible à ce poste." />}
-                            </fieldset> : <FormField controlId="workshop-action-reason" label={dialog === 'leave' ? 'Motif de départ' : dialog === 'pause' ? 'Motif de pause' : 'Raison du blocage'}><textarea className="block border rounded-lg p-3 w-full" required value={reason} disabled={pending || Boolean(attempt.current)} onChange={event => setReason(event.target.value)} /></FormField>}
-                            {['pause', 'complete', 'issue'].includes(dialog) && activePeople > 1 && <p className="mt-3 text-sm text-amber-900">Cette action arrêtera les chronomètres de tous les participants. La quantité sera déclarée une seule fois.</p>}
-                            <div className="flex flex-wrap gap-3 mt-4"><Button variant="primary" busy={pending} className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || (dialog === 'leave' ? !ownParticipation : !ownActive) || (dialog === 'complete' ? !validReport : dialog === 'machine-start' ? !machineName.trim() : !reason.trim())} type="submit">{pending ? 'Enregistrement…' : 'Confirmer'}</Button><Button variant="secondary" busy={pending} className={buttonStyle} type="button" disabled={pending || Boolean(attempt.current)} onClick={() => setDialog(null)}>Annuler</Button></div>
-                        </form>}
+
                     </>}
                 </section>
             </div>

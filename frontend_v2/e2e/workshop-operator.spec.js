@@ -102,7 +102,10 @@ async function mockWorkshop(page, tasks, options = {}) {
 }
 
 const selected = page => page.getByRole('region', { name: 'Opération sélectionnée' });
-const choose = (page, reference) => page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', { name: new RegExp(reference) }).click();
+const choose = async (page, reference) => {
+    await page.getByRole('button', { name: /Toutes les tâches/ }).click();
+    await page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', { name: new RegExp(reference) }).click();
+};
 
 test('cycle autonome : temps séparés, autre commande possible et contrôle humain avant quantité', async ({ page }) => {
     await page.clock.install({ time: new Date('2026-11-27T10:00:00Z') });
@@ -117,7 +120,7 @@ test('cycle autonome : temps séparés, autre commande possible et contrôle hum
     await selected(page).getByLabel('Identifiant de la machine').fill('SOUDEUSE-TEST');
     await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
     await expect(selected(page).getByText(/Cycle autonome en cours sur SOUDEUSE-TEST/)).toBeVisible();
-    await expect(selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Déclarer une quantité terminée', includeHidden: true })).toBeDisabled();
     await page.clock.runFor(3000);
     await expect(selected(page).getByLabel('Temps actif')).toHaveText('00:02:05');
     await expect(selected(page).getByLabel('Temps machine autonome', { exact: true })).toHaveText('00:00:03');
@@ -127,7 +130,7 @@ test('cycle autonome : temps séparés, autre commande possible et contrôle hum
     await expect.poll(() => state.commands.length).toBe(2);
     await choose(page, 'POS-TEST-A');
     await selected(page).getByRole('button', { name: 'Terminer le cycle machine' }).click();
-    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true, includeHidden: true })).toBeDisabled();
     await expect(selected(page).getByText('Réalisé : 0 / 5 pièces')).toBeVisible();
     await page.reload();
     await choose(page, 'POS-TEST-A');
@@ -157,10 +160,10 @@ test('participant : rejoindre et quitter sans pouvoir doubler les pièces ou son
     await choose(page, 'POS-TEST-A');
     await selected(page).getByRole('button', { name: 'Rejoindre la tâche', exact: true }).click();
     await expect(selected(page).getByRole('button', { name: 'Quitter la tâche', exact: true })).toBeEnabled();
-    await expect(selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' })).toBeDisabled();
-    await expect(selected(page).getByRole('button', { name: 'Pause avec motif' })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Déclarer une quantité terminée', includeHidden: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Pause avec motif', includeHidden: true })).toBeDisabled();
     await choose(page, 'POS-TEST-B');
-    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true, includeHidden: true })).toBeDisabled();
     await choose(page, 'POS-TEST-A');
     await selected(page).getByRole('button', { name: 'Quitter la tâche', exact: true }).click();
     await selected(page).getByLabel('Motif de départ').fill('Aide terminée');
@@ -180,7 +183,7 @@ test('responsable : une seule déclaration ferme les chronomètres de toute l’
         operator_times: [{ username: 'operator-a', active_seconds: 60, running: true }, { username: 'operator-b', active_seconds: 30, running: true }] })]);
     await page.goto('/workshop/tasks');
     await choose(page, 'POS-TEST-A');
-    await expect(selected(page).getByRole('button', { name: 'Lancer un cycle autonome' })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Lancer un cycle autonome', includeHidden: true })).toBeDisabled();
     await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
     await expect(selected(page).getByText(/arrêtera les chronomètres de tous les participants/)).toBeVisible();
     await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('5');
@@ -204,18 +207,18 @@ test('deux opérateurs au même poste gardent leur identité, leur temps et leur
         const stateB = await mockWorkshop(b, tasks);
         await a.goto('/workshop/tasks');
         await b.goto('/workshop/tasks');
-        await expect(selected(a).getByText('Sélectionnez une tâche pour commencer.')).toBeVisible();
+        await expect(selected(a).getByRole('heading', { name: 'ATELIER-TEST / POS-TEST-A', exact: true })).toBeVisible();
         await choose(a, 'POS-TEST-B');
         await choose(b, 'POS-TEST-B');
-        await expect(selected(a).getByRole('button', { name: 'Pause avec motif' })).toBeDisabled();
+        await expect(selected(a).getByRole('button', { name: 'Pause avec motif', includeHidden: true })).toBeDisabled();
         await expect(selected(a).getByLabel('Temps actif')).toHaveText('00:07:00');
         await expect(selected(b).getByRole('button', { name: 'Pause avec motif' })).toBeEnabled();
         await choose(a, 'POS-TEST-A');
         await selected(a).getByRole('button', { name: 'Pause avec motif' }).click();
-        await selected(a).getByLabel('Motif de pause').fill('Changement outil fictif');
+        await selected(a).getByLabel('Motif de pause').selectOption('Changement d’outil');
         await selected(a).getByRole('button', { name: 'Confirmer', exact: true }).click();
         await expect.poll(() => stateA.commands.length).toBe(1);
-        expect(stateA.commands[0]).toMatchObject({ id: 101, action: 'pause', body: { reason: 'Changement outil fictif' } });
+        expect(stateA.commands[0]).toMatchObject({ id: 101, action: 'pause', body: { reason: 'Changement d’outil' } });
         expect(stateB.commands).toEqual([]);
         await expect(selected(a).getByLabel('Temps actif')).toHaveText('00:02:05');
     } finally {
@@ -232,13 +235,13 @@ test('une quantité partielle respecte l’amont, reste partielle et survit au r
     const input = selected(page).getByLabel('Quantité terminée maintenant', { exact: false });
     await expect(input).toHaveAttribute('max', '2');
     await input.fill('3');
-    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true, includeHidden: true })).toBeDisabled();
     await input.fill('2');
     await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
     await expect(selected(page).getByText('Réalisé : 2 / 5 pièces')).toBeVisible();
     expect(state.commands[0]).toMatchObject({ id: 101, action: 'complete', body: { quantity: 2 } });
     expect(state.tasks[0].status).toBe('PAUSED');
-    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true, includeHidden: true })).toBeDisabled();
     await page.reload();
     await choose(page, 'POS-TEST-A');
     await expect(selected(page).getByText('Réalisé : 2 / 5 pièces')).toBeVisible();
@@ -272,7 +275,7 @@ test('réessayer conserve request_id et le contenu exact, sans double clic', asy
     await choose(page, 'POS-TEST-A');
     await selected(page).getByRole('button', { name: 'Démarrer', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('Connexion interrompue');
-    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true, includeHidden: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Réessayer la même action' }).click();
     await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
     expect(state.commands).toHaveLength(2);
@@ -294,7 +297,7 @@ test('une requête en attente désactive les actions et empêche un second envoi
         await expect(start).toBeDisabled();
         await start.evaluate(button => { button.click(); button.click(); });
         expect(state.commands).toHaveLength(1);
-        await expect(page.getByRole('region', { name: 'Mes opérations' }).getByRole('button')).toBeDisabled();
+        await expect(page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', {name: /ATELIER-TEST \/ /})).toBeDisabled();
     } finally { release(); }
     await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
     expect(state.commands).toHaveLength(1);
@@ -321,19 +324,19 @@ test('motif obligatoire, erreur Pydantic lisible, hors ligne et permissions exis
     await page.goto('/workshop/tasks');
     await choose(page, 'POS-TEST-A');
     await selected(page).getByRole('button', { name: 'Signaler un blocage' }).click();
-    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true })).toBeDisabled();
-    await selected(page).getByLabel('Raison du blocage').fill('Défaut synthétique');
+    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true, includeHidden: true })).toBeDisabled();
+    await selected(page).getByLabel('Raison du blocage').selectOption('Défaut qualité');
     await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('body / quantity : Quantité supérieure au disponible');
-    expect(state.commands[0]).toMatchObject({ action: 'issue', body: { reason: 'Défaut synthétique' } });
+    expect(state.commands[0]).toMatchObject({ action: 'issue', body: { reason: 'Défaut qualité' } });
     state.validation = false;
     await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
-    await expect(selected(page).getByText('Blocage : Défaut synthétique')).toBeVisible();
-    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true })).toBeDisabled();
+    await expect(selected(page).getByText('Blocage : Défaut qualité')).toBeVisible();
+    await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true, includeHidden: true })).toBeDisabled();
     await expect(selected(page).getByText('Le chef d’atelier doit lever ce blocage avant reprise.', { exact: true })).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event('offline')));
     await expect(page.getByText('Hors ligne — actions indisponibles')).toBeVisible();
-    await expect(selected(page).getByRole('button', { name: 'Signaler un blocage' })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Signaler un blocage', includeHidden: true })).toBeDisabled();
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toBeEnabled();
 });
@@ -344,7 +347,7 @@ for (const status of ['ISSUE', 'BLOCKED']) {
         const state = await mockWorkshop(page, [makeTask({ status, issue_notes: 'Contrôle chef nécessaire' })]);
         await page.goto('/workshop/tasks');
         await choose(page, 'POS-TEST-A');
-        const resume = selected(page).getByRole('button', { name: 'Reprendre', exact: true });
+        const resume = selected(page).getByRole('button', { name: 'Reprendre', exact: true, includeHidden: true });
         await expect(resume).toBeDisabled();
         await expect(selected(page).getByText('Le chef d’atelier doit lever ce blocage avant reprise.', { exact: true })).toBeVisible();
         await resume.evaluate(button => button.click());
@@ -365,6 +368,7 @@ for (const mode of ['pause', 'complete']) {
         await page.goto('/workshop/tasks');
         await choose(page, 'POS-TEST-A');
         const office = selected(page).getByRole('region', { name: 'Consignes du bureau' });
+        await office.getByText('Priorité, date et révision', {exact:true}).click();
         const position = selected(page).getByRole('region', { name: 'Fiche technique de la position' });
         await expect(office).not.toContainText('Précision bureau synthétique');
         await expect(position).not.toContainText('Données fictives');
@@ -372,8 +376,8 @@ for (const mode of ['pause', 'complete']) {
         await expect(office).not.toContainText('Données fictives');
         await selected(page).getByRole('button', { name: mode === 'pause' ? 'Pause avec motif' : 'Déclarer une quantité terminée' }).click();
         const field = selected(page).getByLabel(mode === 'pause' ? 'Motif de pause' : 'Quantité terminée maintenant', { exact: false });
-        const draft = mode === 'pause' ? 'Motif synthétique en cours de saisie' : '2';
-        await field.fill(draft);
+        const draft = mode === 'pause' ? 'Réglage du poste' : '2';
+        if (mode === 'pause') await field.selectOption(draft); else await field.fill(draft);
         Object.assign(state.tasks[0], {
             order_notes: 'Urgence bureau synthétique : finition à vérifier avant sortie.',
             order_priority: 100, due_date: '2026-12-11', revision: 2,
@@ -395,10 +399,10 @@ test('PROD_VIEW seul permet la consultation sans actions et garde les filtres et
     await mockWorkshop(page, [makeTask(), makeTask({ id: 102, position_reference: 'POS-TEST-B', station: 'ASSEMBLY', station_name: 'Assemblage', team: 'Équipe B' })]);
     await page.goto('/workshop/tasks');
     await page.getByRole('combobox', { name: 'Poste', exact: true }).selectOption('ASSEMBLY');
-    await expect(page.getByRole('region', { name: 'Mes opérations' }).getByRole('button')).toHaveCount(1);
+    await expect(page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', {name: /ATELIER-TEST \/ /})).toHaveCount(1);
     await choose(page, 'POS-TEST-B');
-    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true })).toBeDisabled();
-    await expect(selected(page).getByRole('button', { name: 'Signaler un blocage' })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true, includeHidden: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Signaler un blocage', includeHidden: true })).toBeDisabled();
     await expect(page.getByRole('link', { name: 'Postes atelier' })).toHaveAttribute('href', '/dashboard/PVC_DEBIT');
     await expect(page.getByRole('button', { name: 'Déconnexion' })).toBeVisible();
 });
@@ -511,7 +515,7 @@ test('clôture qualité : bonnes, rebut motivé et reste séparés sans double d
     const form = selected(page).getByRole('group', { name: 'Déclaration de production' });
     await form.getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
     await form.getByLabel('Rebuts de cette déclaration').fill('1');
-    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true })).toBeDisabled();
+    await expect(selected(page).getByRole('button', { name: 'Confirmer', exact: true, includeHidden: true })).toBeDisabled();
     await form.getByLabel('Motif du rebut').fill('Défaut fictif de soudure');
     await expect(form).toContainText('3 pièce(s) bonne(s) restant à produire');
     await page.screenshot({ path: testInfo.outputPath('operator-quality-report.png'), fullPage: true });
@@ -554,7 +558,7 @@ test('un opérateur polyvalent peut ouvrir le poste suivant sur sa position sans
     }), next]);
     await page.goto('/workshop/tasks');
     const list = page.getByRole('region', { name: 'Mes opérations' });
-    await expect(list.getByRole('button').first()).toContainText('Soudure PVC');
+    await expect(list.getByRole('button', {name: /ATELIER-TEST \/ /}).first()).toContainText('Soudure PVC');
     await page.getByLabel('Poste', { exact: true }).selectOption('PVC_DEBIT');
     await choose(page, 'Débit PVC');
     const relay = selected(page).getByRole('region', { name: 'Relais vers le poste suivant' });
@@ -585,3 +589,48 @@ test('la déclaration partielle affiche le relais vers l’autre opérateur sans
     await expect(relay.getByRole('button', { name: 'Passer au poste suivant' })).toHaveCount(0);
     expect(state.commands.map(command => [command.id, command.action])).toEqual([[101, 'complete']]);
 });
+
+
+test('accueil simplifié : travail prêt, groupes commande et historique sans mutation', async ({page}) => {
+    await session(page);
+    const state = await mockWorkshop(page,[makeTask({quantity:2,available_quantity:1}),makeTask({id:102,position_reference:'POS-FINI',status:'DONE',completed_quantity:2,quantity:2}),makeTask({id:103,position_reference:'POS-ATTENTE',available_quantity:0})]);
+    await page.goto('/workshop/tasks');
+    await expect(selected(page).getByRole('heading',{name:'ATELIER-TEST / POS-TEST-A',exact:true})).toBeVisible();
+    await expect(selected(page).getByRole('button',{name:'Démarrer',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Commande ATELIER-TEST',exact:true})).toBeVisible();
+    await expect(page.getByRole('region',{name:'Mes opérations'}).getByRole('button',{name:/POS-FINI/})).toHaveCount(0);
+    await page.getByRole('button',{name:/Terminées/}).click();
+    await expect(page.getByRole('region',{name:'Mes opérations'}).getByRole('button',{name:/POS-FINI/})).toBeVisible();
+    await page.getByRole('button',{name:/En attente/}).click();
+    await expect(page.getByRole('region',{name:'Mes opérations'}).getByRole('button',{name:/POS-ATTENTE/})).toBeVisible();
+    expect(state.commands).toEqual([]);
+});
+for(const [kind,label,motif] of [['pause','Motif de pause','Changement d’outil'],['issue','Raison du blocage','Pièce manquante']]) {
+    test(`motif sélectionné ${kind} : contrat conservé et aucune quantité`,async({page})=>{
+        await session(page);const state=await mockWorkshop(page,[makeTask({status:'IN_PROGRESS',active_operator:'operator-a'})]);
+        await page.goto('/workshop/tasks');
+        await selected(page).getByRole('button',{name:kind==='pause'?'Pause avec motif':'Signaler un blocage',exact:true}).click();
+        const reason=selected(page).getByRole('combobox',{name:label,exact:true});
+        await expect(reason).toBeFocused();
+        await expect(selected(page).getByRole('button',{name:'Confirmer',exact:true})).toBeDisabled();
+        await reason.selectOption(motif);
+        await selected(page).getByRole('button',{name:'Confirmer',exact:true}).click();
+        await expect.poll(()=>state.commands.length).toBe(1);
+        expect(state.commands[0]).toMatchObject({action:kind,body:{reason:motif}});
+        expect(state.commands[0].body).not.toHaveProperty('quantity');
+        expect(state.tasks[0].assigned_to).toBe('operator-a');expect(state.tasks[0].completed_quantity).toBe(0);
+        if(kind==='issue') await expect(selected(page).getByText('Le chef d’atelier doit lever ce blocage avant reprise.',{exact:true})).toBeVisible();
+    });
+}
+for(const width of [320,390,768,1024,1280,1440]) {
+    test(`vue simplifiée tactile ${width} : action visible sans débordement`,async({page},testInfo)=>{
+        await page.setViewportSize({width,height:900});await session(page);
+        const state=await mockWorkshop(page,[makeTask({quantity:2,available_quantity:1})]);
+        await page.goto('/workshop/tasks');
+        const start=selected(page).getByRole('button',{name:'Démarrer',exact:true});await expect(start).toBeVisible();
+        const box=await start.boundingBox();expect(box.height).toBeGreaterThanOrEqual(60);expect(box.y+box.height).toBeLessThan(900);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+        expect(state.commands).toEqual([]);
+        if([390,1440].includes(width)) await page.screenshot({path:testInfo.outputPath(`operator-simple-${width}.png`),fullPage:true});
+    });
+}
