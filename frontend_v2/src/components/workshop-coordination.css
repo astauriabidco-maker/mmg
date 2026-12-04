@@ -87,3 +87,5 @@ html[data-mmg-theme="industrial"] #root section.mmg-chief-workspace {padding:1re
 .mmg-chief-workspace.space-y-6>:not([hidden])~:not([hidden]) {margin-top:1rem;}
 #root:has(.mmg-chief-workspace) button[aria-label="Ouvrir Aya"] {position:relative;inset:auto;margin:.75rem 1rem .75rem auto;width:48px;height:48px;box-shadow:none;}
 @media(max-width:650px){html[data-mmg-theme="industrial"] #root section.mmg-chief-workspace {padding:.75rem;}}
+
+.mmg-coordination-identity {font-weight:600;overflow-wrap:anywhere;}

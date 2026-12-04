@@ -16,14 +16,16 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     const [focus,setFocus]=useState('ALL');
     const [targetPositionId,setTargetPositionId]=useState(null);
     const [selectedId,setSelectedId]=useState(null);
-    const [dirty,setDirty]=useState(false);
+    const [drafts,setDrafts]=useState({});
+    const dirty=Object.values(drafts).some(value=>value.dirty||value.busy);
+    function trackDirty(key,dirty,busy=false){setDrafts(current=>{const before=current[key];if(Boolean(before?.dirty)===dirty&&Boolean(before?.busy)===busy)return current;const next={...current};if(!dirty&&!busy)delete next[key];else next[key]={dirty,busy};return next;});}
     const heading=useRef(null);
     useEffect(()=>{onDirtyChange?.(dirty);},[dirty,onDirtyChange]);
     const rows=coordinationRows(orders);
     const teams=[...new Set([...(resources?.teams || []),...rows.map(row=>row.task.team).filter(Boolean)])].sort();
     const search=query.trim().toLocaleLowerCase('fr');
     const matchingOrders=orders.filter(order=>(scope==='ALL'||!['DONE','COMPLETED','CANCELLED'].includes(order.status))&&
-        (!search||[order.reference,...(order.positions||[]).map(p=>p.reference)].join(' ').toLocaleLowerCase('fr').includes(search))&&
+        (!search||[order.reference,order.client_name,order.commercial_reference,...(order.positions||[]).map(p=>p.reference)].join(' ').toLocaleLowerCase('fr').includes(search))&&
         (team==='ALL'||(order.positions||[]).some(p=>(p.operations||[]).some(task=>task.team===team))));
     const visibleOrders=sortCoordinationOrders(matchingOrders).filter(order=>focus==='ALL'||orderGuidance(order).kind===focus);
     const focusOptions=[['ALL','Toutes'],['assign','À répartir'],['blocked','Blocages']];
@@ -33,7 +35,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     const blocked=rows.filter(({order,task})=>isBlocked(task.status)&&visibleIds.has(order.id)&&(team==='ALL'||task.team===team));
     function open(order) {
         if(selectedId!==order.id && dirty && !window.confirm('Des modifications ne sont pas enregistrées. Changer de dossier et les abandonner ?'))return;
-        if(selectedId!==order.id)setDirty(false);
+        if(selectedId!==order.id)setDrafts({});
         setSelectedId(order.id);setTargetPositionId(orderGuidance(order).targetPositionId);setPane('dispatch');
         window.requestAnimationFrame(()=>heading.current?.focus());
     }
@@ -55,7 +57,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
             <div className="sr-only"><h3>{pane==='received'?'Vos commandes':'Choisir une commande'}</h3><span>{visibleOrders.length} dossier(s)</span></div>
             {!loading&&!stale&&!visibleOrders.length&&<p className="mmg-coordination-empty">{orders.length?'Aucune commande pour ce choix. Sélectionnez Toutes, effacez la recherche ou incluez l’historique.':'Aucune commande reçue. Les dossiers apparaîtront après validation et transmission par le bureau.'}</p>}
             <div className="mmg-coordination-order-grid">{visibleOrders.map(order=>{const guide=orderGuidance(order);const summary=guide.summary;const draft=order.status==='DRAFT';return <article aria-label={`Dossier reçu ${order.reference}`} key={order.id} className={"mmg-coordination-order mmg-coordination-order--"+guide.kind}>
-                <div className="mmg-coordination-order-title"><WorkshopOrderThumbnail position={(order.positions||[]).find(position=>position.visual_url)} /><div><h4>{order.reference}</h4><p>{summary.positions} position(s) · {summary.quantity} unité(s)</p><p className="mmg-coordination-secondary">Priorité : {coordinationPriority(order.priority)}</p><p className="mmg-coordination-secondary">{order.due_date?'Échéance : '+order.due_date.slice(0,10).split('-').reverse().join('/'):'Sans échéance'}</p></div></div>
+                <div className="mmg-coordination-order-title"><WorkshopOrderThumbnail position={(order.positions||[]).find(position=>position.visual_url)} /><div><h4>{order.client_name||order.reference}</h4>{order.client_name||order.commercial_reference?<p className="mmg-coordination-secondary">{[order.commercial_reference,order.reference].filter(Boolean).join(' · ')}</p>:null}<p>{summary.positions} position(s) · {summary.quantity} unité(s)</p><p className="mmg-coordination-secondary">Priorité : {coordinationPriority(order.priority)}</p><p className="mmg-coordination-secondary">{order.due_date?'Échéance : '+order.due_date.slice(0,10).split('-').reverse().join('/'):'Sans échéance'}</p></div></div>
                 <div className="mmg-coordination-order-state"><strong>{guide.kind==='blocked'&&<AlertTriangle size={18} aria-hidden="true"/>}{guide.label}</strong>{!draft&&<span>{summary.assigned} / {summary.open} postes ouverts attribués{summary.unassigned>0?' · Affectations existantes conservées':''}</span>}</div>
                 <Button variant={canAssign&&(guide.kind==='blocked'||guide.kind==='assign')?'primary':'secondary'} disabled={draft||loading} onClick={()=>open(order)}>{canAssign?guide.action:draft?'Contrôle bureau requis':'Consulter la répartition'} <ArrowRight size={16} aria-hidden="true" /></Button>
             </article>})}</div>
@@ -68,7 +70,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
             {resources&&operators.length===0&&<p className="mmg-coordination-empty">Aucun opérateur ne correspond à cette équipe ou aux ressources disponibles.</p>}
             {operators.map(operator=><article key={operator.username} aria-label={`Suivi de ${operator.username}`} className="mmg-coordination-person">
                 <div><h4>{operator.full_name||operator.username}{operator.username===user?.username?' · Vous':''}</h4><p>{operator.active.length?`${operator.active.length} tâche(s) en cours`:'Sans tâche active'}</p><p className="mmg-coordination-secondary">{operator.assigned.length} opération(s) affectée(s) · {operator.stations.length} poste(s) habilité(s)</p></div>
-                <div>{operator.assigned.length?<div className="mmg-team-orders">{tasksByOrder(operator.assigned).map(group=><details key={group.order.id} className="mmg-team-order"><summary>{group.order.reference} · {new Set(group.rows.map(row=>row.position.id)).size} position(s) · {group.rows.length} opération(s)</summary><ul className="mmg-coordination-task-list">{group.rows.map(({order,position,task})=><li key={task.id}><button type="button" onClick={()=>open(order)}><span><strong>{order.reference} · {position.reference}</strong><span>{stationLabel(task)} · {relayStatus(task)}</span></span><span className="mmg-coordination-numbers">{task.completed_quantity||0} / {task.quantity??position.quantity} réalisées <ArrowRight size={16} aria-hidden="true" /></span></button></li>)}</ul></details>)}</div>:<p className="mmg-coordination-secondary">Aucune opération ouverte affectée.</p>}</div>
+                <div>{operator.assigned.length?<div className="mmg-team-orders">{tasksByOrder(operator.assigned).map(group=><details key={group.order.id} className="mmg-team-order"><summary>{[group.order.client_name,group.order.commercial_reference,group.order.reference].filter(Boolean).join(' · ')} · {new Set(group.rows.map(row=>row.position.id)).size} position(s) · {group.rows.length} opération(s)</summary><ul className="mmg-coordination-task-list">{group.rows.map(({order,position,task})=><li key={task.id}><button type="button" onClick={()=>open(order)}><span><strong>{order.commercial_reference||order.reference} · {position.reference}</strong><span>{stationLabel(task)} · {relayStatus(task)}</span></span><span className="mmg-coordination-numbers">{task.completed_quantity||0} / {task.quantity??position.quantity} réalisées <ArrowRight size={16} aria-hidden="true" /></span></button></li>)}</ul></details>)}</div>:<p className="mmg-coordination-secondary">Aucune opération ouverte affectée.</p>}</div>
             </article>)}
             <div className="mmg-coordination-section-heading"><h3><AlertTriangle size={20} aria-hidden="true"/> Blocages à traiter</h3></div>
             {!blocked.length?<p className="mmg-coordination-empty">Aucun blocage signalé dans ce périmètre.</p>:<ul className="mmg-coordination-issues">{blocked.map(({order,position,task})=><li key={task.id}><div><strong>{order.reference} · {position.reference} · {stationLabel(task)}</strong><p>{task.issue_notes||'Motif à vérifier avec l’opérateur.'}</p></div><Button variant="secondary" onClick={()=>open(order)}>Ouvrir pour traiter</Button></li>)}</ul>}
@@ -77,7 +79,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
             <Button variant="quiet" onClick={()=>navigate('received')}>Retour aux commandes</Button>
             <h3 ref={heading} tabIndex={-1}>{selected?`Répartition · ${selected.reference}`:'Répartir sans perdre le contexte'}</h3>
             {!selected&&<p>Choisissez un dossier ci-dessus pour consulter ses positions, ses documents et ses affectations.</p>}
-            {selected&&<><p>Ouvrez une position, vérifiez les affectations puis modifiez uniquement les postes nécessaires. Les affectations existantes sont conservées tant que vous ne les modifiez pas explicitement.</p>{dirty&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}<div key={selected.id} onInputCapture={()=>setDirty(true)}>{renderDetails(selected,()=>setDirty(false),targetPositionId)}</div></>}
+            {selected&&<>{(selected.client_name||selected.commercial_reference)&&<p className="mmg-coordination-identity">{[selected.client_name,selected.commercial_reference,selected.reference].filter(Boolean).join(' · ')}</p>}<p>Ouvrez une position, vérifiez les affectations puis modifiez uniquement les postes nécessaires. Les affectations existantes sont conservées tant que vous ne les modifiez pas explicitement.</p>{dirty&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}<div key={selected.id}>{renderDetails(selected,trackDirty,targetPositionId)}</div></>}
         </section>
     </div>;
 }

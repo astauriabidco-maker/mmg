@@ -33,7 +33,7 @@ function ErrorMessage({ error, showConflictDetail = false }) {
     return <Alert tone="error">{status === 409 && !showConflictDetail ? 'Ce dossier a été modifié au bureau. Rechargez la version actuelle avant de réessayer.' : status === 403 ? 'Vous ne disposez pas du droit nécessaire pour cette action.' : typeof detail === 'string' ? detail : 'Action impossible. Vérifiez la connexion puis réessayez.'}</Alert>;
 }
 
-function AssignmentForm({ operation, resources, disabled, onSaved, currentUsername }) {
+function AssignmentForm({ operation, resources, disabled, onSaved, currentUsername, onDirtyChange }) {
     const [draft, setDraft] = useState(() => ({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '', autonomous_allowed: Boolean(operation.autonomous_allowed), participant_usernames: operation.participant_usernames || [] }));
     const [dirty, setDirty] = useState(false);
     const [assignmentBase, setAssignmentBase] = useState(null);
@@ -52,14 +52,12 @@ function AssignmentForm({ operation, resources, disabled, onSaved, currentUserna
         }),
         onSuccess: async () => { await onSaved(); setDirty(false); },
     });
+    useEffect(()=>{onDirtyChange?.(dirty,mutation.isPending);},[dirty,mutation.isPending,onDirtyChange]);
     const change = (field, value) => {
-        if (!dirty) setAssignmentBase(assignmentFingerprint(operation));
-        setDirty(true);
-        setDraft(current => ({
-            ...current,
-            [field]: value,
-            ...(field === 'assigned_to' && { participant_usernames: current.participant_usernames.filter(name => name !== value) }),
-        }));
+        const base=dirty?assignmentBase:assignmentFingerprint(operation);
+        const next={...draft,[field]:value,...(field==='assigned_to'&&{participant_usernames:draft.participant_usernames.filter(name=>name!==value)})};
+        setAssignmentBase(base);setDraft(next);
+        setDirty(assignmentFingerprint({...next,team:next.team.trim(),estimated_minutes:next.estimated_minutes===''?null:Number(next.estimated_minutes)})!==base);
         mutation.reset();
     };
     return <form className="mt-3 space-y-3" aria-label={`Affectation ${operation.station_name || operation.station}`} onSubmit={event => { event.preventDefault(); if (!disabled && dirty && !staleAssignment && eligible && !mutation.isPending) mutation.mutate(); }}>
@@ -80,11 +78,12 @@ function AssignmentForm({ operation, resources, disabled, onSaved, currentUserna
         <ErrorMessage error={mutation.error} />
         {staleAssignment && <Alert tone="warning">L’affectation a changé depuis vos choix. <Button variant="quiet" onClick={()=>{setDirty(false);setAssignmentBase(null);mutation.reset();}}>Recharger l’affectation</Button></Alert>}
         <Button variant="secondary" type="submit" disabled={disabled || !dirty || staleAssignment || !eligible || mutation.isPending}>{mutation.isPending ? 'Affectation en cours…' : 'Enregistrer l’affectation'}</Button>
+        <Button variant="quiet" type="button" disabled={!dirty||mutation.isPending} onClick={()=>{setDirty(false);setAssignmentBase(null);mutation.reset();}}>Annuler mes choix</Button>
         {mutation.isSuccess && <span role="status" className="ml-3 text-sm text-emerald-700">Affectation enregistrée</span>}
     </form>;
 }
 
-function UnblockForm({ operation, canUnblock, onSaved }) {
+function UnblockForm({ operation, canUnblock, onSaved, onDirtyChange }) {
     const [open, setOpen] = useState(false);
     const [reason, setReason] = useState('');
     const [notice, setNotice] = useState(null);
@@ -100,6 +99,7 @@ function UnblockForm({ operation, canUnblock, onSaved }) {
             await onSaved();
         },
     });
+    useEffect(()=>{onDirtyChange?.(Boolean(open&&reason),mutation.isPending);},[open,reason,mutation.isPending,onDirtyChange]);
     const submit = event => {
         event.preventDefault();
         const trimmed = reason.trim();
@@ -120,7 +120,7 @@ function UnblockForm({ operation, canUnblock, onSaved }) {
     </div>;
 }
 
-function TimerReviewForm({ operation, canReview, canAssign, onSaved }) {
+function TimerReviewForm({ operation, canReview, canAssign, onSaved, onDirtyChange }) {
     const [review, setReview] = useState(null);
     const [reason, setReason] = useState('');
     const request = useRef(null);
@@ -145,6 +145,7 @@ function TimerReviewForm({ operation, canReview, canAssign, onSaved }) {
             await onSaved();
         },
     });
+    useEffect(()=>{onDirtyChange?.(Boolean(review&&reason),mutation.isPending||uncertain);},[review,reason,mutation.isPending,uncertain,onDirtyChange]);
     const operatorStart = operation.status === 'IN_PROGRESS' && !operation.machine_running ? operation.started_at : null;
     const reviewAvailable = Boolean(operatorStart || operation.timer_monitors?.length);
     const pause = Boolean(review?.operatorStart);
@@ -306,16 +307,16 @@ export default function WorkshopDispatchPage() {
                 <option value="ALL">Tous les signaux</option><option value="late">En retard</option><option value="blocked">Avec un blocage</option><option value="overrun">Estimation dépassée</option><option value="today">À échéance aujourd’hui</option><option value="priority">Prioritaires</option><option value="done">Terminées</option>
             </select></FormField>
         </div>}
-        {!bureauMode && !detailed && <WorkshopCoordination orders={orders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={value=>{coordinationDirty.current=value;}} renderDetails={(order, clearDirty, targetPositionId)=>{
-            const saved=async()=>{clearDirty();await refresh();};
+        {!bureauMode && !detailed && <WorkshopCoordination orders={orders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={value=>{coordinationDirty.current=value;}} renderDetails={(order, trackDirty, targetPositionId)=>{
+            const saved=refresh;
             return <div>{(order.positions || []).map(position=><details key={position.id} name={`coordination-position-${order.id}`} open={position.id===targetPositionId||undefined} className="mmg-coordination-position"><summary>Position {position.reference} · {position.quantity} unité(s) · {position.width ?? '—'} × {position.height ?? '—'} mm</summary>
                 <WorkshopPositionCard position={position} order={order} day={day} showOperations={false}>
                     {order.status !== 'DRAFT' && <WorkshopTechnicalDocumentsOperator positionId={position.id} username={user?.username} />}
-                    {canAssign && ['TO_ASSIGN','ASSIGNED','IN_PROGRESS'].includes(order.status) && <WorkshopPositionAssignment position={position} revision={order.revision} operators={resourcesQuery.data?.operators || []} disabled={ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError} onSaved={saved} />}
+                    {canAssign && ['TO_ASSIGN','ASSIGNED','IN_PROGRESS'].includes(order.status) && <WorkshopPositionAssignment position={position} revision={order.revision} operators={resourcesQuery.data?.operators || []} disabled={ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError} onDirtyChange={(dirty,busy)=>trackDirty('position-'+position.id,dirty,busy)} onSaved={saved} />}
                     <div className="p-4">{(position.operations || []).map(operation=><details key={operation.id} open={['ISSUE','BLOCKED'].includes(operation.status)||undefined} className="mmg-coordination-operation"><summary>{stationLabel(operation)} · {relayStatus(operation)}<span>{relayOwner(operation) || 'Sans opérateur'} · {operation.completed_quantity || 0} / {operation.quantity ?? position.quantity} réalisées · {Math.max(0,(operation.quantity ?? position.quantity)-(operation.completed_quantity || 0))} restantes</span></summary>
-                        <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user,'PROD_EDIT')} canAssign={canAssign} onSaved={saved} />
-                        <AssignmentForm operation={operation} resources={resourcesQuery.data} currentUsername={user?.username} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT','CANCELLED','COMPLETED','DONE'].includes(order.status) || ['IN_PROGRESS','COMPLETED','DONE','CANCELLED'].includes(operation.status)} onSaved={saved} />
-                        <UnblockForm operation={operation} canUnblock={canUnblock} onSaved={saved} />
+                        <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user,'PROD_EDIT')} canAssign={canAssign} onDirtyChange={(dirty,busy)=>trackDirty('timer-'+operation.id,dirty,busy)} onSaved={saved} />
+                        <AssignmentForm operation={operation} resources={resourcesQuery.data} currentUsername={user?.username} onDirtyChange={(dirty,busy)=>trackDirty('assignment-'+operation.id,dirty,busy)} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT','CANCELLED','COMPLETED','DONE'].includes(order.status) || ['IN_PROGRESS','COMPLETED','DONE','CANCELLED'].includes(operation.status)} onSaved={saved} />
+                        <UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDirty('unblock-'+operation.id,dirty,busy)} onSaved={saved} />
                         {operation.issue_notes && <p className="whitespace-pre-wrap break-words text-sm text-red-800">Incident / historique : {operation.issue_notes}</p>}
                     </details>)}</div>
                 </WorkshopPositionCard></details>)}</div>;

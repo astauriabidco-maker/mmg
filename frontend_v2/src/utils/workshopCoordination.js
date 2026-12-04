@@ -1,5 +1,5 @@
 import { isBlocked, isClosed, isRunning } from './workshopSignals.js';
-import { canAssignTogether, relayOwner } from './workshopRelay.js';
+import { canAssignTogether, relayOwner, stationLabel } from './workshopRelay.js';
 
 export function coordinationRows(orders) {
     return orders.filter(order => !['DRAFT', 'CANCELLED', 'DONE', 'COMPLETED'].includes(order.status)).flatMap(order =>
@@ -49,7 +49,7 @@ export function orderGuidance(order) {
  if(order.status==='DRAFT')return {...base,kind:'bureau',rank:5,label:'En attente du bureau',action:'Contrôle bureau requis'};
  if(['CANCELLED','DONE','COMPLETED'].includes(order.status))return {...base,kind:'history',rank:6,label:order.status==='CANCELLED'?'Commande annulée':'Commande terminée',action:'Consulter la répartition'};
  if(summary.blocked) return {...base,kind:'blocked',rank:0,label:summary.blocked===1?'Un blocage à traiter':summary.blocked+' blocages à traiter',action:'Voir le blocage',targetPositionId:candidates.find(row=>isBlocked(row.task.status))?.position.id};
- if(summary.unassigned)return {...base,kind:'assign',rank:1,label:summary.unassigned===1?'Un poste reste à attribuer':summary.unassigned+' postes restent à attribuer',action:'Organiser cette commande',targetPositionId:candidates.find(row=>canAssignTogether(row.task))?.position.id};
+ if(summary.unassigned)return {...base,kind:'assign',rank:1,label:summary.unassigned===1?'Un poste reste à attribuer':summary.unassigned+' postes restent à attribuer',action:summary.unassigned===1?assignmentAction(candidates.filter(row=>canAssignTogether(row.task)).map(row=>row.task)):'Organiser cette commande',targetPositionId:candidates.find(row=>canAssignTogether(row.task))?.position.id};
  if(!summary.operations)return {...base,kind:'check',rank:2,label:'Aucun poste défini · à vérifier',action:'Consulter la répartition'};
  if(summary.running)return {...base,kind:'running',rank:3,label:'Travail en cours',action:'Consulter la répartition'};
  return {...base,kind:'organized',rank:4,label:summary.open?'Affectations en place':'Opérations terminées',action:'Consulter la répartition'};
@@ -61,4 +61,13 @@ export function sortCoordinationOrders(orders) {
   Number(b.order.priority||0)-Number(a.order.priority||0) ||
   String(a.order.due_date||'9999').localeCompare(String(b.order.due_date||'9999')) ||
   a.index-b.index).map(row=>row.order);
+}
+
+
+export function assignmentAction(tasks) {
+ if(tasks.length!==1)return 'Affecter les postes libres';
+ const label=stationLabel(tasks[0])||'poste';
+ const stage=label.replace(/\s+(PVC|ALU|ALUMINIUM)$/i,'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+ const names={ASSEMBLAGE:'l’assemblage',DEBIT:'le débit',SOUDURE:'la soudure',VITRAGE:'le vitrage',CONTROLE:'le contrôle',EMBALLAGE:'l’emballage'};
+ return names[stage]?'Attribuer '+names[stage]:'Attribuer le poste : '+label;
 }

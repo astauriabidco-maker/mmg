@@ -42,7 +42,7 @@ async function mockWorkshop(page, options = {}) {
         if (path === '/v2/workshop/orders' && request.method() === 'GET') {
             state.reads++;
             const office = url.searchParams.get('bureau') === 'true'; state.listModes.push(office);
-            const orders = office && state.officeIdentities ? state.orders.map(order => ({ ...order, ...state.officeIdentities[order.id] })) : state.orders;
+            const orders = office && state.officeIdentities ? state.orders.map(order => ({ ...order, ...state.officeIdentities[order.id] })) : office ? state.orders : state.orders.map(({client_name,commercial_reference,...order})=>({...order,...(state.coordinationIdentities?.[order.id]||{})}));
             return json(state.failOrders ? { detail: 'Service temporairement indisponible' } : orders, state.failOrders ? 503 : 200);
         }
         if (path === '/v2/workshop/orders/901/technical-revision') {
@@ -518,7 +518,7 @@ test('affectation groupée avec aperçu des postes et relais actualisé côté c
     const preview = group.getByRole('list', { name: 'Aperçu de l’affectation' });
     await expect(preview).toContainText('Débit · À affecter à cet opérateur');
     await expect(preview).toContainText('Montage · Habilitation manquante');
-    await group.getByRole('button', { name: 'Affecter les postes libres' }).click();
+    await group.getByRole('button', { name: /Affecter les postes libres|Attribuer/ }).click();
     await expect(group.getByRole('status')).toHaveText('1 poste(s) affecté(s).');
     expect(state.writes).toEqual([{ path: '/v2/workshop/positions/911/assign',
         body: { assigned_to: 'synthetic-cut', expected_revision: 3 } }]);
@@ -669,7 +669,7 @@ test('révision technique refuse un conflit sans écraser et sans transmettre', 
 
 const chiefPermissions=['PROD_VIEW','PROD_EDIT','planning:assign','planning:unblock'];
 async function openCoordinationPosition(page){
- await page.getByRole('article',{name:'Dossier reçu AT-SYN-901',exact:true}).getByRole('button',{name:/Organiser|Consulter la répartition/}).click();
+ await page.getByRole('article',{name:'Dossier reçu AT-SYN-901',exact:true}).getByRole('button',{name:/Attribuer|Organiser|Consulter la répartition/}).click();
  const section=page.getByRole('region',{name:'Dossier à organiser',exact:true});
  const position=section.locator('details.mmg-coordination-position').filter({has:page.locator('summary').filter({hasText:'Position P-SYN-01'})});
  if(await position.getAttribute('open')===null)await position.locator(':scope > summary').click();return section;
@@ -693,7 +693,7 @@ test('Mon atelier affecte uniquement un poste libre après aperçu',async({page}
  const form=section.getByRole('form',{name:'Affectation groupée de la position'});
  await form.getByLabel('Opérateur de la position').selectOption('synthetic-cut');
  await expect(form.getByLabel('Aperçu de l’affectation')).toContainText('À affecter à cet opérateur');expect(state.writes).toEqual([]);
- await form.getByRole('button',{name:'Affecter les postes libres'}).click();await expect(form.getByRole('status')).toContainText('1 poste(s) affecté(s)');
+ await form.getByRole('button',{name:/Affecter les postes libres|Attribuer/}).click();await expect(form.getByRole('status')).toContainText('1 poste(s) affecté(s)');
  expect(state.writes.map(w=>w.path)).toEqual(['/v2/workshop/positions/911/assign']);expect(state.writes[0].body.expected_revision).toBe(3);
 });
 test('Mon atelier filtre les équipes et ouvre un blocage',async({page},testInfo)=>{
@@ -776,7 +776,7 @@ test('accueil pragmatique : filtre les postes libres et ouvre directement leur p
  const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,orders:data});
  await page.getByRole('group',{name:'Travail à traiter'}).getByRole('button',{name:/À répartir/}).click();
  await expect(page.getByRole('article',{name:'Dossier reçu AT-SYN-902'})).toHaveCount(0);
- await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:'Organiser cette commande'}).click();
+ await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:/Attribuer|Organiser cette commande/}).click();
  const section=page.getByRole('region',{name:'Dossier à organiser'});
  await expect(section.locator('details.mmg-coordination-position').filter({hasText:'Position P-LIBRE'})).toHaveAttribute('open','');
  await expect(section.getByLabel('Opérateur de la position')).toBeVisible();expect(state.writes).toEqual([]);
@@ -784,10 +784,51 @@ test('accueil pragmatique : filtre les postes libres et ouvre directement leur p
 for(const width of [1280,390])test('accueil pragmatique : commandes accessibles rapidement à '+width+'px',async({page},testInfo)=>{
  await page.setViewportSize({width,height:width===1280?800:844});const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});
  const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});const box=await card.boundingBox();expect(box.y).toBeLessThan(width===1280?360:610);
- const action=await card.getByRole('button',{name:'Organiser cette commande'}).boundingBox(),help=await page.getByRole('button',{name:'Ouvrir Aya'}).boundingBox();
+ const action=await card.getByRole('button',{name:/Attribuer|Organiser cette commande/}).boundingBox(),help=await page.getByRole('button',{name:'Ouvrir Aya'}).boundingBox();
  expect(action.x+action.width<=help.x||help.x+help.width<=action.x||action.y+action.height<=help.y||help.y+help.height<=action.y).toBeTruthy();
  await testInfo.attach('mesures-espace',{body:JSON.stringify({viewport:width,firstCommandTop:box.y,cardHeight:box.height,assistantDoesNotCoverAction:true}),contentType:'application/json'});
 
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
  await page.screenshot({path:testInfo.outputPath('accueil-pragmatique-'+width+'.png'),fullPage:true});expect(state.writes).toEqual([]);
+});
+
+
+test('chef : reconnaît et recherche la commande par client et référence commerciale',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,coordinationIdentities:{901:{client_name:'Atelier Client Fictif',commercial_reference:'DEVIS-SYN-901'}}});
+ const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});
+ await expect(card.getByRole('heading',{name:'Atelier Client Fictif'})).toBeVisible();
+ await expect(card).toContainText('DEVIS-SYN-901 · AT-SYN-901');
+ await page.getByLabel('Rechercher un dossier ou une position').fill('client fictif');await expect(card).toBeVisible();
+ await page.getByLabel('Rechercher un dossier ou une position').fill('DEVIS-SYN-901');await expect(card).toBeVisible();
+ await card.getByRole('button',{name:'Attribuer le débit'}).click();await expect(page.getByRole('region',{name:'Dossier à organiser'})).toContainText('Atelier Client Fictif · DEVIS-SYN-901 · AT-SYN-901');
+ expect(state.writes).toEqual([]);
+});
+test('chef : annule la sélection groupée sans fausse alerte ni écriture',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});const section=await openCoordinationPosition(page);
+ const form=section.getByRole('form',{name:'Affectation groupée de la position'});await form.getByLabel('Opérateur de la position').selectOption('synthetic-cut');
+ await expect(section.getByText('Des choix ne sont pas encore enregistrés.')).toBeVisible();
+ await expect(form.getByRole('button',{name:'Attribuer le débit'})).toBeEnabled();
+ await form.getByRole('button',{name:'Annuler mes choix'}).click();
+ await expect(form.getByLabel('Opérateur de la position')).toHaveValue('');
+ await expect(section.getByText('Des choix ne sont pas encore enregistrés.')).toHaveCount(0);
+ await expect(form.getByRole('button',{name:'Attribuer le débit'})).toBeDisabled();
+ let prompted=false;page.on('dialog',async dialog=>{prompted=true;await dialog.dismiss();});
+ await page.getByRole('button',{name:'Vue détaillée',exact:true}).click();await expect(page.getByRole('heading',{name:'Répartition des commandes',exact:true})).toBeVisible();expect(prompted).toBe(false);expect(state.writes).toEqual([]);
+});
+test('chef : revenir au choix initial efface réellement le brouillon',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});const section=await openCoordinationPosition(page);
+ const form=section.getByRole('form',{name:'Affectation groupée de la position'});
+ await form.getByLabel('Opérateur de la position').selectOption('synthetic-cut');await expect(section).toContainText('Des choix ne sont pas encore enregistrés.');
+ await form.getByLabel('Opérateur de la position').selectOption('');await expect(section.getByText('Des choix ne sont pas encore enregistrés.')).toHaveCount(0);
+ await section.locator('summary').filter({hasText:'Débit'}).click();const assignment=section.getByRole('form',{name:'Affectation Débit'});
+ await assignment.getByLabel('Opérateur autorisé').selectOption('synthetic-cut');await expect(section).toContainText('Des choix ne sont pas encore enregistrés.');
+ await assignment.getByLabel('Opérateur autorisé').selectOption('');await expect(section.getByText('Des choix ne sont pas encore enregistrés.')).toHaveCount(0);
+ await expect(assignment.getByRole('button',{name:'Enregistrer l’affectation'})).toBeDisabled();expect(state.writes).toEqual([]);
+});
+test('chef : annuler une sélection ne masque pas un autre brouillon',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});const section=await openCoordinationPosition(page);
+ const group=section.getByRole('form',{name:'Affectation groupée de la position'});await group.getByLabel('Opérateur de la position').selectOption('synthetic-cut');
+ await section.locator('summary').filter({hasText:'Débit'}).click();const assignment=section.getByRole('form',{name:'Affectation Débit'});await assignment.getByLabel('Équipe',{exact:true}).fill('Équipe fictive');
+ await group.getByRole('button',{name:'Annuler mes choix'}).click();await expect(section).toContainText('Des choix ne sont pas encore enregistrés.');
+ await assignment.getByRole('button',{name:'Annuler mes choix'}).click();await expect(section.getByText('Des choix ne sont pas encore enregistrés.')).toHaveCount(0);await expect(assignment.getByLabel('Équipe',{exact:true})).toHaveValue('');expect(state.writes).toEqual([]);
 });

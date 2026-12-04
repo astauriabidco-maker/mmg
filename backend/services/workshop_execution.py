@@ -363,6 +363,14 @@ def serialize_workshop_order(db, batch, snapshot=None):
                      else "ready"}
 
 
+def coordination_identity(db, user, batch, order):
+    # Only the active, DB-resolved workshop chief receives these two identifiers.
+    # Operator payloads and private office notes remain handled by atelier_order.
+    if "WORKSHOP_LEAD" in user.role_names and permitted(db, user, "planning:assign"):
+        order.update(commercial_reference=batch.reference, client_name=batch.client_name)
+    return order
+
+
 def get_workshop_order(db, id, current_user, bureau=False):
     user = actor(db, current_user)
     require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
@@ -372,7 +380,7 @@ def get_workshop_order(db, id, current_user, bureau=False):
     if bureau:
         require(db, user, "SALES_EDIT")
         return serialize_workshop_order(db, batch)
-    return atelier_order(db, batch)
+    return coordination_identity(db, user, batch, atelier_order(db, batch))
 
 
 def load_exception_assessment(order, review):
@@ -413,6 +421,8 @@ def list_orders(db, current_user, bureau=False):
                 position = office_positions[entry["id"]]
                 entry.update(reference=position.position_reference, system_type=position.system_type,
                              color=position.color, bureau_spec=bureau_position_spec(batch, position.position_reference))
+        elif not bureau:
+            coordination_identity(db, user, batch, order)
         orders.append(order)
     return orders
 

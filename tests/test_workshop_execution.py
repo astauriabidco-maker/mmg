@@ -1356,3 +1356,32 @@ def test_technical_revision_office_list_keeps_references_but_chief_cannot_read_p
     assert not public['positions'][0]['bureau_spec']
     assert 'technical_revision' not in public
     reject(db,lambda:workshop.list_orders(db,chief,bureau=True),403)
+
+
+def test_chief_coordination_identity_is_narrow_and_db_authorized(db):
+    created = create(db)
+    permission = models.Permission(code="planning:assign")
+    chief_role = models.Role(name="WORKSHOP_LEAD", permissions=[permission])
+    chief = models.User(username="chief_identity", role="WORKSHOP_LEAD", is_active=True, pin_hash="synthetic")
+    db.add_all([chief_role, chief]); db.commit()
+    who = {"sub": chief.username}
+    order = workshop.list_orders(db, who)[0]
+    assert order["reference"] == f"AT-{created['id']}"
+    assert order["commercial_reference"] == "FICTIF-001"
+    assert order["client_name"] == "CLIENT SYNTHETIQUE"
+    assert "notes" not in order and "description" not in order["positions"][0]
+    assert "client_name" not in workshop.atelier_order(db, db.get(models.WorkshopBatch, created["id"]))
+    detail = workshop.get_workshop_order(db, created["id"], who)
+    assert detail["commercial_reference"] == "FICTIF-001"
+    reject(db, lambda: workshop.list_orders(db, who, bureau=True), 403)
+
+def test_coordination_identity_cannot_be_forged_or_kept_after_permission_removal(db):
+    create(db)
+    custom = _bureau_flow_identity(db, "custom_dispatch", ["PROD_VIEW", "planning:assign"])
+    order = workshop.list_orders(db, {**custom, "roles":["WORKSHOP_LEAD"], "role":"WORKSHOP_LEAD"})[0]
+    assert "client_name" not in order and "commercial_reference" not in order
+    role = models.Role(name="WORKSHOP_LEAD", permissions=[db.query(models.Permission).filter_by(code="PROD_VIEW").one()])
+    chief = models.User(username="chief_view_only", role="WORKSHOP_LEAD", is_active=True, pin_hash="synthetic")
+    db.add_all([role,chief]); db.commit()
+    # Read permission alone is insufficient even if a stale token claims assignment access.
+    reject(db, lambda: workshop.list_orders(db, {"sub":chief.username,"permissions":["planning:assign"]}), 403)
