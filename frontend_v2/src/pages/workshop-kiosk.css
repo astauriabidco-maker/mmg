@@ -22,3 +22,8 @@ html #root .mmg-kiosk-welcome .mmg-atelier-install summary { cursor:pointer; pad
 html #root .mmg-kiosk-welcome .mmg-atelier-install button { min-height:56px; padding:12px 16px; margin-bottom:8px; font-size:18px; }
 html #root .mmg-kiosk-welcome .mmg-atelier-install a { display:inline-block; padding:12px 0; font-size:16px; text-decoration:underline; }
 html #root .mmg-kiosk-welcome .mmg-atelier-install [role="status"] { margin:8px 0; }
+
+html #root .mmg-atelier-install-page { max-width:760px; padding:24px; margin:40px auto; color:#182b26; }
+html #root .mmg-atelier-install-page h1 { font-size:30px; line-height:1.2; margin-bottom:16px; }
+html #root .mmg-atelier-install-page .mmg-kiosk-welcome > p { font-size:18px; line-height:1.5; margin-block:16px; }
+html #root .mmg-atelier-install-page :focus-visible { outline:3px solid #235c9d; outline-offset:3px; }

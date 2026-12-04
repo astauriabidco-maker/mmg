@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
     Settings, Users, Network, BrainCircuit, Box, Shield,
     Building2, Database, Save, CheckCircle2, MessageCircle,
-    Activity, RefreshCw, AlertTriangle, Send, WifiOff
+    Activity, RefreshCw, AlertTriangle, Send, WifiOff, Download
 } from 'lucide-react';
 import StationManager from './StationManager';
 import RBACMatrix from './RBACMatrix';
@@ -121,6 +121,11 @@ export default function PlatformSettings() {
                             </p>
                         </div>
                     </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <a href="/atelier?source=pwa&installation=1" target="_blank" rel="noopener noreferrer" title="Ouvrir la page d’installation dans un nouvel onglet"
+                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-400 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+                            <Download className="h-4 w-4" aria-hidden="true" />Installer MMG Atelier<span className="sr-only"> (nouvel onglet)</span>
+                        </a>
                     {['general', 'ai', 'workflow'].includes(activeTab) && (
                         <button
                             onClick={handleSave}
@@ -130,6 +135,7 @@ export default function PlatformSettings() {
                             {isSaving ? 'Enregistré' : 'Enregistrer'}
                         </button>
                     )}
+                    </div>
                 </div>
 
                 <nav className="mt-5 grid grid-cols-2 gap-2 lg:grid-cols-3 2xl:grid-cols-6" aria-label="Sections des paramètres">
