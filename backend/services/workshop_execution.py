@@ -7,6 +7,8 @@ only the public import helper commits, so import confirmations are atomic.
 import hashlib
 import json
 import math
+import re
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -308,7 +310,7 @@ def atelier_position(position):
         revision = digest(selection[2])[:12]
         visual_url = f"/v2/workshop/positions/{position.id}/visual?v={revision}"
     return {
-        "reference": (position.position_reference if labels_checked else None) or f"POS-{position.id}",
+        "reference": (position.position_reference if labels_checked and not contains_client_identity(position.position_reference, batch) else None) or f"POS-{position.id}",
         "system_type": position.system_type if labels_checked else None,
         "color": position.color if labels_checked else None,
         "bureau_spec": ({**{key: row.get(key, "") for key in ("opening", "accessory_preparation")},
@@ -328,7 +330,7 @@ def atelier_order(db, batch, snapshot=None):
     ]
     public_keys = ("id", "status", "priority", "due_date", "revision", "updated_at", "updated_by",
                    "active_seconds", "machine_seconds", "state", "bureau_control_required")
-    return {**{key: order[key] for key in public_keys}, "reference": f"AT-{batch.id}",
+    return {**{key: order[key] for key in public_keys}, "reference": workshop_reference(batch), "internal_reference": f"AT-{batch.id}",
             "positions": technical_positions, "bureau_blocker_count": len(order["bureau_blockers"]),
             "has_source_visuals": any(atelier_visual_source(position) for position in batch.positions)}
 
@@ -363,11 +365,25 @@ def serialize_workshop_order(db, batch, snapshot=None):
                      else "ready"}
 
 
+def contains_client_identity(text, batch):
+    normalise = lambda value: "".join(char for char in unicodedata.normalize("NFKD", value or "").casefold() if char.isalnum() and not unicodedata.combining(char))
+    words = [normalise(word) for word in re.split(r"\W+", batch.client_name or "")]
+    tokens = {normalise(word) for word in re.split(r"\W+", text or "")}
+    generic = {"societe", "society", "client", "company", "sarl", "sas", "sasu", "eurl", "ltd", "sa", "co", "inc", "llc", "ii", "iii", "iv"}
+    compact = normalise(text)
+    return any(word and word not in generic and ((len(word)>=3 or any(ord(char)>127 for char in word)) and word in compact or word in tokens) for word in words)
+
+
+def workshop_reference(batch):
+    reference = (batch.reference or "").strip()
+    return f"AT-{batch.id}" if not reference or contains_client_identity(reference, batch) else reference
+
+
 def coordination_identity(db, user, batch, order):
-    # Only the active, DB-resolved workshop chief receives these two identifiers.
-    # Operator payloads and private office notes remain handled by atelier_order.
-    if "WORKSHOP_LEAD" in user.role_names and permitted(db, user, "planning:assign"):
-        order.update(commercial_reference=batch.reference, client_name=batch.client_name)
+    # The workshop receives the quote number, including multi-role users in atelier mode.
+    order.pop("client_name", None)
+    order["reference"] = workshop_reference(batch)
+    order["internal_reference"] = f"AT-{batch.id}"
     return order
 
 
@@ -446,7 +462,7 @@ def list_tasks(db, current_user, mine=True):
         p = task.order
         position = atelier_position(p)
         result.append({**serialize_task(db, task, now, snapshot), "order_id": p.batch_id,
-            "order_reference": f"AT-{p.batch_id}", "position_id": p.id,
+            "order_reference": workshop_reference(p.workshop_batch), "internal_order_reference": f"AT-{p.batch_id}", "position_id": p.id,
             "position_reference": position.pop("reference"), **position,
             "width": p.width, "height": p.height, "material": value(p.material),
             "position_type": p.position_type or "FABRICATION",
@@ -676,6 +692,75 @@ def assign_position(db, position_id, username, expected_revision, current_user):
         task.assigned_to = operator.username
     db.flush()
     return {"assigned_task_ids": [task.id for task in eligible], "revision": batch.revision}
+
+
+
+def order_assignment_plan(db, batch_id, username, expected_revision, material, current_user, lock=False):
+    user = actor(db, current_user)
+    require(db, user, "planning:assign", "PROD_EDIT")
+    if material not in ("ALL", "PVC", "ALU"):
+        fail("Atelier invalide : choisissez Tous, PVC ou ALU", 422)
+    batch = batch_by_id(db, batch_id, lock=lock)
+    if batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS"):
+        fail("Le dossier doit être diffusé et ouvert")
+    if batch.revision != expected_revision:
+        fail("Le dossier a changé. Rechargez avant de confirmer l’affectation.")
+    operator = db.query(m.User).filter_by(username=username, is_active=True).first()
+    if not operator or not permitted(db, operator, "planning:start"):
+        fail("Opérateur inactif ou non autorisé à démarrer une opération", 422)
+    positions = [position for position in batch.positions if material == "ALL" or value(position.material) == material]
+    if not positions:
+        fail("Aucune position dans cet atelier pour cette commande", 422)
+    query = db.query(m.Planning).filter(m.Planning.order_id.in_([p.id for p in positions]),
+        m.Planning.workshop_sequence.isnot(None)).order_by(m.Planning.order_id, m.Planning.workshop_sequence)
+    if lock:
+        query = query.populate_existing().with_for_update()
+    tasks = query.all()
+    by_id = {position.id: position for position in positions}
+    allowed = station_codes(operator)
+    station_names = {station.code: station.display_name for station in db.query(m.Station).filter(m.Station.code.in_({task.station for task in tasks})).all()}
+    rows, free, preserved, incompatible = [], [], [], []
+    for task in tasks:
+        position = by_id[task.order_id]
+        available = value(task.status) in ("PENDING", "PAUSED") and not (task.assigned_to or task.team or task.workshop_members)
+        if not available:
+            decision, reason = "PRESERVED", "Affectation ou état conservé"
+            preserved.append(task.id)
+        elif task.station not in allowed:
+            decision, reason = "INCOMPATIBLE", "Habilitation manquante"
+            incompatible.append(task.id)
+        else:
+            decision, reason = "FREE", "Poste libre à attribuer"
+            free.append(task.id)
+        rows.append({"task_id": task.id, "position_id": position.id,
+            "position_reference": atelier_position(position)["reference"], "material": value(position.material),
+            "station": task.station, "station_name": station_names.get(task.station, task.station), "assigned_to": task.assigned_to, "team": task.team,
+            "status": value(task.status), "decision": decision, "reason": reason})
+    plan = {"order_id": batch.id, "reference": workshop_reference(batch), "revision": batch.revision,
+        "material": material, "assigned_to": username, "free_task_ids": free,
+        "preserved_task_ids": preserved, "incompatible_task_ids": incompatible,
+        "can_assign": bool(free) and not incompatible, "rows": rows}
+    return plan, batch, tasks, user
+
+
+def preview_order_assignment(db, batch_id, username, expected_revision, material, current_user):
+    return order_assignment_plan(db, batch_id, username, expected_revision, material, current_user)[0]
+
+
+def assign_order(db, batch_id, username, expected_revision, material, current_user):
+    plan, batch, tasks, user = order_assignment_plan(db, batch_id, username, expected_revision, material, current_user, lock=True)
+    if plan["incompatible_task_ids"]:
+        fail("Aucune affectation enregistrée : l’opérateur n’est pas habilité sur tous les postes libres du périmètre.", 422)
+    if not plan["free_task_ids"]:
+        fail("Aucun poste libre à attribuer dans ce périmètre", 422)
+    # Validate the complete plan before the single revision CAS and any task write.
+    touch(db, batch, expected_revision, username=user.username)
+    candidates = set(plan["free_task_ids"])
+    for task in tasks:
+        if task.id in candidates:
+            task.assigned_to = username
+    db.flush()
+    return {**plan, "assigned_task_ids": plan["free_task_ids"], "revision": batch.revision}
 
 
 def assign_task(db, task_id, payload, current_user):

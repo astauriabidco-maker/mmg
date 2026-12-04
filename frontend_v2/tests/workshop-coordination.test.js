@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {coordinationRows,positionSummary,teamRows,assignmentFingerprint,coordinationPriority,tasksByOrder,orderGuidance,sortCoordinationOrders,assignmentAction} from '../src/utils/workshopCoordination.js';
+import {coordinationRows,positionSummary,teamRows,assignmentFingerprint,coordinationPriority,tasksByOrder,orderGuidance,sortCoordinationOrders,assignmentAction,positionsForWorkshop,ordersForWorkshop,materialsForOrder,workshopColumn} from '../src/utils/workshopCoordination.js';
 const orders=()=>[{id:1,reference:'AT-SYN',status:'TO_ASSIGN',positions:[{id:2,reference:'S1',quantity:2,operations:[{id:11,status:'PENDING',assigned_to:'alice',team:'PVC',quantity:2,completed_quantity:0,station:'CUT'},{id:12,status:'PENDING',assigned_to:null,quantity:2,completed_quantity:0,station:'WELD'}]},{id:3,reference:'S2',quantity:1,operations:[{id:13,status:'ISSUE',assigned_to:'bob',team:'ALU',quantity:1,station:'FIT'}]}]}];
 test('la synthèse conserve affectations et compte séparément ouvrages et opérations',()=>{const data=orders(),before=structuredClone(data);assert.deepEqual(positionSummary(data[0]),{positions:2,quantity:3,operations:3,open:3,unassigned:1,assigned:2,running:0,blocked:1});assert.deepEqual(data,before);});
 test('les brouillons et historiques ne sont pas du travail en cours',()=>{const data=orders();assert.equal(coordinationRows([...data,{...data[0],status:'DRAFT'},{...data[0],status:'DONE'}]).length,3);});
@@ -17,3 +17,15 @@ test('le tri place blocages puis répartition avant les dossiers organisés',()=
 test('un dossier sans poste ou en brouillon ne promet pas une répartition',()=>{assert.equal(orderGuidance({status:'DRAFT',positions:[]}).kind,'bureau');assert.equal(orderGuidance({status:'TO_ASSIGN',positions:[]}).kind,'check');});
 
 test('le libellé nomme le poste unique sans inventer une station',()=>{assert.equal(assignmentAction([{station_name:'Assemblage PVC'}]),'Attribuer l’assemblage');assert.equal(assignmentAction([{station_name:'Soudure PVC'}]),'Attribuer la soudure');assert.equal(assignmentAction([{station_name:'Poste spécial'}]),'Attribuer le poste : Poste spécial');assert.equal(assignmentAction([{},{}]),'Affecter les postes libres');});
+
+test('la séparation matière conserve la commande canonique et les positions hors périmètre',()=>{
+ const order={id:1,status:'TO_ASSIGN',positions:[{id:1,material:'PVC',quantity:1,operations:[]},{id:2,material:'ALU',quantity:2,operations:[]}]};const before=structuredClone(order);
+ assert.equal(positionsForWorkshop(order,'PVC').length,1);assert.equal(ordersForWorkshop([order],'ALU').length,1);assert.deepEqual(materialsForOrder(order),['PVC','ALU']);assert.deepEqual(order,before);
+});
+test('le Kanban dérive les états sans modifier les opérations',()=>{
+ const base={status:'TO_ASSIGN',positions:[{operations:[{status:'PENDING',assigned_to:null}]}]};assert.equal(workshopColumn(base),'assign');
+ assert.equal(workshopColumn({...base,positions:[{operations:[{status:'ISSUE'},{status:'IN_PROGRESS'}]}]}),'blocked');
+ assert.equal(workshopColumn({...base,positions:[{operations:[{status:'IN_PROGRESS',assigned_to:'a'}]}]}),'running');
+ assert.equal(workshopColumn({...base,positions:[{operations:[{status:'PENDING',assigned_to:'a'}]}]}),'assigned');
+ assert.equal(workshopColumn({...base,status:'DONE'}),'done');
+});

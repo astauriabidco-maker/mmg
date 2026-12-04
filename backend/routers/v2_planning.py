@@ -7,6 +7,7 @@ from ..database import get_db
 from .. import models, schemas
 from ..core.security import get_current_user, require_permissions, assert_permission
 from ..core.time import utcnow
+from ..services.workshop_execution import workshop_reference
 
 router = APIRouter(prefix="/v2/planning", tags=["planning"])
 
@@ -36,7 +37,7 @@ def _task_to_overview(task: models.Planning) -> Dict[str, Any]:
         "age_hours": age_hours,
         "is_late": is_late,
         "order_id": task.order_id,
-        "order_reference": f"AT-{order.batch_id}" if order and order.batch_id is not None else task.order_reference,
+        "order_reference": workshop_reference(order.workshop_batch) if order and order.batch_id is not None else task.order_reference,
         "material": order.material.value if order and hasattr(order.material, "value") else (order.material if order else None),
         "quantity": order.quantity if order else None,
     }

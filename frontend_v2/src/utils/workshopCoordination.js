@@ -71,3 +71,25 @@ export function assignmentAction(tasks) {
  const names={ASSEMBLAGE:'l’assemblage',DEBIT:'le débit',SOUDURE:'la soudure',VITRAGE:'le vitrage',CONTROLE:'le contrôle',EMBALLAGE:'l’emballage'};
  return names[stage]?'Attribuer '+names[stage]:'Attribuer le poste : '+label;
 }
+
+export function positionsForWorkshop(order,material='ALL') {
+ return (order.positions||[]).filter(position=>material==='ALL'||position.material===material);
+}
+export function materialsForOrder(order) {
+ return ['PVC','ALU'].filter(material=>(order.positions||[]).some(position=>position.material===material));
+}
+export function ordersForWorkshop(orders,material='ALL') {
+ return orders.filter(order=>material==='ALL'||positionsForWorkshop(order,material).length>0);
+}
+export const workshopLabel=order=>order.commercial_reference||order.reference;
+export const workshopColumns=[{key:'bureau',label:'À contrôler au bureau'},{key:'assign',label:'À répartir'},{key:'assigned',label:'Affectées'},{key:'running',label:'En cours'},{key:'blocked',label:'Blocages'},{key:'done',label:'Terminées'},{key:'cancelled',label:'Annulées'}];
+export function workshopColumn(order) {
+ if(order.status==='DRAFT')return 'bureau';if(order.status==='CANCELLED')return 'cancelled';if(['DONE','COMPLETED'].includes(order.status))return 'done';
+ const tasks=(order.positions||[]).flatMap(position=>position.operations||[]);
+ if(tasks.some(task=>isBlocked(task.status)))return 'blocked';
+ if(tasks.some(task=>isRunning(task.status)||task.machine_running))return 'running';
+ if(tasks.some(canAssignTogether))return 'assign';
+ if(['DONE','COMPLETED'].includes(order.status)||tasks.length&&tasks.every(task=>isClosed(task.status)))return 'done';
+ if(tasks.some(task=>!isClosed(task.status)&&relayOwner(task)))return 'assigned';
+ return 'assign';
+}

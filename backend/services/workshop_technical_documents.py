@@ -213,7 +213,16 @@ def published_for_position(db, position_id, current_user):
 
 def list_for_position(db, position_id, current_user):
     documents = published_for_position(db, position_id, current_user).order_by(Document.title, Document.id).all()
-    return [summary(document) for document in documents]
+    result = []
+    for document in documents:
+        item = summary(document)
+        batch = workshop.batch_by_id(db, document.batch_id)
+        if workshop.contains_client_identity(item.get("title"), batch):
+            item["title"] = f"Fiche technique {document.id}"
+        if workshop.contains_client_identity(item.get("version"), batch):
+            item["version"] = "Version approuvée"
+        result.append(item)
+    return result
 
 
 def open_published(db, position_id, document_id, current_user):

@@ -17,7 +17,7 @@ const makeOrders = () => [{
 }];
 
 async function mockWorkshop(page, options = {}) {
-    const state = { orders: makeOrders(), writes: [], reads: 0, visualHeaders: null, visualRequests: [], failOrders: false, conflict: false, listModes: [], resourceReads: 0, ...options };
+    const state = { orders: makeOrders(), writes: [], reads: 0, previews: [], visualHeaders: null, visualRequests: [], failOrders: false, conflict: false, listModes: [], resourceReads: 0, ...options };
     await page.addInitScript(({ permissions, roles }) => {
         localStorage.setItem('token', 'synthetic-workshop-token');
         localStorage.setItem('username', 'chef-synthetique');
@@ -45,6 +45,23 @@ async function mockWorkshop(page, options = {}) {
             const office = url.searchParams.get('bureau') === 'true'; state.listModes.push(office);
             const orders = office && state.officeIdentities ? state.orders.map(order => ({ ...order, ...state.officeIdentities[order.id] })) : office ? state.orders : state.orders.map(({client_name,commercial_reference,...order})=>({...order,...(state.coordinationIdentities?.[order.id]||{})}));
             return json(state.failOrders ? { detail: 'Service temporairement indisponible' } : orders, state.failOrders ? 503 : 200);
+        }
+        const orderAssignment=path.match(/^\/v2\/workshop\/orders\/(\d+)\/(assignment-preview|assign)$/);
+        if(orderAssignment){
+            const order=state.orders.find(item=>item.id===Number(orderAssignment[1]));const body=request.postDataJSON();
+            if(order.revision!==body.expected_revision)return json({detail:'Le dossier a changé'},409);
+            const operator=(state.operatorResources||[{username:'synthetic-cut',stations:['CUT']},{username:'synthetic-helper',stations:['CUT']},{username:'synthetic-fit',stations:['FIT']}]).find(operator=>operator.username===body.assigned_to);
+            const rows=order.positions.filter(position=>body.material==='ALL'||position.material===body.material).flatMap(position=>(position.operations||[]).map(task=>{
+                const free=['PENDING','PAUSED'].includes(task.status)&&!task.assigned_to&&!task.team&&!task.participant_usernames?.length;
+                const decision=!free?'PRESERVED':operator?.stations.includes(task.station)?'FREE':'INCOMPATIBLE';
+                return {task_id:task.id,position_reference:position.reference,material:position.material,station:task.station,station_name:task.station_name,assigned_to:task.assigned_to,decision,reason:decision==='FREE'?'Poste libre à attribuer':decision==='PRESERVED'?'Affectation ou état conservé':'Habilitation manquante'};
+            }));
+            const plan={revision:order.revision,rows,material:body.material,free_task_ids:rows.filter(row=>row.decision==='FREE').map(row=>row.task_id),preserved_task_ids:rows.filter(row=>row.decision==='PRESERVED').map(row=>row.task_id),incompatible_task_ids:rows.filter(row=>row.decision==='INCOMPATIBLE').map(row=>row.task_id)};plan.can_assign=Boolean(plan.free_task_ids.length)&&!plan.incompatible_task_ids.length;
+            if(orderAssignment[2]==='assignment-preview'){state.previews.push(body);return json(plan);}
+            if(!plan.can_assign)return json({detail:'Aucune affectation enregistrée : habilitation manquante'},422);
+            state.writes.push({path,body});for(const position of order.positions)for(const task of position.operations||[])if(plan.free_task_ids.includes(task.id))task.assigned_to=body.assigned_to;order.revision++;
+            if(state.assignmentResponseLost)return json({detail:'Réponse perdue après enregistrement synthétique'},503);
+            return json({...plan,assigned_task_ids:plan.free_task_ids,revision:order.revision});
         }
         if (path === '/v2/workshop/orders/901/technical-revision') {
             const body = request.postDataJSON(); state.writes.push({path,body});
@@ -741,11 +758,11 @@ test('Mon atelier en consultation garde les affectations désactivées',async({p
 for(const width of [1440,1280,1024,768,390,320])test('Mon atelier reste utilisable à '+width+'px',async({page},testInfo)=>{
  await page.setViewportSize({width,height:1000});await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});
  await expect(page.getByRole('button',{name:'Commandes reçues',exact:false})).toBeVisible();await expect(page.getByRole('article',{name:'Dossier reçu AT-SYN-901'})).toBeVisible();
- const active=page.getByRole('navigation',{name:'Organisation de mon atelier'}).locator('[aria-pressed=true]');
+ for(const active of await page.getByRole('navigation',{name:'Organisation de mon atelier'}).locator('[aria-pressed=true]').all()){
  const contrast=await active.evaluate(el=>{
   const c=getComputedStyle(el),lum=value=>{const rgb=value.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];};
   const a=lum(c.color),b=lum(c.backgroundColor);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
- });expect(contrast).toBeGreaterThanOrEqual(4.5);
+ });expect(contrast).toBeGreaterThanOrEqual(4.5);}
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
  if(width===390||width===1440)await page.screenshot({path:testInfo.outputPath('mon-atelier-'+width+'.png'),fullPage:true});
 });
@@ -800,7 +817,7 @@ test('accueil pragmatique : filtre les postes libres et ouvre directement leur p
 });
 for(const width of [1280,390])test('accueil pragmatique : commandes accessibles rapidement à '+width+'px',async({page},testInfo)=>{
  await page.setViewportSize({width,height:width===1280?800:844});const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});
- const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});const box=await card.boundingBox();expect(box.y).toBeLessThan(width===1280?360:610);
+ const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});const box=await card.boundingBox();expect(box.y).toBeLessThan(width===1280?430:610);
  const action=await card.getByRole('button',{name:/Attribuer|Organiser cette commande/}).boundingBox(),help=await page.getByRole('button',{name:'Ouvrir Aya'}).boundingBox();
  expect(action.x+action.width<=help.x||help.x+help.width<=action.x||action.y+action.height<=help.y||help.y+help.height<=action.y).toBeTruthy();
  await testInfo.attach('mesures-espace',{body:JSON.stringify({viewport:width,firstCommandTop:box.y,cardHeight:box.height,assistantDoesNotCoverAction:true}),contentType:'application/json'});
@@ -810,14 +827,14 @@ for(const width of [1280,390])test('accueil pragmatique : commandes accessibles 
 });
 
 
-test('chef : reconnaît et recherche la commande par client et référence commerciale',async({page})=>{
+test('chef : recherche la référence du devis et ne reçoit aucun nom client affiché',async({page})=>{
  const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,coordinationIdentities:{901:{client_name:'Atelier Client Fictif',commercial_reference:'DEVIS-SYN-901'}}});
  const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});
- await expect(card.getByRole('heading',{name:'Atelier Client Fictif'})).toBeVisible();
+ await expect(card.getByRole('heading',{name:'DEVIS-SYN-901'})).toBeVisible();await expect(page.getByText('Atelier Client Fictif',{exact:true})).toHaveCount(0);
  await expect(card).toContainText('DEVIS-SYN-901 · AT-SYN-901');
- await page.getByLabel('Rechercher un dossier ou une position').fill('client fictif');await expect(card).toBeVisible();
+ await page.getByLabel('Rechercher un dossier ou une position').fill('client fictif');await expect(card).toHaveCount(0);
  await page.getByLabel('Rechercher un dossier ou une position').fill('DEVIS-SYN-901');await expect(card).toBeVisible();
- await card.getByRole('button',{name:'Attribuer le débit'}).click();await expect(page.getByRole('region',{name:'Dossier à organiser'})).toContainText('Atelier Client Fictif · DEVIS-SYN-901 · AT-SYN-901');
+ await card.getByRole('button',{name:'Attribuer le débit'}).click();await expect(page.getByRole('region',{name:'Dossier à organiser'})).toContainText('DEVIS-SYN-901 · AT-SYN-901');
  expect(state.writes).toEqual([]);
 });
 test('chef : annule la sélection groupée sans fausse alerte ni écriture',async({page})=>{
@@ -858,7 +875,7 @@ for(const width of [1440,1280,768,390,320])test('détail chef : commande puis po
  await page.getByLabel('Rechercher',{exact:true}).fill('DEVIS-SYN-901');
  const order=page.locator('.mmg-detail-order').filter({hasText:'DEVIS-SYN-901'});
  await order.locator(':scope > summary').click();
- await expect(order.getByRole('heading',{name:'Entreprise démonstration',exact:true})).toBeVisible();
+ await expect(order.getByRole('heading',{name:'DEVIS-SYN-901',exact:true})).toBeVisible();
  await expect(order.locator('.mmg-detail-position > summary')).toHaveCount(2);
  const position=order.locator('.mmg-detail-position').first();await position.locator(':scope > summary').click();
  await expect(position.getByRole('button',{name:'Agrandir le schéma',exact:true})).toBeVisible();
@@ -914,4 +931,57 @@ test('détail chef : charge les visuels de la commande ouverte seulement',async(
  await expect(order.getByRole('button',{name:'Agrandir le schéma',exact:true})).toBeVisible();
  expect(state.visualRequests.every(path=>path==='/v2/workshop/positions/911/visual')).toBe(true);
  expect(state.writes).toEqual([]);
+});
+
+test('ateliers : Kanban et liste gardent les commandes mixtes et masquent le client',async({page})=>{
+ const orders=makeOrders();orders[0].positions[0].material='PVC';orders[0].positions[1].material='ALU';
+ const state=await mockWorkshop(page,{coordination:true,orders,permissions:chiefPermissions});
+ await expect(page.getByRole('button',{name:'Kanban',exact:true})).toHaveAttribute('aria-pressed','true');
+ const filters=page.getByRole('group',{name:'Atelier de destination'});
+ await filters.getByRole('button',{name:/Atelier PVC/}).click();
+ const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});await expect(card).toContainText('1 / 2 positions du dossier');await expect(card).toContainText('PVC + ALU');
+ await page.getByRole('button',{name:'Liste',exact:true}).click();await expect(card).toBeVisible();
+ await filters.getByRole('button',{name:/Atelier ALU/}).click();await expect(card).toContainText('Partie ALU');
+ await expect(page.getByText('Démonstration synthétique',{exact:true})).toHaveCount(0);expect(state.writes).toEqual([]);
+});
+test('commande entière : aperçu et annulation conservent les affectations',async({page})=>{
+ const orders=makeOrders();orders[0].positions[0].operations.push({id:922,station:'FIT',station_name:'Assemblage',status:'PENDING',assigned_to:'synthetic-fit',quantity:8,completed_quantity:0});
+ const state=await mockWorkshop(page,{coordination:true,orders,permissions:chiefPermissions});await openCoordinationPosition(page);
+ await page.getByText('Confier cette commande à un opérateur',{exact:true}).click();const form=page.getByRole('form',{name:'Affectation de la commande entière'});
+ await form.getByLabel('Opérateur de la commande').selectOption('synthetic-cut');await form.getByRole('button',{name:'Vérifier la répartition'}).click();
+ await expect(form.getByRole('region',{name:'Aperçu de la commande entière'})).toContainText('1 poste(s) à attribuer · 1 conservé(s) · 0 incompatible(s)');
+ await expect(form.getByRole('button',{name:'Confirmer l’affectation des postes libres'})).toBeEnabled();
+ await form.getByRole('button',{name:'Annuler les choix de commande'}).click();expect(state.writes).toEqual([]);expect(state.orders[0].positions[0].operations[1].assigned_to).toBe('synthetic-fit');
+});
+test('commande entière : confirmation synthétique attribue seulement les postes libres',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});await openCoordinationPosition(page);await page.getByText('Confier cette commande à un opérateur',{exact:true}).click();const form=page.getByRole('form',{name:'Affectation de la commande entière'});
+ await form.getByLabel('Opérateur de la commande').selectOption('synthetic-cut');await form.getByRole('button',{name:'Vérifier la répartition'}).click();await form.getByRole('button',{name:'Confirmer l’affectation des postes libres'}).click();
+ await expect(form.getByRole('status')).toContainText('1 poste(s) libre(s) attribué(s)');expect(state.writes).toHaveLength(1);expect(state.writes[0].body.material).toBe('ALL');expect(state.orders[0].positions[0].operations[0].completed_quantity).toBe(3);
+});
+test('commande entière : incompatibilité empêche la confirmation',async({page})=>{
+ const orders=makeOrders();orders[0].positions[0].operations.push({id:922,station:'FIT',station_name:'Assemblage',status:'PENDING',assigned_to:null,quantity:8,completed_quantity:0});
+ const state=await mockWorkshop(page,{coordination:true,orders,permissions:chiefPermissions});await openCoordinationPosition(page);await page.getByText('Confier cette commande à un opérateur',{exact:true}).click();const form=page.getByRole('form',{name:'Affectation de la commande entière'});
+ await form.getByLabel('Opérateur de la commande').selectOption('synthetic-cut');await form.getByRole('button',{name:'Vérifier la répartition'}).click();await expect(form.getByRole('button',{name:'Confirmer l’affectation des postes libres'})).toBeDisabled();await expect(form).toContainText('Habilitation manquante');expect(state.writes).toEqual([]);
+});
+test('bureau : client reste visible et Kanban ouvre le dossier complet',async({page})=>{
+ const state=await mockWorkshop(page,{roles:['TECHNICO_COMMERCIAL'],permissions:['SALES_EDIT']});await page.getByRole('button',{name:'Kanban',exact:true}).click();
+ await expect(page.getByRole('article',{name:'Dossier bureau AT-SYN-901'})).toContainText('Démonstration synthétique');await page.getByRole('article',{name:'Dossier bureau AT-SYN-901'}).getByRole('button',{name:'Ouvrir le dossier complet'}).click();await expect(page.getByRole('article',{name:'Commande AT-SYN-901'})).toBeVisible();expect(state.writes).toEqual([]);
+});
+
+test('commande entière : un aperçu périmé doit être vérifié à nouveau',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});await openCoordinationPosition(page);await page.getByText('Confier cette commande à un opérateur',{exact:true}).click();const form=page.getByRole('form',{name:'Affectation de la commande entière'});
+ await form.getByLabel('Opérateur de la commande').selectOption('synthetic-cut');await form.getByRole('button',{name:'Vérifier la répartition'}).click();await expect(form.getByRole('button',{name:'Confirmer l’affectation des postes libres'})).toBeEnabled();
+ state.orders[0].revision++;await page.getByRole('button',{name:'Actualiser',exact:true}).click();await expect(form.getByText('La commande a changé. Vérifiez à nouveau la répartition.')).toBeVisible();await expect(form.getByRole('button',{name:'Confirmer l’affectation des postes libres'})).toBeDisabled();
+ await form.getByRole('button',{name:'Vérifier la répartition'}).click();await expect(form.getByRole('button',{name:'Confirmer l’affectation des postes libres'})).toBeEnabled();expect(state.writes).toEqual([]);
+});
+test('commande entière : réponse incertaine récupérable sans rejouer la mutation',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,assignmentResponseLost:true});await openCoordinationPosition(page);await page.getByText('Confier cette commande à un opérateur',{exact:true}).click();const form=page.getByRole('form',{name:'Affectation de la commande entière'});
+ await form.getByLabel('Opérateur de la commande').selectOption('synthetic-cut');await form.getByRole('button',{name:'Vérifier la répartition'}).click();await form.getByRole('button',{name:'Confirmer l’affectation des postes libres'}).click();
+ await expect(form.getByRole('button',{name:'Confirmer l’affectation des postes libres'})).toBeDisabled();await form.getByRole('button',{name:'Recharger la page et vérifier les affectations'}).click();await expect(page.getByRole('heading',{name:'Mon atelier',exact:true})).toBeVisible();
+ expect(state.writes).toHaveLength(1);expect(state.orders[0].positions[0].operations[0].assigned_to).toBe('synthetic-cut');
+});
+test('atelier : un changement de matière refusé conserve les choix de commande',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});await openCoordinationPosition(page);await page.getByText('Confier cette commande à un opérateur',{exact:true}).click();const form=page.getByRole('form',{name:'Affectation de la commande entière'});await form.getByLabel('Opérateur de la commande').selectOption('synthetic-cut');
+ page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('group',{name:'Atelier de destination'}).getByRole('button',{name:/Atelier ALU/}).click();await expect(form.getByLabel('Opérateur de la commande')).toHaveValue('synthetic-cut');
+ await form.getByRole('button',{name:'Annuler les choix de commande'}).click();await page.getByRole('group',{name:'Atelier de destination'}).getByRole('button',{name:/Atelier ALU/}).click();await expect(page.getByRole('heading',{name:'Mon atelier',exact:true})).toBeVisible();expect(state.writes).toEqual([]);
 });

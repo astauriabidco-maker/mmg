@@ -142,6 +142,10 @@ class PositionAssignment(Request):
     expected_revision: StrictInt = Field(ge=1)
 
 
+class OrderAssignment(PositionAssignment):
+    material: Literal["ALL", "PVC", "ALU"] = "ALL"
+
+
 class Assignment(Request):
     participant_usernames: list[str] = Field(default_factory=list, max_length=20)
     autonomous_allowed: StrictBool = False
@@ -388,6 +392,20 @@ async def patch_order(order_id: int, payload: OrderPatch, db: Session = Depends(
 @router.post("/orders/{order_id}/release")
 async def release(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
     return await mutate(db, lambda: service.release_order(db, order_id, current_user))
+
+
+@router.post("/orders/{order_id}/assignment-preview")
+def preview_order_assignment(order_id: int, payload: OrderAssignment, db: Session = Depends(get_db),
+                             current_user: dict = Depends(view)):
+    return service.preview_order_assignment(db, order_id, payload.assigned_to, payload.expected_revision,
+                                            payload.material, current_user)
+
+
+@router.patch("/orders/{order_id}/assign")
+async def assign_order(order_id: int, payload: OrderAssignment, db: Session = Depends(get_db),
+                       current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.assign_order(
+        db, order_id, payload.assigned_to, payload.expected_revision, payload.material, current_user))
 
 
 @router.patch("/positions/{position_id}/assign")

@@ -1159,10 +1159,11 @@ def test_bureau_flow_private_list_is_explicit_and_preserves_shop_redaction(db):
     office = _bureau_flow_identity(db, "office_flow", ["SALES_EDIT"])
     public = workshop.list_orders(db, office)[0]
     private = workshop.list_orders(db, office, bureau=True)[0]
-    assert public["reference"] == f"AT-{created['id']}"
+    assert public["reference"] == "FICTIF-001"
+    assert public["internal_reference"] == f"AT-{created['id']}"
     assert "client_name" not in public and "notes" not in public
     assert private["reference"] == "FICTIF-001"
-    assert private["atelier_reference"] == public["reference"]
+    assert private["atelier_reference"] == public["internal_reference"]
     assert private["client_name"] == "CLIENT SYNTHETIQUE"
     assert "notes" not in private and "description" not in private["positions"][0]
 
@@ -1366,13 +1367,15 @@ def test_chief_coordination_identity_is_narrow_and_db_authorized(db):
     db.add_all([chief_role, chief]); db.commit()
     who = {"sub": chief.username}
     order = workshop.list_orders(db, who)[0]
-    assert order["reference"] == f"AT-{created['id']}"
-    assert order["commercial_reference"] == "FICTIF-001"
-    assert order["client_name"] == "CLIENT SYNTHETIQUE"
+    assert order["reference"] == "FICTIF-001"
+    assert order["internal_reference"] == f"AT-{created['id']}"
+    assert "commercial_reference" not in order
+    assert "client_name" not in order
     assert "notes" not in order and "description" not in order["positions"][0]
     assert "client_name" not in workshop.atelier_order(db, db.get(models.WorkshopBatch, created["id"]))
     detail = workshop.get_workshop_order(db, created["id"], who)
-    assert detail["commercial_reference"] == "FICTIF-001"
+    assert detail["reference"] == "FICTIF-001"
+    assert "client_name" not in detail
     reject(db, lambda: workshop.list_orders(db, who, bureau=True), 403)
 
 def test_coordination_identity_cannot_be_forged_or_kept_after_permission_removal(db):
@@ -1385,3 +1388,115 @@ def test_coordination_identity_cannot_be_forged_or_kept_after_permission_removal
     db.add_all([role,chief]); db.commit()
     # Read permission alone is insufficient even if a stale token claims assignment access.
     reject(db, lambda: workshop.list_orders(db, {"sub":chief.username,"permissions":["planning:assign"]}), 403)
+
+
+def multi_order(db, mixed=False):
+    data=payload()
+    data['positions'].append({**data['positions'][0], 'reference':'P2', 'material':'ALU' if mixed else 'PVC'})
+    created=released(db,data)
+    return workshop.get_workshop_order(db,created['id'],ADMIN,bureau=True)
+
+
+def test_order_preview_is_read_only_and_assigns_multiple_positions_once(db):
+    order=multi_order(db);first=order['positions'][0]['operations'][0]
+    assign(db,first,username='bob')
+    batch=db.get(models.WorkshopBatch,order['id']);revision=batch.revision
+    before={task.id:(task.assigned_to,task.completed_quantity,task.status) for task in db.query(models.Planning).all()}
+    plan=workshop.preview_order_assignment(db,order['id'],'alice',revision,'ALL',ADMIN)
+    assert plan['can_assign'] and len(plan['free_task_ids'])==3 and plan['preserved_task_ids']==[first['id']]
+    assert batch.revision==revision and before=={task.id:(task.assigned_to,task.completed_quantity,task.status) for task in db.query(models.Planning).all()}
+    result=workshop.assign_order(db,order['id'],'alice',revision,'ALL',ADMIN);db.commit()
+    assert result['revision']==revision+1
+    assert db.get(models.Planning,first['id']).assigned_to=='bob'
+    assert all(db.get(models.Planning,id).assigned_to=='alice' for id in result['assigned_task_ids'])
+    assert not db.query(models.WorkshopSession).count()
+    assert all(task.completed_quantity==before[task.id][1] for task in db.query(models.Planning).all())
+
+
+def test_entire_mixed_order_refuses_incompatible_without_partial_write(db):
+    order=multi_order(db,mixed=True);batch=db.get(models.WorkshopBatch,order['id']);revision=batch.revision
+    plan=workshop.preview_order_assignment(db,order['id'],'alice',revision,'ALL',ADMIN)
+    assert not plan['can_assign'] and plan['incompatible_task_ids']
+    with pytest.raises(HTTPException) as error:workshop.assign_order(db,order['id'],'alice',revision,'ALL',ADMIN)
+    assert error.value.status_code==422
+    # Inspect before rollback: no mutation can be hidden by the rejection helper.
+    assert batch.revision==revision and all(task.assigned_to is None for task in db.query(models.Planning).all())
+    pvc=workshop.assign_order(db,order['id'],'alice',revision,'PVC',ADMIN);db.commit()
+    assert len(pvc['assigned_task_ids'])==2
+    assert all(task.assigned_to is None for task in db.query(models.Planning).join(models.Order).filter(models.Order.material==models.MaterialType.ALU).all())
+    alu=workshop.assign_order(db,order['id'],'alu',batch.revision,'ALU',ADMIN);db.commit()
+    assert len(alu['assigned_task_ids'])==1
+
+
+@pytest.mark.parametrize('status',['IN_PROGRESS','ISSUE','DONE'])
+def test_order_assignment_preserves_noneditable_operations(db,status):
+    order=multi_order(db);first=order['positions'][0]['operations'][0];task=db.get(models.Planning,first['id']);task.status=models.PlanningStatus(status);db.commit()
+    revision=db.get(models.WorkshopBatch,order['id']).revision
+    plan=workshop.preview_order_assignment(db,order['id'],'alice',revision,'ALL',ADMIN)
+    assert first['id'] in plan['preserved_task_ids']
+    workshop.assign_order(db,order['id'],'alice',revision,'ALL',ADMIN);db.commit()
+    assert task.assigned_to is None and task.status==models.PlanningStatus(status)
+
+
+def test_order_assignment_http_preview_schema_revision_and_replay(db):
+    order=multi_order(db);app=FastAPI();app.include_router(router);app.dependency_overrides[get_db]=lambda:db;identity=[ADMIN];app.dependency_overrides[get_current_user]=lambda:identity[0]
+    body={'assigned_to':'alice','expected_revision':order['revision'],'material':'ALL'}
+    path=f"/v2/workshop/orders/{order['id']}"
+    with TestClient(app) as client:
+        assert client.post(path+'/assignment-preview',json={**body,'material':'WOOD'}).status_code==422
+        assert client.post(path+'/assignment-preview',json=body).status_code==200
+        assert db.get(models.WorkshopBatch,order['id']).revision==order['revision']
+        identity[0]=ALICE
+        assert client.patch(path+'/assign',json=body).status_code==403
+        identity[0]=ADMIN
+        response=client.patch(path+'/assign',json=body);assert response.status_code==200
+        assert client.patch(path+'/assign',json=body).status_code==409
+        assert db.get(models.WorkshopBatch,order['id']).revision==order['revision']+1
+
+
+def test_quote_reference_is_shared_without_private_client_in_tasks_or_overview(db):
+    order=released(db);first=order['positions'][0]['operations'][0];assign(db,first)
+    task=workshop.list_tasks(db,ALICE)[0]
+    assert task['order_reference']=='FICTIF-001' and task['internal_order_reference']==f"AT-{order['id']}"
+    assert 'client_name' not in task and 'CLIENT SYNTHETIQUE' not in str(task)
+    from backend.routers.v2_planning import _task_to_overview
+    assert _task_to_overview(db.get(models.Planning,first['id']))['order_reference']=='FICTIF-001'
+    office=workshop.get_workshop_order(db,order['id'],ADMIN,bureau=True)
+    public=workshop.get_workshop_order(db,order['id'],ADMIN,bureau=False)
+    assert office['client_name']=='CLIENT SYNTHETIQUE' and 'client_name' not in public
+    assert 'CLIENT SYNTHETIQUE' not in str(public)
+
+
+@pytest.mark.parametrize('reference',['', 'PVC990001-PRIVATEX'])
+def test_missing_or_nominative_quote_uses_internal_fallback(db,reference):
+    order=create(db);batch=db.get(models.WorkshopBatch,order['id']);batch.reference=reference;batch.client_name='Société PRIVATEX';db.commit()
+    public=workshop.get_workshop_order(db,order['id'],ADMIN)
+    assert public['reference']==f"AT-{order['id']}" and 'PRIVATEX' not in str(public)
+
+
+@pytest.mark.parametrize('name',['LG','3M','华为','Établissement PRIVATEX'])
+def test_technical_identity_guard_handles_short_and_unicode_names(db,name):
+    order=create(db);batch=db.get(models.WorkshopBatch,order['id']);batch.client_name=name;batch.reference='PVC990001-'+name;db.commit()
+    assert workshop.workshop_reference(batch)==f"AT-{order['id']}"
+
+
+def test_published_technical_metadata_keeps_client_in_office_only(db):
+    from backend.services import workshop_technical_documents as documents
+    order=released(db);position=order['positions'][0];batch=db.get(models.WorkshopBatch,order['id']);batch.client_name='Société PRIVATEX'
+    row=models.WorkshopTechnicalDocument(batch_id=batch.id,position_id=position['id'],title='Plan PRIVATEX',version='PRIVATEX',upload_key='synthetic-key',content=b'synthetic-test-content',uploaded_by='bureau',publication_slot='synthetic-slot')
+    db.add(row);db.commit()
+    public=documents.list_for_position(db,position['id'],ADMIN)[0]
+    assert public['title']==f'Fiche technique {row.id}' and public['version']=='Version approuvée'
+    assert documents.list_for_office(db,batch.id,ADMIN)[0]['title']=='Plan PRIVATEX'
+
+
+def test_order_assignment_preserves_team_and_participants(db):
+    order=multi_order(db);tasks=[task for position in order['positions'] for task in position['operations']]
+    first=db.get(models.Planning,tasks[0]['id']);first.team='EQUIPE-A'
+    second=db.get(models.Planning,tasks[1]['id']);second.assigned_to='bob'
+    alice=db.query(models.User).filter_by(username='alice').one();second.workshop_members.append(models.WorkshopTaskMember(user_id=alice.id));db.commit()
+    revision=db.get(models.WorkshopBatch,order['id']).revision
+    result=workshop.assign_order(db,order['id'],'alice',revision,'ALL',ADMIN);db.commit()
+    assert first.id in result['preserved_task_ids'] and second.id in result['preserved_task_ids']
+    assert first.team=='EQUIPE-A' and first.assigned_to is None
+    assert second.assigned_to=='bob' and [member.user_id for member in second.workshop_members]==[alice.id]
