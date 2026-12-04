@@ -82,3 +82,24 @@ for(const width of [1920,2560]) {
 
  });
 }
+
+for(const width of [1920,2560]) {
+ test(`objectifs vides ${width} : bandeau compact et historique conservé`,async({page},info)=>{
+  const calls=await mock(page);await page.setViewportSize({width,height:1080});
+  await page.route('**/api/v2/workshop/tasks?*',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([1,2,3].map(n=>({id:100+n,order_id:10,order_reference:'KIOSK-TEST',position_id:20+n,position_reference:`POSITION-${n}`,station:'PVC_DEBIT',station_name:'Débit PVC',material:'PVC',assigned_to:'operator-a',status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,active_seconds:35,priority:25})))}));
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
+  await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:701,label:'Objectif synthétique archivé',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:today,ends_on:today,completed_quantity:6,target_quantity:10,percent:60,remaining_quantity:4,state:'complete',archived:true}])}));
+  await page.goto('/atelier');await enter(page);
+  const detail=page.getByRole('region',{name:'Opération sélectionnée'}),goals=page.getByRole('complementary',{name:'Mes objectifs de production'}),panel=goals.getByRole('region',{name:'Objectifs de production',exact:true});
+  await expect(panel).toHaveAttribute('data-operator-empty','true');await expect(goals).toContainText('Aucun objectif défini');
+  await expect(page.getByRole('region',{name:'Mes opérations'}).locator('.operator-task-choice')).toHaveCount(3);await expect(detail.getByRole('button',{name:'Reprendre',exact:true})).toBeVisible();await expect(detail.getByText('En pause',{exact:true})).toBeVisible();
+  const a=await detail.boundingBox(),b=await goals.boundingBox();expect(a.width).toBeGreaterThan(1100);expect(Math.abs(a.x-b.x)).toBeLessThan(2);expect(Math.abs(a.width-b.width)).toBeLessThan(2);expect(b.y).toBeGreaterThanOrEqual(a.y+a.height);expect(b.y-a.y-a.height).toBeLessThan(24);expect(b.height).toBeLessThan(160);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath(`operator-empty-goals-${width}.png`),fullPage:true});
+  await goals.getByRole('button',{name:'Historique',exact:true}).click();await expect(goals.getByRole('progressbar')).toHaveAttribute('value','6');await expect(panel).not.toHaveAttribute('data-operator-empty','true');expect((await goals.boundingBox()).x).toBeGreaterThan((await detail.boundingBox()).x);
+  await goals.getByRole('button',{name:'En cours et à venir',exact:true}).click();await expect(panel).toHaveAttribute('data-operator-empty','true');expect(mutations(calls)).toEqual([]);
+ });
+}
+test('objectifs indisponibles : erreur et réessai conservés sans faux état vide',async({page})=>{
+ const calls=await mock(page);await page.setViewportSize({width:1920,height:1080});await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({status:503,contentType:'application/json',body:'{}'}));await page.goto('/atelier');await enter(page);
+ const goals=page.getByRole('complementary',{name:'Mes objectifs de production'});await expect(goals.getByText(/Objectifs indisponibles/)).toBeVisible();await expect(goals.getByRole('button',{name:'Réessayer les objectifs',exact:true})).toBeVisible();await expect(goals.getByRole('region',{name:'Objectifs de production',exact:true})).not.toHaveAttribute('data-operator-empty','true');expect(mutations(calls)).toEqual([]);
+});

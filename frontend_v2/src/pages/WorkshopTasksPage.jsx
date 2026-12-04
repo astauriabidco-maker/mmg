@@ -327,6 +327,7 @@ export default function WorkshopTasksPage() {
                         </button>)}
                     </div>)}
                 </section>
+                <div className="operator-detail-column">
                 <section aria-label="Opération sélectionnée" className="bg-white p-5 md:p-8 rounded-2xl">
                     {!selected ? <p>Sélectionnez une tâche pour commencer.</p> : <>
                         <WorkshopTimerAlerts task={{ ...selected, timer_monitors: [] }} />
@@ -415,6 +416,7 @@ export default function WorkshopTasksPage() {
                     </>}
                 </section>
                 <aside className="operator-goals-slot" aria-label="Mes objectifs de production"><WorkshopProductionGoals /></aside>
+                </div>
             </div>
         </main>
     );

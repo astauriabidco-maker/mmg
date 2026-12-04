@@ -30,7 +30,7 @@ export default function WorkshopProductionGoals({ bureau = false, orders = [] })
     const rows = Array.isArray(query.data) ? query.data : [];
     const today = dateKey();
     const visible = rows.filter(goal => view === 'history' ? goal.archived || goal.ends_on < today : !goal.archived && goal.ends_on >= today);
-    return <section aria-label="Objectifs de production" className="space-y-4 rounded-xl border border-slate-300 bg-white p-4 md:p-5">
+    return <section aria-label="Objectifs de production" data-operator-empty={!bureau && !query.isPending && !query.isError && !visible.length ? "true" : undefined} className="space-y-4 rounded-xl border border-slate-300 bg-white p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="flex items-center gap-2 text-xl font-bold"><Target size={22} />{bureau ? 'Objectifs définis au bureau' : 'Objectifs de production'}</h2>
                 <p className="mt-1 text-sm text-slate-600">Pièces bonnes déclarées au poste · Tous types d’ouvrages · Rebuts exclus</p></div>
