@@ -175,7 +175,7 @@ async function mockWorkshop(page, options = {}) {
     const office = (options.roles || ['WORKSHOP_LEAD']).every(role => role !== 'WORKSHOP_LEAD') && (options.permissions || permissions).some(p => ['SALES_EDIT', '*'].includes(p));
     if(!office && !options.coordination){
         await expect(page.getByRole('heading',{name:'Mon atelier',exact:true})).toBeVisible();
-        if(page.viewportSize().width<=650)await page.locator('.mmg-chief-mobile-options>summary').click();
+        if(page.viewportSize().width<=1180)await page.locator('.mmg-chief-mobile-options>summary').click();
         await page.getByRole('button',{name:'Vue détaillée',exact:true}).click();
     }
     const title = office ? 'Préparation bureau' : options.coordination ? 'Mon atelier' : 'Répartition des commandes';
@@ -1063,4 +1063,22 @@ for(const width of [320,390])test('options mobiles : cartes prioritaires et acti
 test('options : les commandes secondaires restent directes sur ordinateur',async({page})=>{
  await page.setViewportSize({width:1280,height:800});await mockWorkshop(page,{coordination:true,permissions:['*'],roles:['ADMIN']});await page.getByRole('button',{name:'Répartition atelier',exact:true}).click();
  await expect(page.locator('.mmg-chief-mobile-options')).toBeHidden();await expect(page.getByRole('button',{name:'Vue détaillée',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Importer un PDF',exact:true})).toBeVisible();
+});
+
+for(const size of [{width:768,height:1024},{width:1024,height:768},{width:844,height:390},{width:1180,height:820}])test('options tablette et paysage : cartes et menu accessibles à '+size.width+'x'+size.height,async({page},testInfo)=>{
+ await page.setViewportSize(size);
+ const state=await mockWorkshop(page,{coordination:true,permissions:['*'],roles:['ADMIN']});
+ await page.getByRole('button',{name:'Répartition atelier',exact:true}).click();
+ const goals=page.getByRole('region',{name:'Objectifs de production',exact:true});await expect(goals).toHaveClass(/mmg-goals-empty-mobile/);
+ const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'});await expect(card).toBeVisible();
+ expect((await card.boundingBox()).y).toBeLessThan(size.height===390?340:450);
+ const summary=page.locator('.mmg-chief-mobile-options>summary');await expect(summary).toBeVisible();
+ await expect(page.getByRole('button',{name:'Vue détaillée',exact:true})).toBeHidden();
+ await summary.click();await expect(page.getByRole('button',{name:'Importer un PDF',exact:true})).toBeVisible();
+ const menu=page.locator('.mmg-chief-mobile-options-content');const box=await menu.boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(size.width);expect(box.y+box.height).toBeLessThanOrEqual(size.height);
+ await page.getByRole('button',{name:'Actualiser',exact:true}).press('Escape');await expect(summary).toBeFocused();
+ await goals.locator('summary').click();await goals.getByRole('button',{name:'Historique',exact:true}).click();await expect(goals.getByText('Aucun objectif dans l’historique.',{exact:true})).toBeVisible();
+ await goals.getByRole('button',{name:'En cours et à venir',exact:true}).click();await goals.locator('summary').click();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();expect(state.writes).toEqual([]);
+ await page.screenshot({path:testInfo.outputPath('options-tablet-landscape-'+size.width+'.png'),fullPage:false});
 });

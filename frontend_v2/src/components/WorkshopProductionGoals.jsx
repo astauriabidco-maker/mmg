@@ -18,10 +18,10 @@ export default function WorkshopProductionGoals({ bureau = false, orders = [], c
     const [open, setOpen] = useState(false);
     const [view, setView] = useState('current');
     const [notice, setNotice] = useState('');
-    const [narrow,setNarrow]=useState(()=>compact&&window.matchMedia('(max-width:650px)').matches);
+    const [narrow,setNarrow]=useState(()=>compact&&window.matchMedia('(max-width:1180px)').matches);
     useEffect(()=>{
         if(!compact)return;
-        const media=window.matchMedia('(max-width:650px)'),update=()=>setNarrow(media.matches);
+        const media=window.matchMedia('(max-width:1180px)'),update=()=>setNarrow(media.matches);
         update();media.addEventListener('change',update);return ()=>media.removeEventListener('change',update);
     },[compact]);
     const query = useQuery({
