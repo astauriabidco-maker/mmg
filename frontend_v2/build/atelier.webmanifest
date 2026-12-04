@@ -1,0 +1,55 @@
+{
+  "name": "MMG Atelier",
+  "short_name": "Atelier",
+  "description": "Borne tactile MMG : identification par PIN et tâches opérateur.",
+  "id": "/atelier",
+  "start_url": "/atelier?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "categories": [
+    "business",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "/icons/mmg-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/mmg-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/mmg-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/mmg-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Accueil atelier",
+      "short_name": "Accueil PIN",
+      "url": "/atelier",
+      "icons": [
+        {
+          "src": "/icons/mmg-icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ]
+}

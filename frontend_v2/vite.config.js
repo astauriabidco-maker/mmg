@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { atelierPwa } from './build/atelierPwa.js'
 
 export default defineConfig({
+    plugins: [atelierPwa()],
     server: {
         port: 5000,
         proxy: {
