@@ -48,3 +48,13 @@ html #root .mmg-operator-simple { padding-bottom:88px; }
  html #root .mmg-operator-simple .operator-filters label { flex:1 1 130px; min-width:0; }
  html #root .mmg-operator-simple .operator-filters select { width:100%; }
 }
+
+/* Keep production progress beside the action and the sketch enlargeable. */
+html #root .mmg-operator-simple .operator-production-summary { display:grid; grid-template-columns:1fr 1fr; gap:8px 20px; margin:0 0 12px; }
+html #root .mmg-operator-simple .operator-production-summary > div { background:transparent; color:#182b26; text-align:left; padding:0; }
+html #root .mmg-operator-simple .operator-production-summary strong { font-size:32px; font-variant-numeric:tabular-nums; line-height:1.15; }
+html #root .mmg-operator-simple .operator-production-summary span { font-size:16px; font-weight:600; }
+html #root .mmg-operator-simple .operator-production-summary .operator-scrap { grid-column:1 / -1; display:flex; align-items:baseline; gap:8px; }
+html #root .mmg-operator-simple .operator-production-summary .operator-scrap strong { font-size:16px; }
+html #root .mmg-operator-simple [aria-label="Fiche technique de la position"] > article > div:first-child { padding:12px; gap:16px; }
+html #root .mmg-operator-simple [aria-label="Fiche technique de la position"] > article > div:first-child img { max-height:180px; min-height:0; width:auto; max-width:100%; object-fit:contain; }

@@ -311,6 +311,9 @@ export default function WorkshopTasksPage() {
                         <div className="operator-task-heading"><p className="operator-station">{stationLabel(selected)}</p><h2 className="text-2xl font-bold mb-2">{selected.order_reference} / {selected.position_reference}</h2><a href="#operator-task-list">Choisir une autre tâche</a></div>
                         <WorkshopSignalBadges signals={signalsFor(selected)} />
                         <div className="mmg-execution-zone"><section aria-label="Prochaine action" className="my-5 rounded-2xl border-2 border-blue-600 bg-blue-50 p-5">
+                        <section aria-label="Bilan de production" className="operator-production-summary"><h3 className="sr-only">Bilan à ce poste</h3>
+                            {[[summary.good, 'Pièces faites', 'operator-good'], [summary.remaining, 'Restantes à faire', 'operator-remaining'], [summary.scrap, 'Rebuts cumulés', 'operator-scrap']].map(([count, label, style]) => <div key={label} className={`rounded-xl p-3 ${style}`}><strong className="block text-3xl">{count}</strong><span className="text-sm font-semibold">{label}</span></div>)}
+                        </section>
 
                             <p className="my-2 text-lg font-bold">{terminal ? 'Cette opération est terminée.' : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Le cycle est autonome. Terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Vous participez à cette opération. Votre temps est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le croquis et les consignes, puis commencez.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>
                             {primary && <Button variant="primary" busy={pending} className={`${buttonStyle} w-full bg-blue-700 text-xl text-white`} disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}>{primary.label}</Button>}
@@ -337,7 +340,7 @@ export default function WorkshopTasksPage() {
                             {['pause', 'complete', 'issue'].includes(dialog) && activePeople > 1 && <p className="mt-3 text-sm text-amber-900">Cette action arrêtera les chronomètres de tous les participants. La quantité sera déclarée une seule fois.</p>}
                             <div className="flex flex-wrap gap-3 mt-4"><Button variant="primary" busy={pending} className={`${buttonStyle} bg-blue-700 text-white`} disabled={disabled || (dialog === 'leave' ? !ownParticipation : !ownActive) || (dialog === 'complete' ? !validReport : dialog === 'machine-start' ? !machineName.trim() : !reason.trim())} type="submit">{pending ? 'Enregistrement…' : 'Confirmer'}</Button><Button variant="secondary" busy={pending} className={buttonStyle} type="button" disabled={pending || Boolean(attempt.current)} onClick={() => setDialog(null)}>Annuler</Button></div>
                         </form>}
-                        <section aria-label="Fiche technique de la position" className="my-5"><h3 className="font-bold mb-2">Fiche technique de la position</h3><WorkshopPositionCard key={selected.id} position={{ ...selected, reference: selected.position_reference, id: selected.position_id }} showOperations={false} prominent /></section>
+                        <section aria-label="Fiche technique de la position" className="my-5"><h3 className="font-bold mb-2">Fiche technique de la position</h3><WorkshopPositionCard key={selected.id} position={{ ...selected, reference: selected.position_reference, id: selected.position_id }} showOperations={false} /></section>
                         {next && <section aria-label="Relais vers le poste suivant" className="my-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
                             <h3 className="font-bold">Poste suivant · {stationLabel(next)}</h3>
                             <p>{relayOwner(next) || 'Sans opérateur'} · {relayStatus(next)}</p>
@@ -345,9 +348,7 @@ export default function WorkshopTasksPage() {
                             {canGoToNext && <Button variant="secondary" busy={pending} type="button" className={buttonStyle + ' bg-white text-blue-800 ring-1 ring-blue-300'}
                                 disabled={disabled} onClick={() => { setStation(''); setTeam(''); selectOperation(next.id); }}>Passer au poste suivant</Button>}
                         </section>}
-                        <section aria-label="Bilan de production" className="my-4 grid grid-cols-3 gap-3 text-center"><h3 className="col-span-3 text-left font-bold">Bilan à ce poste</h3>
-                            {[[summary.good, 'Pièces bonnes', 'bg-blue-50 text-blue-900'], [summary.scrap, 'Rebuts cumulés', 'bg-red-50 text-red-900'], [summary.remaining, 'Reste à produire', 'bg-slate-100 text-slate-800']].map(([count, label, style]) => <div key={label} className={`rounded-xl p-3 ${style}`}><strong className="block text-3xl">{count}</strong><span className="text-sm font-semibold">{label}</span></div>)}
-                        </section>
+
                         </div>{selected.last_scrap && <p className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-900">Dernier rebut : {selected.last_scrap.reason} · {selected.last_scrap.by}. Le reste à produire compte uniquement les pièces bonnes manquantes.</p>}
 
                         <WorkshopTechnicalDocumentsOperator key={selected.position_id} positionId={selected.position_id} username={user?.username} />

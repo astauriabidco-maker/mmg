@@ -525,7 +525,7 @@ test('clôture qualité : bonnes, rebut motivé et reste séparés sans double d
     expect(state.commands[0].body).toMatchObject({ quantity: 2, scrap_quantity: 1, scrap_reason: 'Défaut fictif de soudure' });
     await page.reload();
     await choose(page, 'POS-TEST-A');
-    await expect(selected(page).getByLabel('Bilan de production')).toContainText('Pièces bonnes');
+    await expect(selected(page).getByLabel('Bilan de production')).toContainText('Pièces faites');
     expect(state.tasks[0].completed_quantity).toBe(2);
     expect(state.tasks[0].scrap_quantity).toBe(1);
     await expect(selected(page).getByRole('region', { name: 'Prochaine action', exact: true })).toContainText('Attendre le contrôle du chef');
@@ -633,4 +633,21 @@ for(const width of [320,390,768,1024,1280,1440]) {
         expect(state.commands).toEqual([]);
         if([390,1440].includes(width)) await page.screenshot({path:testInfo.outputPath(`operator-simple-${width}.png`),fullPage:true});
     });
+}
+
+for (const width of [390,1440]) {
+ test(`fiche partielle compacte ${width} : quantités près de Reprendre et croquis agrandissable`,async({page},testInfo)=>{
+  await page.setViewportSize({width,height:900});await session(page);
+  const state=await mockWorkshop(page,[makeTask({status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,visual_url:'/api/v2/workshop/positions/20/visual'})]);
+  const visual=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=480;c.height=700;const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,480,700);ctx.strokeRect(30,30,420,640);return c.toDataURL('image/png').split(',')[1];});
+  await page.route('**/api/v2/workshop/positions/20/visual',route=>route.fulfill({contentType:'image/png',body:Buffer.from(visual,'base64')}));
+  await page.goto('/workshop/tasks');
+  const action=selected(page).getByRole('region',{name:'Prochaine action'});const resume=action.getByRole('button',{name:'Reprendre',exact:true});await expect(resume).toBeVisible();
+  const summary=action.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('1Pièces faites');await expect(summary).toContainText('1Restantes à faire');
+  const a=await summary.boundingBox(),b=await resume.boundingBox();expect(a.y+a.height).toBeLessThan(b.y);expect(b.y-a.y-a.height).toBeLessThan(160);
+  const plan=page.getByRole('img',{name:'Plan de la position POS-TEST-A',exact:true});await expect(plan).toBeVisible();expect((await plan.boundingBox()).height).toBeLessThanOrEqual(181);
+  await page.getByRole('button',{name:'Agrandir le schéma',exact:true}).click();await expect(page.getByRole('img',{name:'Schéma agrandi de la position POS-TEST-A',exact:true})).toBeVisible();
+  expect(state.commands).toEqual([]);expect(state.tasks[0].completed_quantity).toBe(1);expect(state.tasks[0].assigned_to).toBe('operator-a');
+  await page.keyboard.press('Escape');await page.screenshot({path:testInfo.outputPath(`operator-compact-${width}.png`),fullPage:true});
+ });
 }
