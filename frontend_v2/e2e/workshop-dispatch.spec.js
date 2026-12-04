@@ -157,15 +157,23 @@ async function mockWorkshop(page, options = {}) {
     if(!office && !options.coordination) await page.getByRole('button',{name:'Vue détaillée',exact:true}).click();
     const title = office ? 'Préparation bureau' : options.coordination ? 'Mon atelier' : 'Répartition des commandes';
     await expect(page.getByRole('region', { name: title, exact: true }).getByRole('heading', { name: title, level: 2, exact: true })).toBeVisible();
+    if(!office&&!options.coordination&&!options.compactDetail)await expandDetail(page);
     return state;
 }
+async function expandDetail(page) {
+ const summary=page.locator('.mmg-detail-order').filter({hasText:'AT-SYN-901'}).locator(':scope > summary');
+ if(await summary.count()&&await summary.locator('..').getAttribute('open')===null)await summary.click();
+ for(const row of await page.locator('.mmg-detail-order[open] .mmg-detail-position').all())if(await row.getAttribute('open')===null)await row.locator(':scope > summary').click();
+ for(const row of await page.locator('.mmg-detail-order[open] .mmg-detail-operation').all())if(await row.getAttribute('open')===null)await row.locator(':scope > summary').click();
+}
+
 
 test('tous les dossiers arrivent, groupes bureau/répartition et quantités par poste', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await mockWorkshop(page);
     await expect(page.getByRole('heading', { name: 'Commandes atelier', level: 1, exact: true })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'À valider au bureau', exact: true }).getByText('AT-SYN-902')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'À répartir', exact: true }).getByText('AT-SYN-901')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'À valider au bureau', exact: true }).locator('.mmg-detail-order > summary').filter({hasText:'AT-SYN-902'})).toBeVisible();
+    await expect(page.getByRole('region', { name: 'À répartir', exact: true }).locator('.mmg-detail-order > summary').filter({hasText:'AT-SYN-901'})).toBeVisible();
     await expect(page.getByText('3 / 8 unités réalisées · 40 min estimées')).toBeVisible();
     await expect(page.getByText('Temps actif enregistré : 2 min')).toBeVisible();
     const accessory = page.getByRole('article', { name: 'Position ACC-SYN-01', exact: true });
@@ -228,14 +236,17 @@ test('notes bureau, conflit de révision et release dédié', async ({ page }) =
     expect(state.writes[0].body).toMatchObject({ expected_revision: 3, priority: 100 });
     await expect(dialog.getByRole('button', { name: 'Enregistrer le dossier' })).toBeDisabled();
     await dialog.getByRole('button', { name: 'Recharger la version actuelle' }).click();
+    await page.locator('.mmg-detail-order').filter({hasText:'AT-SYN-902'}).locator(':scope > summary').click();
     await page.getByRole('button', { name: 'Valider et mettre à répartir' }).click();
-    await expect(page.getByRole('region', { name: 'À répartir', exact: true }).getByText('AT-SYN-902')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'À répartir', exact: true }).locator('.mmg-detail-order > summary').filter({hasText:'AT-SYN-902'})).toBeVisible();
     expect(state.writes.some(write => write.path.endsWith('/902/release'))).toBe(true);
 });
 
 test('lecture seule et bureau sans droit d’affectation', async ({ page }) => {
     await mockWorkshop(page, { permissions: ['PROD_VIEW', 'SALES_EDIT'] });
+    await page.locator('.mmg-detail-order').filter({hasText:'AT-SYN-902'}).locator(':scope > summary').click();
     await expect(page.getByRole('button', { name: 'Valider et mettre à répartir' })).toBeVisible();
+    await expandDetail(page);
     await expect(page.getByLabel('Opérateur autorisé')).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Enregistrer l’affectation' })).toBeDisabled();
 });
@@ -369,6 +380,7 @@ test('le chef voit une session longue et peut arrêter avec motif sans toucher a
     expect(state.writes.filter(write => write.path.endsWith('/timer-stop'))).toHaveLength(1);
     await page.reload();
     await page.getByRole('button',{name:'Vue détaillée',exact:true}).click();
+    await expandDetail(page);
     await expect(page.getByLabel('Dernière vérification du chronomètre')).toContainText('Temps conservés');
     await expect(page.getByText('Chronomètre à vérifier', { exact: true })).toHaveCount(0);
 });
@@ -383,6 +395,7 @@ test('grand écran chef : retard, blocage, machine et retour au dossier', async 
     Object.assign(operation, { status: 'ISSUE', issue_notes: 'Défaut fictif à contrôler', available_quantity: 5 });
     orders[0].positions[0].operations.push({ ...operation, id: 922, station: 'FIT', station_name: 'Assemblage', status: 'IN_PROGRESS', machine_running: true, machine_name: 'SYN-MACHINE', machine_operator: 'synthetic-fit', machine_seconds: 120, issue_notes: null });
     await mockWorkshop(page, { orders });
+    await page.locator('.mmg-detail-supervision > summary').click();
     const board = page.getByRole('region', { name: 'Pilotage atelier en direct', exact: true });
     await board.getByRole('button', { name: 'Vue grand écran' }).click();
     await expect(board.getByRole('button', { name: 'Quitter le grand écran' })).toHaveAttribute('aria-pressed', 'true');
@@ -522,10 +535,12 @@ test('affectation groupée avec aperçu des postes et relais actualisé côté c
     await expect(group.getByRole('status')).toHaveText('1 poste(s) affecté(s).');
     expect(state.writes).toEqual([{ path: '/v2/workshop/positions/911/assign',
         body: { assigned_to: 'synthetic-cut', expected_revision: 3 } }]);
+    await position.locator('.mmg-detail-relays > summary').click();
     const relay = position.getByRole('region', { name: 'Relais entre postes' });
     await expect(relay).toContainText('Débit · synthetic-cut');
     await expect(relay).toContainText('Montage · Sans opérateur · Pièces prêtes sans opérateur');
     await expect(relay).toContainText('3 pièce(s) disponible(s) depuis Débit');
+    await page.locator('.mmg-detail-supervision > summary').click();
     const overview = page.getByRole('region', { name: 'Relais par position' });
     await expect(overview).toContainText('Débit → Montage');
     await expect(overview).toContainText('3 pièce(s) disponible(s)');
@@ -553,6 +568,7 @@ test('parcours bureau : administrateur choisit explicitement la répartition ate
     await expect(page.getByRole('heading',{name:'Mon atelier',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Vue détaillée',exact:true}).click();
     await expect(page.getByRole('heading',{name:'Répartition des commandes',exact:true})).toBeVisible();
+    await expandDetail(page);
     await expect(page.getByLabel('Opérateur autorisé')).toBeVisible();
     expect(state.listModes).toContain(false);
     await page.getByRole('button',{name:'Préparation bureau',exact:true}).click();
@@ -831,4 +847,57 @@ test('chef : annuler une sélection ne masque pas un autre brouillon',async({pag
  await section.locator('summary').filter({hasText:'Débit'}).click();const assignment=section.getByRole('form',{name:'Affectation Débit'});await assignment.getByLabel('Équipe',{exact:true}).fill('Équipe fictive');
  await group.getByRole('button',{name:'Annuler mes choix'}).click();await expect(section).toContainText('Des choix ne sont pas encore enregistrés.');
  await assignment.getByRole('button',{name:'Annuler mes choix'}).click();await expect(section.getByText('Des choix ne sont pas encore enregistrés.')).toHaveCount(0);await expect(assignment.getByLabel('Équipe',{exact:true})).toHaveValue('');expect(state.writes).toEqual([]);
+});
+
+for(const width of [1440,1280,768,390,320])test('détail chef : commande puis positions lisibles à '+width+'px',async({page},testInfo)=>{
+ await page.setViewportSize({width,height:900});
+ const state=await mockWorkshop(page,{compactDetail:true,permissions:['PROD_VIEW','planning:assign'],coordinationIdentities:{901:{client_name:'Entreprise démonstration',commercial_reference:'DEVIS-SYN-901'}}});
+ await expect(page.getByRole('region',{name:'Pilotage atelier en direct',exact:true})).not.toBeVisible();
+ await expect(page.getByLabel('Opérateur autorisé')).not.toBeVisible();
+ await page.getByLabel('Rechercher',{exact:true}).fill('DEVIS-SYN-901');
+ const order=page.locator('.mmg-detail-order').filter({hasText:'DEVIS-SYN-901'});
+ await order.locator(':scope > summary').click();
+ await expect(order.getByRole('heading',{name:'Entreprise démonstration',exact:true})).toBeVisible();
+ await expect(order.locator('.mmg-detail-position > summary')).toHaveCount(2);
+ const position=order.locator('.mmg-detail-position').first();await position.locator(':scope > summary').click();
+ await expect(position.getByRole('button',{name:'Agrandir le schéma',exact:true})).toBeVisible();
+ await expect(position.locator('.mmg-detail-operation > summary')).toContainText('5 restantes');
+ await expect(position.getByLabel('Opérateur autorisé')).not.toBeVisible();
+ await position.locator('.mmg-detail-operation > summary').click();
+ await expect(position.getByLabel('Opérateur autorisé')).toBeVisible();
+ await expect(position.getByLabel('Bilan qualité de l’opération')).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ expect(state.writes).toEqual([]);
+ await page.screenshot({path:testInfo.outputPath('detail-'+width+'.png'),fullPage:true});
+});
+test('détail chef : protège les choix lors du changement de commande et annule sans écriture',async({page})=>{
+ const state=await mockWorkshop(page,{compactDetail:true,permissions:['PROD_VIEW','planning:assign']});
+ const first=page.locator('.mmg-detail-order').filter({hasText:'AT-SYN-901'});
+ const second=page.locator('.mmg-detail-order').filter({hasText:'AT-SYN-902'});
+ await first.locator(':scope > summary').focus();await page.keyboard.press('Enter');
+ await first.locator('.mmg-detail-position > summary').first().click();
+ const form=first.getByRole('form',{name:'Affectation groupée de la position'});
+ await form.getByLabel('Opérateur de la position').selectOption('synthetic-cut');
+ page.once('dialog',dialog=>dialog.dismiss());await second.locator(':scope > summary').click();
+ await expect(first).toHaveAttribute('open','');await expect(form.getByLabel('Opérateur de la position')).toHaveValue('synthetic-cut');
+ await form.getByRole('button',{name:'Annuler mes choix',exact:true}).click();
+ await expect(first.getByText('Des choix ne sont pas encore enregistrés.',{exact:true})).toHaveCount(0);
+ await second.locator(':scope > summary').click();await expect(first).not.toHaveAttribute('open','');await expect(second).toHaveAttribute('open','');
+ expect(state.writes).toEqual([]);
+});
+
+test('détail chef : refuser le filtrage garde la saisie et accepter abandonne explicitement',async({page})=>{
+ const state=await mockWorkshop(page,{compactDetail:true,permissions:['PROD_VIEW','planning:assign']});
+ const first=page.locator('.mmg-detail-order').filter({hasText:'AT-SYN-901'});
+ await first.locator(':scope > summary').click();await first.locator('.mmg-detail-position > summary').first().click();
+ const form=first.getByRole('form',{name:'Affectation groupée de la position'});
+ await form.getByLabel('Opérateur de la position').selectOption('synthetic-cut');
+ page.once('dialog',dialog=>dialog.dismiss());await page.getByLabel('Rechercher',{exact:true}).fill('introuvable');
+ await expect(page.getByLabel('Rechercher',{exact:true})).toHaveValue('');
+ await expect(form.getByLabel('Opérateur de la position')).toHaveValue('synthetic-cut');
+ page.once('dialog',dialog=>dialog.accept());await page.getByLabel('État',{exact:true}).selectOption('DRAFT');
+ await expect(page.getByText('Des choix ne sont pas encore enregistrés.',{exact:true})).toHaveCount(0);
+ await page.getByLabel('État',{exact:true}).selectOption('ALL');await expandDetail(page);
+ await expect(first.getByRole('form',{name:'Affectation groupée de la position'}).getByLabel('Opérateur de la position')).toHaveValue('');
+ expect(state.writes).toEqual([]);
 });

@@ -1,5 +1,6 @@
+import WorkshopOrderThumbnail from '../components/WorkshopOrderThumbnail';
 import WorkshopCoordination from '../components/WorkshopCoordination';
-import { assignmentFingerprint } from '../utils/workshopCoordination';
+import { positionSummary, orderGuidance, assignmentFingerprint } from '../utils/workshopCoordination';
 import WorkshopTechnicalRevision from '../components/WorkshopTechnicalRevision';
 import Button from '../components/ui/Button';
 import IconButton from '../components/ui/IconButton';
@@ -226,6 +227,31 @@ export default function WorkshopDispatchPage() {
     const canViewAtelier = ['PROD_VIEW', 'PROD_EDIT', 'planning:assign'].some(permission => userHasPermission(user, permission));
     const [workspace, setWorkspace] = useState(null);
     const [detailed, setDetailed] = useState(false);
+    const [detailOrderId,setDetailOrderId]=useState(null);
+    const [detailGeneration,setDetailGeneration]=useState(0);
+    const detailDrafts=useRef({});
+    const [detailDirty,setDetailDirty]=useState(false);
+    function trackDetail(key,dirty,busy=false){
+        const before=detailDrafts.current[key];
+        if(Boolean(before?.dirty)===dirty&&Boolean(before?.busy)===busy)return;
+        if(dirty||busy)detailDrafts.current[key]={dirty,busy};else delete detailDrafts.current[key];
+        const changed=Object.values(detailDrafts.current).some(value=>value.dirty||value.busy);
+        coordinationDirty.current=changed;setDetailDirty(changed);
+    }
+    function changeDetailFilter(action){
+        if(detailed&&!bureauMode&&coordinationDirty.current){
+            if(Object.values(detailDrafts.current).some(value=>value.busy)||!window.confirm('Des modifications ne sont pas enregistrées. Changer les filtres et les abandonner ?'))return;
+            detailDrafts.current={};coordinationDirty.current=false;setDetailDirty(false);setDetailGeneration(value=>value+1);
+        }
+        action();
+    }
+    function toggleDetail(id){
+        if(coordinationDirty.current){
+            if(Object.values(detailDrafts.current).some(value=>value.busy)||!window.confirm('Des modifications ne sont pas enregistrées. Changer de commande et les abandonner ?'))return;
+            detailDrafts.current={};coordinationDirty.current=false;setDetailDirty(false);setDetailGeneration(value=>value+1);
+        }
+        setDetailOrderId(current=>current===id?null:id);
+    }
     const coordinationDirty = useRef(false);
     const bureauMode = canEdit && (workspace === 'bureau' || (workspace !== 'atelier' && !userHasRole(user, 'WORKSHOP_LEAD')));
     const [feedback, setFeedback] = useState('');
@@ -253,7 +279,7 @@ export default function WorkshopDispatchPage() {
         const updated = client.getQueryData(ordersKey)?.find(order => order.id === bureauOrder?.id);
         if (bureauMode && bureauOrder?.status === 'DRAFT' && updated?.status === 'TO_ASSIGN') setFeedback(releasedFeedback);
     };
-    const changeWorkspace = value => { if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer d’espace et les abandonner ?'))return; coordinationDirty.current=false; setWorkspace(value); setFeedback(''); setStatus('ALL'); setSignalFilter('ALL'); setSearch(''); };
+    const changeWorkspace = value => { if(detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer d’espace et les abandonner ?'))return; coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1); setWorkspace(value); setFeedback(''); setStatus('ALL'); setSignalFilter('ALL'); setSearch(''); };
 
     const openBureau = useMutation({
         mutationFn: async ({ order, control, technical, revision }) => ({ control, technical, revision, detail: (await api.get(`/v2/workshop/orders/${order.id}`, { params: { bureau: true } })).data }),
@@ -271,16 +297,16 @@ export default function WorkshopDispatchPage() {
     const signalsFor = order => orderSignals(order, day);
     const filtered = orders.filter(order => (status === 'ALL' || order.status === status) &&
         (signalFilter === 'ALL' || signalsFor(order).some(signal => signal.key === signalFilter)) &&
-        (!query || [order.reference, order.atelier_reference, ...(bureauMode ? [order.client_name] : []), ...(order.positions || []).flatMap(position => [position.reference, position.material])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query)));
+        (!query || [order.reference, order.atelier_reference, order.client_name, order.commercial_reference, ...(order.positions || []).flatMap(position => [position.reference, position.material])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query)));
     const groups = [
         { title: 'À valider au bureau', description: bureauMode ? 'Contrôler les positions, les consignes et les documents avant transmission.' : 'Dossiers reçus, en attente de validation.', items: filtered.filter(order => order.status === 'DRAFT') },
         { title: bureauMode ? 'Transmis au chef d’atelier' : 'À répartir', description: bureauMode ? 'Le chef d’atelier organise les postes et affecte les opérateurs.' : 'Dossiers validés par le bureau.', items: filtered.filter(order => order.status === 'TO_ASSIGN') },
         { title: 'En atelier et historique', description: 'Suivi des dossiers affectés, en cours et terminés.', items: filtered.filter(order => !['DRAFT', 'TO_ASSIGN'].includes(order.status)) },
     ];
-    return <section aria-labelledby="workshop-dispatch-title" className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode&&!detailed?'mmg-chief-workspace':''}`}>
+    return <section aria-labelledby="workshop-dispatch-title" className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode?'mmg-chief-workspace':''} ${!bureauMode&&detailed?'mmg-detail-workspace':''}`}>
         <header className="flex flex-wrap items-start justify-between gap-4">
             <div><h2 id="workshop-dispatch-title" className="text-2xl font-bold">{bureauMode ? 'Préparation bureau' : detailed ? 'Répartition des commandes' : 'Mon atelier'}</h2>{(bureauMode||detailed)&&<p className="mt-2 text-sm text-slate-600">{bureauMode ? 'Importer le devis, contrôler le dossier et le transmettre au chef d’atelier.' : detailed ? 'Du dossier validé aux postes de fabrication.' : 'Recevoir les commandes, répartir le travail et coordonner les équipes.'}</p>}</div>
-            <div className="flex flex-wrap gap-2">{!bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>
+            <div className="flex flex-wrap gap-2">{!bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>
         </header>
         {canEdit && canViewAtelier && <div role="group" aria-label="Espace de travail" className="flex flex-wrap gap-2">
             <Button variant={bureauMode ? 'primary' : 'secondary'} aria-pressed={bureauMode} onClick={() => changeWorkspace('bureau')}>Préparation bureau</Button>
@@ -296,14 +322,10 @@ export default function WorkshopDispatchPage() {
         {ordersQuery.isError && <Button variant="secondary"  onClick={() => ordersQuery.refetch()}>Réessayer les commandes</Button>}
         {!bureauMode && resourcesQuery.isPending && <p role="status" className="text-sm text-slate-500">Chargement des postes et des opérateurs habilités…</p>}
         {!bureauMode && resourcesQuery.isError && <div className="space-y-2"><Alert tone="warning" announcement="assertive">Ressources indisponibles : les affectations sont suspendues.</Alert><Button variant="secondary"  onClick={() => resourcesQuery.refetch()}>Réessayer les ressources</Button></div>}
-        {!bureauMode && detailed && <WorkshopOverview orders={orders} stations={resourcesQuery.data?.stations || []} queueReady={!ordersQuery.isPending && !ordersQuery.isError} stale={ordersQuery.isError} onReveal={order => {
-            setSearch(order.reference); setStatus('ALL'); setSignalFilter('ALL');
-            window.requestAnimationFrame(() => document.getElementById(`workshop-order-${order.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-        }} />}
         {(bureauMode || detailed) && <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:grid-cols-[1fr_200px_230px]">
-            <FormField controlId="dispatch-filter-search" label={<span className="mb-1 flex items-center gap-2"><Search size={16} />Rechercher</span>}><Input type="search"  value={search} onChange={event => setSearch(event.target.value)} placeholder={bureauMode ? "Référence du devis, client, dossier AT, position…" : "Numéro de dossier, position, matière…"} /></FormField>
-            <FormField controlId="dispatch-filter-status" label="État"><select aria-label="État" className={`${inputClass} mt-1`} value={status} onChange={event => setStatus(event.target.value)}><option value="ALL">Tous les états</option>{[...new Set(['DRAFT', 'TO_ASSIGN', ...orders.map(order => order.status)])].filter(Boolean).map(value => <option key={value} value={value}>{bureauMode && value === 'TO_ASSIGN' ? 'Transmis au chef d’atelier' : workshopStatusLabel(value)}</option>)}</select></FormField>
-            <FormField controlId="dispatch-filter-signal" label="Signal atelier"><select className={`${inputClass} mt-1`} value={signalFilter} onChange={event => setSignalFilter(event.target.value)}>
+            <FormField controlId="dispatch-filter-search" label={<span className="mb-1 flex items-center gap-2"><Search size={16} />Rechercher</span>}><Input type="search"  value={search} onChange={event => {const value=event.target.value;changeDetailFilter(()=>setSearch(value));}} placeholder="Client, référence du devis, dossier AT, position…" /></FormField>
+            <FormField controlId="dispatch-filter-status" label="État"><select aria-label="État" className={`${inputClass} mt-1`} value={status} onChange={event => {const value=event.target.value;changeDetailFilter(()=>setStatus(value));}}><option value="ALL">Tous les états</option>{[...new Set(['DRAFT', 'TO_ASSIGN', ...orders.map(order => order.status)])].filter(Boolean).map(value => <option key={value} value={value}>{bureauMode && value === 'TO_ASSIGN' ? 'Transmis au chef d’atelier' : workshopStatusLabel(value)}</option>)}</select></FormField>
+            <FormField controlId="dispatch-filter-signal" label="Signal atelier"><select className={`${inputClass} mt-1`} value={signalFilter} onChange={event => {const value=event.target.value;changeDetailFilter(()=>setSignalFilter(value));}}>
                 <option value="ALL">Tous les signaux</option><option value="late">En retard</option><option value="blocked">Avec un blocage</option><option value="overrun">Estimation dépassée</option><option value="today">À échéance aujourd’hui</option><option value="priority">Prioritaires</option><option value="done">Terminées</option>
             </select></FormField>
         </div>}
@@ -324,35 +346,39 @@ export default function WorkshopDispatchPage() {
         {!bureauMode&&!detailed&&<details className="mmg-chief-sync"><summary>Actualisation automatique</summary><div className="flex flex-wrap gap-3 text-xs text-slate-500" aria-live="polite"><span>{orders.length} dossier(s) reçu(s)</span><span>Actualisation automatique : 5 s</span><span>{ordersQuery.isFetching ? 'Synchronisation…' : ordersQuery.dataUpdatedAt ? `Dernière réception : ${new Date(ordersQuery.dataUpdatedAt).toLocaleTimeString('fr-FR')}` : 'En attente de réception'}</span>{!bureauMode && !canAssign && <span>Répartition en lecture seule</span>}</div></details>}
         {ordersQuery.isPending && <p role="status" className="p-8 text-center">Chargement des commandes atelier…</p>}
         {(bureauMode || detailed) && !ordersQuery.isPending && !ordersQuery.isError && filtered.length === 0 && <p role="status" className="rounded-2xl bg-white p-8 text-center text-slate-500">{orders.length ? 'Aucun dossier ne correspond aux filtres.' : 'Aucune commande atelier reçue pour le moment.'}</p>}
-        {(bureauMode || detailed) && groups.map(group => <section key={group.title} aria-label={group.title} className="space-y-4">
+        {(bureauMode || detailed) && (bureauMode?groups:[groups[1],groups[2],groups[0]].filter(group=>group.items.length)).map(group => <section key={group.title} aria-label={group.title} className="space-y-4">
             <div><h2 className="text-xl font-bold">{group.title} <span className="text-sm text-slate-500">({group.items.length})</span></h2><p className="text-sm text-slate-500">{group.description}</p></div>
-            {sortByAttention(group.items, signalsFor, day).map(order => <article id={`workshop-order-${order.id}`} key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
-                <div className="flex flex-wrap justify-between gap-4"><div><h3 className="text-lg font-bold">{order.reference}</h3>{bureauMode && <p className="mt-1 text-sm text-slate-600">{order.client_name || 'Client à renseigner au contrôle bureau'}{order.atelier_reference ? ` · ${order.atelier_reference}` : ''}</p>}<div className="mt-2 flex flex-wrap gap-2 text-xs"><WorkshopSignalBadges signals={signalsFor(order)} /><span className="px-1 py-1">Date attendue : {order.due_date?.slice(0, 10) || 'Non renseignée'}</span></div></div>
+            {sortByAttention(group.items, signalsFor, day).map(order => <details key={order.id+'-'+detailGeneration} className={bureauMode?'mmg-bureau-unfolded':'mmg-detail-order'} open={bureauMode||detailOrderId===order.id}>{bureauMode?<summary hidden aria-hidden="true"/>:<summary onClick={event=>{event.preventDefault();toggleDetail(order.id);}}><span className="mmg-detail-order-identity"><strong>{order.client_name||order.reference}</strong>{(order.client_name||order.commercial_reference)&&<span>{[order.commercial_reference,order.reference].filter(Boolean).join(' · ')}</span>}</span><span>{order.positions?.length||0} position(s) · {positionSummary(order).quantity} unité(s)</span><span className={orderGuidance(order).kind==='blocked'?'mmg-detail-blocked':''}>{orderGuidance(order).label}</span></summary>}<article id={`workshop-order-${order.id}`} key={order.id} aria-label={`Commande ${order.reference}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
+                <div className="flex flex-wrap justify-between gap-4"><div><h3 className="text-lg font-bold">{!bureauMode&&order.client_name?order.client_name:order.reference}</h3>{!bureauMode&&(order.client_name||order.commercial_reference)&&<p className="text-sm text-slate-600">{[order.commercial_reference,order.reference].filter(Boolean).join(' · ')}</p>}{bureauMode && <p className="mt-1 text-sm text-slate-600">{order.client_name || 'Client à renseigner au contrôle bureau'}{order.atelier_reference ? ` · ${order.atelier_reference}` : ''}</p>}<div className="mt-2 flex flex-wrap gap-2 text-xs"><WorkshopSignalBadges signals={signalsFor(order)} /><span className="px-1 py-1">Date attendue : {order.due_date?.slice(0, 10) || 'Non renseignée'}</span></div></div>
                     <div className="flex flex-wrap items-start gap-2">{canEdit && order.status === 'TO_ASSIGN' && <Button variant="secondary" disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, revision: true })}>Révision technique</Button>}{canEdit && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: false })}>Notes bureau et révision</Button>}{canEdit && (order.status !== 'DRAFT' || !order.bureau_control_required) && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, technical: true })}>Documents techniques</Button>}{order.status !== 'DRAFT' && canEdit && order.has_source_visuals && <Button variant="secondary"  disabled={openBureau.isPending} onClick={() => openBureau.mutate({ order, control: true })}>Contrôler les visuels atelier</Button>}{order.status === 'DRAFT' && (canEdit || (!order.bureau_control_required && userHasPermission(user, 'PROD_EDIT'))) && <Button variant="secondary"  disabled={release.isPending || openBureau.isPending || !order.positions?.length} onClick={() => order.bureau_control_required ? openBureau.mutate({ order, control: true }) : release.mutate(order.id)}>{release.isPending && release.variables === order.id ? 'Validation…' : order.bureau_control_required ? order.bureau_blocker_count != null ? 'Contrôle bureau' : `Contrôle bureau (${order.bureau_blockers?.length ?? 0} blocage(s))` : bureauMode ? 'Transmettre au chef d’atelier' : 'Valider et mettre à répartir'}</Button>}</div>
                 </div>
                 {canEdit && order.status === 'DRAFT' && order.technical_revision && <Alert tone="warning">Révision technique à contrôler · {order.technical_revision.reason} · Par {order.technical_revision.by}. Aucune nouvelle autorisation de fabrication.</Alert>}
                 {release.variables === order.id && <div className="mt-3"><ErrorMessage error={release.error} /></div>}
                 {openBureau.variables?.order.id === order.id && <ErrorMessage error={openBureau.error} />}
-                <div className="mt-4 grid items-start gap-4 2xl:grid-cols-2">{(order.positions || []).map(position => <WorkshopPositionCard key={position.id} position={position} order={order} day={day} showOperations={!bureauMode}
+                <div className={bureauMode?"mt-4 grid items-start gap-4 2xl:grid-cols-2":"mmg-detail-positions"}>{!bureauMode&&detailDirty&&detailOrderId===order.id&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}{(order.positions || []).map(position => <details key={position.id} className={bureauMode?"mmg-bureau-unfolded":"mmg-detail-position"} open={bureauMode||undefined}>{bureauMode?<summary hidden aria-hidden="true"/>:<summary><WorkshopOrderThumbnail position={position}/><span><strong>Position {position.reference}</strong><span>{position.quantity} unité(s){position.width!=null||position.height!=null?' · '+(position.width??'—')+' × '+(position.height??'—')+' mm':''}{position.material?' · '+position.material:''}</span></span><span>{positionSummary({positions:[position]}).assigned} / {positionSummary({positions:[position]}).open} postes ouverts attribués{positionSummary({positions:[position]}).blocked>0?' · Blocage à traiter':''}</span></summary>}<WorkshopPositionCard key={position.id} position={position} order={order} day={day} showOperations={!bureauMode} compactOperations={!bureauMode}
                     beforeOperations={!bureauMode && canAssign && ['TO_ASSIGN', 'ASSIGNED', 'IN_PROGRESS'].includes(order.status) && <WorkshopPositionAssignment
                         position={position} revision={order.revision} operators={resourcesQuery.data?.operators || []}
-                        disabled={ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError} onSaved={refresh} />}
+                        disabled={ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError} onDirtyChange={(dirty,busy)=>trackDetail('position-'+position.id,dirty,busy)} onSaved={refresh} />}
                     renderOperation={operation => <>
-                    <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user, 'PROD_EDIT')} canAssign={canAssign} onSaved={refresh} />
-                    <AssignmentForm operation={operation} resources={resourcesQuery.data} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
-                    <UnblockForm operation={operation} canUnblock={canUnblock} onSaved={refresh} />
+                    <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user, 'PROD_EDIT')} canAssign={canAssign} onDirtyChange={(dirty,busy)=>trackDetail('timer-'+operation.id,dirty,busy)} onSaved={refresh} />
+                    <AssignmentForm operation={operation} resources={resourcesQuery.data} currentUsername={user?.username} onDirtyChange={(dirty,busy)=>trackDetail('assignment-'+operation.id,dirty,busy)} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
+                    <UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDetail('unblock-'+operation.id,dirty,busy)} onSaved={refresh} />
                 </>}>
-                    {!bureauMode && order.status !== 'DRAFT' && (position.operations?.length ?? 0) > 1 && <section aria-label="Relais entre postes" className="space-y-2 border-t border-slate-100 p-5 text-sm">
-                        <h4 className="font-bold">Relais entre postes</h4>
+                    {!bureauMode && order.status !== 'DRAFT' && (position.operations?.length ?? 0) > 1 && <details className="mmg-detail-relays"><summary>Relais entre postes</summary><section aria-label="Relais entre postes" className="space-y-2 border-t border-slate-100 p-5 text-sm">
                         <ol className="space-y-2">{position.operations.map((task, index) => <li key={task.id} className="rounded-lg bg-slate-50 p-2">
                             <strong>{stationLabel(task)}</strong> · {relayOwner(task) || 'Sans opérateur'} · {relayStatus(task)}
                             {index > 0 && <span className="block text-slate-600">{task.available_quantity ?? '—'} pièce(s) disponible(s) depuis {stationLabel(position.operations[index - 1])}</span>}
                         </li>)}</ol>
-                    </section>}
-                </WorkshopPositionCard>)}</div>
+                    </section></details>}
+                    {!bureauMode&&order.status!=='DRAFT'&&<WorkshopTechnicalDocumentsOperator positionId={position.id} username={user?.username}/> }
+                </WorkshopPositionCard></details>)}</div>
                 {!order.positions?.length && <p className="mt-4 text-sm text-slate-500">Aucune position reçue. Le bureau doit compléter le dossier.</p>}
-            </article>)}
+            </article></details>)}
         </section>)}
+        {!bureauMode && detailed && <details className="mmg-detail-supervision"><summary>Supervision globale de l’atelier</summary><WorkshopOverview orders={orders} stations={resourcesQuery.data?.stations || []} queueReady={!ordersQuery.isPending && !ordersQuery.isError} stale={ordersQuery.isError} onReveal={order => {
+            if(coordinationDirty.current)return;setDetailOrderId(order.id);setSearch(order.reference); setStatus('ALL'); setSignalFilter('ALL');
+            window.requestAnimationFrame(() => document.getElementById(`workshop-order-${order.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+        }} /></details>}
         {selected && <OrderDialog key={selected.id} order={selected} canEdit={canEdit} onClose={() => setSelected(null)} onSaved={refresh} />}
         {technicalOrder && <WorkshopTechnicalDocumentsDialog key={technicalOrder.id} order={technicalOrder} onClose={() => setTechnicalOrder(null)} />}
         {technicalRevisionOrder && <WorkshopTechnicalRevision order={technicalRevisionOrder} onClose={() => setTechnicalRevisionOrder(null)} onSaved={async () => { await refresh(); setFeedback('Révision technique enregistrée. Dossier à contrôler au bureau, sans autorisation de fabrication.'); }} />}

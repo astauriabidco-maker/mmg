@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import api from '../services/api';
 import { operationSignals } from '../utils/workshopSignals';
+import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopSignalBadges from './WorkshopSignalBadges';
 
 export const workshopStatusLabel = status => ({
@@ -21,7 +22,18 @@ function privateVisualPath(value) {
     return `${path}${url.search}`;
 }
 
-export default function WorkshopPositionCard({ position, order, day, children, renderOperation, beforeOperations, showOperations = true, prominent = false }) {
+
+function OperationDisclosure({operation,position,compact,children}) {
+    const [open,setOpen]=useState(!compact||['ISSUE','BLOCKED'].includes(operation.status));
+    useEffect(()=>{if(['ISSUE','BLOCKED'].includes(operation.status))setOpen(true);},[operation.status]);
+    if(!compact)return <>{children}</>;
+    return <details className={compact?'mmg-detail-operation':'mmg-bureau-unfolded'} open={!compact||open} onToggle={event=>setOpen(event.currentTarget.open)}>
+        {compact&&<summary><strong>{stationLabel(operation)}</strong><span>{relayOwner(operation)||'Sans opérateur'} · {relayStatus(operation)}</span><span>{operation.completed_quantity||0} / {operation.quantity??position.quantity} réalisées · {Math.max(0,Number(operation.quantity??position.quantity??0)-Number(operation.completed_quantity||0))} restantes</span>{['ISSUE','BLOCKED'].includes(operation.status)&&<span className="mmg-detail-blocked">{operation.issue_notes||'Blocage à vérifier'}</span>}</summary>}
+        {children}
+    </details>;
+}
+
+export default function WorkshopPositionCard({ position, order, day, children, renderOperation, beforeOperations, showOperations = true, prominent = false, compactOperations = false }) {
     const dialog = useRef(null);
     const titleId = useId();
     const [zoom, setZoom] = useState(1);
@@ -72,7 +84,7 @@ export default function WorkshopPositionCard({ position, order, day, children, r
             {beforeOperations}
             {showOperations && <div className="space-y-3 border-t border-slate-100 p-5">
                 {(position.operations || []).length === 0 && <p className="text-sm text-slate-500">Aucune opération définie.</p>}
-                {(position.operations || []).map(operation => <div key={operation.id} className="rounded-xl bg-slate-50 p-4">
+                {(position.operations || []).map(operation => <OperationDisclosure key={operation.id} operation={operation} position={position} compact={compactOperations}><div className="rounded-xl bg-slate-50 p-4">
                     <div className="flex flex-wrap justify-between gap-2 text-sm"><h4 className="font-bold">{operation.station_name || operation.station}</h4><WorkshopSignalBadges signals={operationSignals(operation, order, day)} /></div>
                     <p className="mt-2 text-sm text-slate-600">{operation.completed_quantity ?? 0} / {operation.quantity ?? position.quantity ?? '—'} unités réalisées · {operation.estimated_minutes == null ? 'Estimation non renseignée' : `${operation.estimated_minutes} min estimées`}</p>
                     <div aria-label="Bilan qualité de l’opération" className="my-3 grid grid-cols-3 gap-2 text-center text-sm">
@@ -86,7 +98,7 @@ export default function WorkshopPositionCard({ position, order, day, children, r
                     {operation.participant_usernames?.length > 0 && <p className="text-sm text-slate-600">Participants affectés : {operation.participant_usernames.join(', ')} · Au travail : {operation.active_operators?.map(person => person.username).join(', ') || 'personne'}</p>}
                     {operation.issue_notes && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-red-700">{['ISSUE', 'BLOCKED'].includes(operation.status) ? 'Incident' : 'Notes incident / historique'} : {operation.issue_notes}</p>}
                     {renderOperation ? renderOperation(operation) : <p className="mt-2 text-sm">{operation.assigned_to || 'Sans opérateur'}{operation.team ? ` · ${operation.team}` : ''}</p>}
-                </div>)}
+                </div></OperationDisclosure>)}
             </div>}
             {children}
             <dialog ref={dialog} aria-labelledby={titleId} className="h-[90vh] w-[95vw] max-w-none rounded-2xl p-4 backdrop:bg-slate-950/60">
