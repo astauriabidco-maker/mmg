@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Lock, Delete } from 'lucide-react';
 import api from '../services/api';
 import { getDefaultPathForUser } from '../utils/roleNavigation';
@@ -24,6 +24,8 @@ export default function Login() {
     const navigate = useNavigate();
 
     useEffect(() => {
+        sessionStorage.removeItem('mmg-workshop-kiosk');
+        sessionStorage.removeItem('mmg-kiosk-auth');
         const params = new URLSearchParams(window.location.search);
         const inviteToken = params.get('invite');
         if (!inviteToken) return;
@@ -87,6 +89,7 @@ export default function Login() {
                     <p className="mt-2">{isKioskMode ? "Atelier: Entrez votre code PIN" : "Bureau: Connectez-vous"}</p>
                 </header>
 
+                <Link to="/atelier" className="block rounded-lg border p-3 mb-4 text-center font-semibold">Ouvrir la borne atelier (PIN seul)</Link>
                 <div className="flex gap-2 mb-6" aria-label="Mode de connexion">
                     <Button disabled={submitting} variant={isKioskMode ? 'primary' : 'secondary'} aria-pressed={isKioskMode}
                         onClick={() => { setIsKioskMode(true); setError(''); }} className="flex-1">

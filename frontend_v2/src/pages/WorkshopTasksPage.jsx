@@ -1,7 +1,8 @@
+import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
 import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { API_BASE_URL } from '../services/api';
+import api, { API_BASE_URL, getAccessToken } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import WorkshopPositionCard from '../components/WorkshopPositionCard';
 import { WorkshopTechnicalDocumentsOperator } from '../components/WorkshopTechnicalDocuments';
@@ -52,18 +53,20 @@ function formatDate(value, withTime = false) {
 export default function WorkshopTasksPage() {
     const { user, logout } = useAuth();
     const queryClient = useQueryClient();
+    const navigate = useNavigate();
+    const draft = useRef(user?.kiosk ? kioskDraft(user.username) : null).current;
     const can = permission => userHasPermission(user, permission);
     const canView = can('PROD_VIEW');
-    const [station, setStation] = useState('');
+    const [station, setStation] = useState(draft?.station ?? '');
     const [taskView, setTaskView] = useState('ready');
-    const [team, setTeam] = useState('');
-    const [selectedId, setSelectedId] = useState(null);
-    const [dialog, setDialog] = useState(null);
-    const [reason, setReason] = useState('');
-    const [quantity, setQuantity] = useState('');
-    const [scrapQuantity, setScrapQuantity] = useState('0');
-    const [scrapReason, setScrapReason] = useState('');
-    const [machineName, setMachineName] = useState('');
+    const [team, setTeam] = useState(draft?.team ?? '');
+    const [selectedId, setSelectedId] = useState(draft?.selectedId ?? null);
+    const [dialog, setDialog] = useState(draft?.dialog ?? null);
+    const [reason, setReason] = useState(draft?.reason ?? '');
+    const [quantity, setQuantity] = useState(draft?.quantity ?? '');
+    const [scrapQuantity, setScrapQuantity] = useState(draft?.scrapQuantity ?? '0');
+    const [scrapReason, setScrapReason] = useState(draft?.scrapReason ?? '');
+    const [machineName, setMachineName] = useState(draft?.machineName ?? '');
     const [pending, setPending] = useState(false);
     const [failure, setFailure] = useState(null);
     const [notice, setNotice] = useState('');
@@ -111,7 +114,7 @@ export default function WorkshopTasksPage() {
             const base = new URL(API_BASE_URL, window.location.origin);
             base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
             base.pathname = `${base.pathname.replace(/\/$/, '')}/ws/${crypto.getRandomValues(new Uint32Array(1))[0]}`;
-            base.search = new URLSearchParams({ token: localStorage.getItem('token') || '' }).toString();
+            base.search = new URLSearchParams({ token: getAccessToken() }).toString();
             let connection;
             try { connection = new WebSocket(base.href); socket = connection; } catch { scheduleReconnect(); return; }
             connection.onopen = () => { if (!disposed && socket === connection) { backoff = 1000; setSocketConnected(true); void refetch(); } };
@@ -175,6 +178,21 @@ export default function WorkshopTasksPage() {
     const firstStation = user?.stations?.[0];
     const firstStationCode = (typeof firstStation === 'string' ? firstStation : firstStation?.code) || 'PVC_DEBIT';
     const disabled = pending || !online || tasksQuery.isError || Boolean(attempt.current);
+    const returnToKiosk = () => {
+        if (busy.current || attempt.current) return;
+        logout(); navigate('/atelier', { replace: true });
+    };
+    useEffect(() => {
+        if (user?.kiosk) saveKioskDraft(user.username, { station, team, selectedId, dialog, reason, quantity, scrapQuantity, scrapReason, machineName });
+    }, [user?.username, user?.kiosk, station, team, selectedId, dialog, reason, quantity, scrapQuantity, scrapReason, machineName]);
+    useEffect(() => {
+        if (!user?.kiosk) return undefined;
+        let lastActivity = Date.now();
+        const activity = () => { lastActivity = Date.now(); };
+        const tick = window.setInterval(() => { if (Date.now() - lastActivity >= 90000 && !busy.current && !attempt.current) returnToKiosk(); }, 1000);
+        window.addEventListener('pointerdown', activity); window.addEventListener('keydown', activity); window.addEventListener('wheel', activity);
+        return () => { window.clearInterval(tick); window.removeEventListener('pointerdown', activity); window.removeEventListener('keydown', activity); window.removeEventListener('wheel', activity); };
+    }, [user?.username, user?.kiosk]);
     const next = selected?.next_operation;
     const ownNext = next && tasks.find(task => task.id === next.id);
     const canGoToNext = ownNext && next.assigned_to === user?.username &&
@@ -261,12 +279,13 @@ export default function WorkshopTasksPage() {
 
     if (!canView) return <main className="p-6"><h1>Mes tâches opérateur</h1><p>Accès non autorisé.</p><Button variant="secondary" onClick={logout}>Déconnexion</Button></main>;
     return (
-        <main className="mmg-operator-simple min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900">
+        <main className={`mmg-operator-simple ${user?.kiosk ? 'mmg-operator-kiosk' : ''} min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900`}>
             <header className="flex flex-wrap items-center justify-between gap-4 mb-6">
-                <div><h1 className="text-3xl font-bold">Mes tâches opérateur</h1><p>{user?.username}</p></div>
+                <div><h1 className="text-3xl font-bold">Mes tâches opérateur</h1><p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p></div>
                 <div className="flex flex-wrap items-center gap-4">
-                    <Link className="underline py-3" to={`/dashboard/${encodeURIComponent(firstStationCode)}`}>Postes atelier</Link>
-                    <Button variant="secondary" className={`${buttonStyle} bg-white`} onClick={logout}>Déconnexion</Button>
+                    {!user?.kiosk && <Link className="underline py-3" to={`/dashboard/${encodeURIComponent(firstStationCode)}`}>Postes atelier</Link>}
+                    <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && (pending || Boolean(attempt.current))} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>
+                    {user?.kiosk && <p className="text-sm">{pending || attempt.current ? 'Enregistrement à confirmer : restez sur cet écran avant de le libérer.' : 'Retour accueil après 90 s sans interaction. La tâche continue.'}</p>}
                 </div>
             </header>
             <div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">

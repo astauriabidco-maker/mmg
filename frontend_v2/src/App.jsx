@@ -6,6 +6,7 @@ import VisualFoundation from './components/VisualFoundation';
 import FloatingInsightAssistant from './components/FloatingInsightAssistant';
 import { getDefaultManagerView, getDefaultPathForUser, userHasAnyRole } from './utils/roleNavigation';
 
+const WorkshopKioskPage = lazy(() => import('./pages/WorkshopKioskPage'));
 const Login = lazy(() => import('./pages/Login'));
 const OperatorDashboard = lazy(() => import('./pages/OperatorDashboard'));
 const WorkshopTasksPage = lazy(() => import('./pages/WorkshopTasksPage'));
@@ -30,20 +31,20 @@ const PageLoader = () => (
 
 const ProtectedRoute = ({ children }) => {
     const { user } = useAuth();
-    if (!user) return <Navigate to="/login" replace />;
+    if (!user) return <Navigate to={sessionStorage.getItem('mmg-workshop-kiosk') === '1' ? '/atelier' : '/login'} replace />;
     return children;
 };
 
 const RoleRoute = ({ children, allowedRoles }) => {
     const { user } = useAuth();
-    if (!user) return <Navigate to="/login" replace />;
+    if (!user) return <Navigate to={sessionStorage.getItem('mmg-workshop-kiosk') === '1' ? '/atelier' : '/login'} replace />;
     if (!userHasAnyRole(user, allowedRoles)) return <Navigate to="/dashboard" replace />;
     return children;
 };
 
 const PermissionRoute = ({ children, permission }) => {
     const { user } = useAuth();
-    if (!user) return <Navigate to="/login" replace />;
+    if (!user) return <Navigate to={sessionStorage.getItem('mmg-workshop-kiosk') === '1' ? '/atelier' : '/login'} replace />;
     const permissions = user.permissions || [];
     if (!permissions.includes('*') && !permissions.includes(permission)) {
         return <Navigate to="/dashboard" replace />;
@@ -53,7 +54,7 @@ const PermissionRoute = ({ children, permission }) => {
 
 const ManagerPortalRoute = ({ children }) => {
     const { user } = useAuth();
-    if (!user) return <Navigate to="/login" replace />;
+    if (!user) return <Navigate to={sessionStorage.getItem('mmg-workshop-kiosk') === '1' ? '/atelier' : '/login'} replace />;
     if (!getDefaultManagerView(user)) {
         return <Navigate to={getDefaultPathForUser(user)} replace />;
     }
@@ -67,7 +68,7 @@ const SaleDetailRedirect = () => {
 
 const DefaultDashboardRedirect = () => {
     const { user } = useAuth();
-    if (!user) return <Navigate to="/login" replace />;
+    if (!user) return <Navigate to={sessionStorage.getItem('mmg-workshop-kiosk') === '1' ? '/atelier' : '/login'} replace />;
     return <Navigate to={getDefaultPathForUser(user)} replace />;
 };
 
@@ -82,6 +83,7 @@ export default function App() {
                     <Suspense fallback={<PageLoader />}>
                         <Routes>
                             <Route path="/login" element={<Login />} />
+                            <Route path="/atelier" element={<WorkshopKioskPage />} />
                             {/* PUBLIC PORTAL ROUTE (NO AUTH REQUIRED) */}
                             <Route path="/portal/sign/:token" element={<ClientPortal />} />
 

@@ -9,7 +9,7 @@ export default function FloatingInsightAssistant() {
     const location = useLocation();
     const [isOpen, setIsOpen] = useState(false);
 
-    const hiddenOnPublicPage = location.pathname === '/login' || location.pathname.startsWith('/portal/');
+    const hiddenOnPublicPage = user?.kiosk || location.pathname === '/atelier' || location.pathname === '/login' || location.pathname.startsWith('/portal/');
 
     useEffect(() => {
         if (!user || hiddenOnPublicPage) return undefined;

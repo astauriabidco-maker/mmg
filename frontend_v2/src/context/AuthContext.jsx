@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
+import { isKioskMode, kioskSession } from '../utils/workshopKiosk';
 
 const AuthContext = createContext();
 
@@ -10,6 +11,11 @@ export const AuthProvider = ({ children }) => {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        const kiosk = kioskSession();
+        if (isKioskMode()) {
+            if (kiosk?.token && kiosk.user) { setUser(kiosk.user); api.defaults.headers.common['Authorization'] = `Bearer ${kiosk.token}`; }
+            setLoading(false); return;
+        }
         const token = localStorage.getItem('token');
         if (token) {
             const username = localStorage.getItem('username') || 'Operator';
@@ -61,7 +67,22 @@ export const AuthProvider = ({ children }) => {
         return false;
     };
 
+    const loginKiosk = async (pin, signal) => {
+        const { data } = await api.post('/workshop-kiosk/token', { pin }, { signal });
+        if (signal?.aborted) throw new Error('Connexion annulée');
+        const loggedInUser = { username: data.username, display_name: data.display_name, role: data.role, roles: data.roles, stations: data.stations, permissions: data.permissions, kiosk: true };
+        await queryClient.cancelQueries();
+        if (signal?.aborted) throw new Error('Connexion annulée');
+        queryClient.clear();
+        sessionStorage.setItem('mmg-workshop-kiosk', '1');
+        sessionStorage.setItem('mmg-kiosk-auth', JSON.stringify({ token: data.access_token, user: loggedInUser }));
+        api.defaults.headers.common['Authorization'] = `Bearer ${data.access_token}`;
+        setUser(loggedInUser); return loggedInUser;
+    };
+
     const logout = () => {
+        sessionStorage.removeItem('mmg-kiosk-auth');
+        void queryClient.cancelQueries();
         queryClient.clear();
         localStorage.removeItem('token');
         localStorage.removeItem('username');
@@ -74,7 +95,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     return (
-        <AuthContext.Provider value={{ user, login, logout, loading }}>
+        <AuthContext.Provider value={{ user, login, loginKiosk, logout, loading }}>
             {!loading && children}
         </AuthContext.Provider>
     );

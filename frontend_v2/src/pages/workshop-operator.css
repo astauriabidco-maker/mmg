@@ -74,3 +74,11 @@ html #root .mmg-operator-simple .operator-time-summary h3 { font-size:14px; font
 html #root .mmg-operator-simple .operator-time-summary p { margin:0; }
 html #root .mmg-operator-simple .operator-time-summary [aria-label] { font-family:ui-monospace,monospace; font-size:22px; line-height:1.2; font-variant-numeric:tabular-nums; }
 html #root .mmg-operator-simple .operator-time-summary .operator-time-help { font-size:13px; line-height:1.4; margin-top:4px; }
+
+html #root main.mmg-operator-kiosk { max-width:1600px; margin:auto; padding:24px; }
+html #root .mmg-operator-kiosk header > div:last-child { max-width:560px; }
+html #root .mmg-operator-kiosk header button { min-height:64px!important; font-size:20px; }
+html #root .mmg-operator-kiosk .operator-task-choice { min-height:100px!important; padding:16px!important; }
+html #root .mmg-operator-kiosk .operator-task-choice strong { font-size:22px; }
+html #root .mmg-operator-kiosk .operator-secondary-actions button { min-height:64px!important; font-size:20px; }
+@media (max-width:600px) { html #root main.mmg-operator-kiosk { padding:12px 12px 40px; } }
