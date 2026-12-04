@@ -17,7 +17,7 @@ const makeOrders = () => [{
 }];
 
 async function mockWorkshop(page, options = {}) {
-    const state = { orders: makeOrders(), writes: [], reads: 0, visualHeaders: null, failOrders: false, conflict: false, listModes: [], resourceReads: 0, ...options };
+    const state = { orders: makeOrders(), writes: [], reads: 0, visualHeaders: null, visualRequests: [], failOrders: false, conflict: false, listModes: [], resourceReads: 0, ...options };
     await page.addInitScript(({ permissions, roles }) => {
         localStorage.setItem('token', 'synthetic-workshop-token');
         localStorage.setItem('username', 'chef-synthetique');
@@ -39,6 +39,7 @@ async function mockWorkshop(page, options = {}) {
         const apiRequest = ['fetch', 'xhr'].includes(request.resourceType());
         if (!apiRequest) return route.continue();
         const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+        if (/^\/v2\/workshop\/positions\/\d+\/visual$/.test(path))state.visualRequests.push(path);
         if (path === '/v2/workshop/orders' && request.method() === 'GET') {
             state.reads++;
             const office = url.searchParams.get('bureau') === 'true'; state.listModes.push(office);
@@ -899,5 +900,18 @@ test('détail chef : refuser le filtrage garde la saisie et accepter abandonne e
  await expect(page.getByText('Des choix ne sont pas encore enregistrés.',{exact:true})).toHaveCount(0);
  await page.getByLabel('État',{exact:true}).selectOption('ALL');await expandDetail(page);
  await expect(first.getByRole('form',{name:'Affectation groupée de la position'}).getByLabel('Opérateur de la position')).toHaveValue('');
+ expect(state.writes).toEqual([]);
+});
+
+test('détail chef : charge les visuels de la commande ouverte seulement',async({page})=>{
+ const state=await mockWorkshop(page,{compactDetail:true,permissions:['PROD_VIEW','planning:assign']});
+ const before=state.visualRequests.length;
+ await expect(page.locator('.mmg-detail-order > article')).toHaveCount(0);
+ const order=page.locator('.mmg-detail-order').filter({hasText:'AT-SYN-901'});
+ await order.locator(':scope > summary').click();
+ await expect.poll(()=>state.visualRequests.length).toBe(before+1);
+ await order.locator('.mmg-detail-position > summary').first().click();
+ await expect(order.getByRole('button',{name:'Agrandir le schéma',exact:true})).toBeVisible();
+ expect(state.visualRequests.every(path=>path==='/v2/workshop/positions/911/visual')).toBe(true);
  expect(state.writes).toEqual([]);
 });
