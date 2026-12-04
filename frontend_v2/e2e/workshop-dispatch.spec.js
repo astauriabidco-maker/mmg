@@ -274,9 +274,9 @@ test('schéma privé authentifié, zoom, Escape et libération du blob', async (
     await expect(dialog.getByRole('img')).toHaveAttribute('style', /200%/);
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
-    expect(await page.evaluate(() => window.__workshopBlobs.created.length)).toBe(1);
+    expect(await page.evaluate(() => window.__workshopBlobs.created.length)).toBeGreaterThanOrEqual(1);
     await page.getByLabel('Rechercher', { exact: true }).fill('introuvable');
-    await expect.poll(() => page.evaluate(() => window.__workshopBlobs.revoked.length)).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.__workshopBlobs.created.every(source=>window.__workshopBlobs.revoked.includes(source)))).toBe(true);
 });
 
 test('polling bureau conserve le brouillon local ouvert', async ({ page }) => {
@@ -742,4 +742,28 @@ test('Mon atelier conserve une liste longue et les références longues',async({
  const data=Array.from({length:24},(_,i)=>({...makeOrders()[0],id:1000+i,reference:'DOSSIER-SYNTHETIQUE-REFERENCE-LONGUE-'+String(i).padStart(3,'0')}));
  const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,orders:data});await expect(page.getByRole('article',{name:/Dossier reçu DOSSIER-SYNTHETIQUE/})).toHaveCount(24);
  await page.getByLabel('Rechercher un dossier ou une position').fill('023');await expect(page.getByRole('article',{name:/Dossier reçu DOSSIER-SYNTHETIQUE/})).toHaveCount(1);expect(state.writes).toEqual([]);
+});
+
+
+test('accueil chef : une commande regroupe ses positions et revient sans écriture',async({page},testInfo)=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});
+ const home=page.getByRole('region',{name:'Commandes reçues du bureau',exact:true});
+ await expect(home.getByRole('article')).toHaveCount(2);
+ await expect(home.getByRole('article',{name:'Dossier reçu AT-SYN-901'})).toContainText('2 position(s)');
+ await expect(page.getByRole('form',{name:'Affectation Débit'})).toHaveCount(0);
+ await page.screenshot({path:testInfo.outputPath('accueil-commandes.png'),fullPage:true});
+ await openCoordinationPosition(page);
+ await expect(home).toHaveCount(0);
+ await page.getByRole('button',{name:'Retour aux commandes',exact:true}).click();
+ await expect(home).toBeVisible();expect(state.writes).toEqual([]);
+});
+test('suivi chef : les opérations restent regroupées par commande',async({page})=>{
+ const data=makeOrders();data[0].positions[0].operations[0].assigned_to='synthetic-cut';
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,orders:data});
+ await page.getByRole('button',{name:'Équipes et suivi',exact:false}).click();
+ const operator=page.getByRole('article',{name:'Suivi de synthetic-cut'});
+ const group=operator.locator('details').filter({hasText:'AT-SYN-901'});
+ await expect(group).toHaveCount(1);await expect(group.locator('summary')).toContainText('1 opération(s)');
+ await expect(group.getByRole('button',{name:/AT-SYN-901/})).not.toBeVisible();
+ await group.locator('summary').click();await expect(group.getByRole('button',{name:/AT-SYN-901/})).toBeVisible();expect(state.writes).toEqual([]);
 });

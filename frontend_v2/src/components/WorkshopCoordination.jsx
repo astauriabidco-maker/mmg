@@ -2,9 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Inbox, ListChecks, Users, ArrowRight, AlertTriangle } from 'lucide-react';
 import Button from './ui/Button';
-import { coordinationRows, positionSummary, teamRows, coordinationPriority } from '../utils/workshopCoordination';
-import { isBlocked, isClosed } from '../utils/workshopSignals';
+import { coordinationRows, positionSummary, teamRows, coordinationPriority, tasksByOrder } from '../utils/workshopCoordination';
+import { isBlocked } from '../utils/workshopSignals';
 import { relayStatus, stationLabel } from '../utils/workshopRelay';
+import WorkshopOrderThumbnail from './WorkshopOrderThumbnail';
 import './workshop-coordination.css';
 
 export default function WorkshopCoordination({orders,resources,user,canAssign,stale,loading,resourcesPending,onDirtyChange,renderDetails}) {
@@ -36,24 +37,24 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     const tabs=[['received','Commandes reçues',Inbox],['dispatch','Répartir le travail',ListChecks],['team','Équipes et suivi',Users]];
     const published=orders.filter(order=>!['DRAFT','CANCELLED','DONE','COMPLETED'].includes(order.status));
     return <div className="mmg-coordination">
-        <div className="mmg-coordination-intro"><p>Les commandes du bureau, le travail à répartir et vos équipes au même endroit.</p><Link className="mmg-coordination-link" to="/workshop/tasks" onClick={event=>{if(dirty&&!window.confirm('Des modifications ne sont pas enregistrées. Ouvrir vos tâches et les abandonner ?'))event.preventDefault();}}>Mes tâches personnelles <ArrowRight size={16} aria-hidden="true" /></Link></div>
+        <div className="mmg-coordination-intro"><Link className="mmg-coordination-link" to="/workshop/tasks" onClick={event=>{if(dirty&&!window.confirm('Des modifications ne sont pas enregistrées. Ouvrir vos tâches et les abandonner ?'))event.preventDefault();}}>Mes tâches personnelles <ArrowRight size={16} aria-hidden="true" /></Link></div>
         <nav className="mmg-coordination-nav" aria-label="Organisation de mon atelier">{tabs.map(([value,label,Icon])=><button type="button" key={value} aria-pressed={pane===value} className={pane===value?'is-current':''} onClick={()=>navigate(value)}><Icon size={20} aria-hidden="true"/><span>{label}</span>{value==='received'&&<span className="mmg-coordination-count">{published.length}</span>}{value==='team'&&blocked.length>0&&<span className="mmg-coordination-count">{blocked.length} blocage(s)</span>}</button>)}</nav>
         {!canAssign&&<p role="status" className="mmg-coordination-notice">Consultation uniquement : vous ne disposez pas du droit de répartir les tâches.</p>}
         <div className="mmg-coordination-filters">
             <label>Rechercher un dossier ou une position<input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="AT, position…" /></label>
-            <label>Équipe des tâches<select value={team} onChange={event=>setTeam(event.target.value)}><option value="ALL">Toutes les équipes</option>{teams.map(name=><option key={name}>{name}</option>)}</select></label>
-            <label>Dossiers<select value={scope} onChange={event=>setScope(event.target.value)}><option value="OPEN">Dossiers ouverts</option><option value="ALL">Inclure l’historique</option></select></label>
+            <details className="mmg-coordination-extra-filters" open={pane==='team'||undefined}><summary>Filtres complémentaires</summary><div><label>Équipe des tâches<select value={team} onChange={event=>setTeam(event.target.value)}><option value="ALL">Toutes les équipes</option>{teams.map(name=><option key={name}>{name}</option>)}</select></label>
+            <label>Dossiers<select value={scope} onChange={event=>setScope(event.target.value)}><option value="OPEN">Dossiers ouverts</option><option value="ALL">Inclure l’historique</option></select></label></div></details>
         </div>
         {loading&&<p role="status">Chargement des dossiers de l’atelier…</p>}
         {!loading&&stale&&<p role="alert" className="mmg-coordination-notice">Informations non actualisées. Rechargez les données avant toute affectation.</p>}
-        {pane!=='team'&&<section aria-label={pane==='received'?'Commandes reçues du bureau':'Choisir une commande à répartir'} className="mmg-coordination-register">
-            <div className="mmg-coordination-section-heading"><h3>{pane==='received'?'Les dossiers de l’atelier':'Choisir un dossier'}</h3><span>{visibleOrders.length} dossier(s)</span></div>
+        {pane!=='team'&&(pane!=='dispatch'||!selected)&&<section aria-label={pane==='received'?'Commandes reçues du bureau':'Choisir une commande à répartir'} className="mmg-coordination-register">
+            <div className="mmg-coordination-section-heading"><h3>{pane==='received'?'Vos commandes':'Choisir une commande'}</h3><span>{visibleOrders.length} dossier(s)</span></div>
             {!loading&&!stale&&!visibleOrders.length&&<p className="mmg-coordination-empty">{orders.length?'Aucun dossier ne correspond aux filtres. Effacez la recherche ou incluez l’historique.':'Aucune commande reçue. Les dossiers apparaîtront après validation et transmission par le bureau.'}</p>}
-            {visibleOrders.map(order=>{const summary=positionSummary(order);const draft=order.status==='DRAFT';return <article aria-label={`Dossier reçu ${order.reference}`} key={order.id} className="mmg-coordination-order">
-                <div><h4>{order.reference}</h4><p>{summary.positions} position(s) · {summary.quantity} unité(s) dans le dossier</p><p className="mmg-coordination-secondary">Priorité : {coordinationPriority(order.priority)}</p><p className="mmg-coordination-secondary">Échéance : {order.due_date?order.due_date.slice(0,10).split('-').reverse().join('/'):'Non renseignée'}</p></div>
+            <div className="mmg-coordination-order-grid">{visibleOrders.map(order=>{const summary=positionSummary(order);const draft=order.status==='DRAFT';return <article aria-label={`Dossier reçu ${order.reference}`} key={order.id} className="mmg-coordination-order">
+                <div className="mmg-coordination-order-title"><h4>{order.reference}</h4><WorkshopOrderThumbnail position={(order.positions||[]).find(position=>position.visual_url)} /><p>{summary.positions} position(s) · {summary.quantity} unité(s) dans le dossier</p><p className="mmg-coordination-secondary">Priorité : {coordinationPriority(order.priority)}</p><p className="mmg-coordination-secondary">Échéance : {order.due_date?order.due_date.slice(0,10).split('-').reverse().join('/'):'Non renseignée'}</p></div>
                 <div className="mmg-coordination-order-state">{draft?<strong>En attente du bureau</strong>:<><strong>{summary.unassigned?`${summary.unassigned} poste(s) à attribuer`:summary.open?'Affectations en place':summary.operations?'Opérations terminées':'Aucune opération définie'}</strong><span>{summary.assigned} / {summary.open} opération(s) ouverte(s) affectée(s)</span>{summary.blocked>0&&<span className="mmg-coordination-warning">{summary.blocked} blocage(s) à traiter</span>}</>}</div>
-                <Button variant={selectedId===order.id?'primary':'secondary'} disabled={draft||loading} onClick={()=>open(order)}>{draft?'Contrôle bureau requis':summary.unassigned?'Organiser':'Consulter la répartition'} <ArrowRight size={16} aria-hidden="true" /></Button>
-            </article>})}
+                <Button variant={selectedId===order.id?'primary':'secondary'} disabled={draft||loading} onClick={()=>open(order)}>{draft?'Contrôle bureau requis':summary.unassigned?'Organiser cette commande':'Consulter la répartition'} <ArrowRight size={16} aria-hidden="true" /></Button>
+            </article>})}</div>
         </section>}
         {pane==='team'&&<section aria-label="Coordination des équipes" className="mmg-coordination-register">
             <div className="mmg-coordination-section-heading"><h3>Qui fait quoi</h3><span>État des tâches affectées</span></div>
@@ -63,12 +64,13 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
             {resources&&operators.length===0&&<p className="mmg-coordination-empty">Aucun opérateur ne correspond à cette équipe ou aux ressources disponibles.</p>}
             {operators.map(operator=><article key={operator.username} aria-label={`Suivi de ${operator.username}`} className="mmg-coordination-person">
                 <div><h4>{operator.full_name||operator.username}{operator.username===user?.username?' · Vous':''}</h4><p>{operator.active.length?`${operator.active.length} tâche(s) en cours`:'Sans tâche active'}</p><p className="mmg-coordination-secondary">{operator.assigned.length} opération(s) affectée(s) · {operator.stations.length} poste(s) habilité(s)</p></div>
-                <div>{operator.assigned.length?<ul className="mmg-coordination-task-list">{operator.assigned.map(({order,position,task})=><li key={task.id}><button type="button" onClick={()=>open(order)}><span><strong>{order.reference} · {position.reference}</strong><span>{stationLabel(task)} · {relayStatus(task)}</span></span><span className="mmg-coordination-numbers">{task.completed_quantity||0} / {task.quantity??position.quantity} réalisées <ArrowRight size={16} aria-hidden="true" /></span></button></li>)}</ul>:<p className="mmg-coordination-secondary">Aucune opération ouverte affectée.</p>}</div>
+                <div>{operator.assigned.length?<div className="mmg-team-orders">{tasksByOrder(operator.assigned).map(group=><details key={group.order.id} className="mmg-team-order"><summary>{group.order.reference} · {new Set(group.rows.map(row=>row.position.id)).size} position(s) · {group.rows.length} opération(s)</summary><ul className="mmg-coordination-task-list">{group.rows.map(({order,position,task})=><li key={task.id}><button type="button" onClick={()=>open(order)}><span><strong>{order.reference} · {position.reference}</strong><span>{stationLabel(task)} · {relayStatus(task)}</span></span><span className="mmg-coordination-numbers">{task.completed_quantity||0} / {task.quantity??position.quantity} réalisées <ArrowRight size={16} aria-hidden="true" /></span></button></li>)}</ul></details>)}</div>:<p className="mmg-coordination-secondary">Aucune opération ouverte affectée.</p>}</div>
             </article>)}
             <div className="mmg-coordination-section-heading"><h3><AlertTriangle size={20} aria-hidden="true"/> Blocages à traiter</h3></div>
             {!blocked.length?<p className="mmg-coordination-empty">Aucun blocage signalé dans ce périmètre.</p>:<ul className="mmg-coordination-issues">{blocked.map(({order,position,task})=><li key={task.id}><div><strong>{order.reference} · {position.reference} · {stationLabel(task)}</strong><p>{task.issue_notes||'Motif à vérifier avec l’opérateur.'}</p></div><Button variant="secondary" onClick={()=>open(order)}>Ouvrir pour traiter</Button></li>)}</ul>}
         </section>}
         <section hidden={pane!=='dispatch'} aria-label="Dossier à organiser" className="mmg-coordination-detail">
+            <Button variant="quiet" onClick={()=>navigate('received')}>Retour aux commandes</Button>
             <h3 ref={heading} tabIndex={-1}>{selected?`Répartition · ${selected.reference}`:'Répartir sans perdre le contexte'}</h3>
             {!selected&&<p>Choisissez un dossier ci-dessus pour consulter ses positions, ses documents et ses affectations.</p>}
             {selected&&<><p>Ouvrez une position, vérifiez les affectations puis modifiez uniquement les postes nécessaires. Les affectations existantes sont conservées tant que vous ne les modifiez pas explicitement.</p>{dirty&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}<div key={selected.id} onInputCapture={()=>setDirty(true)}>{renderDetails(selected,()=>setDirty(false))}</div></>}

@@ -28,3 +28,24 @@
 
 html[data-mmg-theme="industrial"] #root .mmg-coordination-nav button.is-current[aria-pressed=true] {background-color:var(--accent-ink,#153e47);color:#fff;}
 html[data-mmg-theme="industrial"] #root .mmg-coordination-nav button.is-current[aria-pressed=true]:hover {background-color:#214e58;color:#fff;}
+
+.mmg-coordination-order-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.25rem;}
+.mmg-coordination-order-grid .mmg-coordination-order {display:flex;flex-direction:column;align-items:stretch;gap:1rem;border:1px solid #bac8cf;border-radius:16px;background:#fff;padding:1.25rem;min-width:0;}
+.mmg-coordination-order-title h4 {font-size:1.25rem;margin-bottom:.75rem;}
+.mmg-order-thumbnail {height:112px;display:flex;gap:.5rem;align-items:center;justify-content:center;flex-direction:column;background:#f3f5f2;color:#425560;margin-bottom:1rem;border-radius:8px;font-size:.875rem;}
+.mmg-order-thumbnail img {height:100%;max-width:100%;object-fit:contain;padding:.5rem;}
+.mmg-order-thumbnail button {text-decoration:underline;min-height:44px;}
+.mmg-coordination-order-grid .mmg-coordination-order-state {margin-top:auto;}
+.mmg-coordination-order-grid .mmg-coordination-order>.mmg-button {width:100%;justify-content:space-between;}
+.mmg-team-order {border-bottom:1px solid #cbd5da;padding:.5rem 0;}
+.mmg-team-order>summary {cursor:pointer;font-weight:600;min-height:48px;padding:.75rem 0;overflow-wrap:anywhere;}
+.mmg-team-order .mmg-coordination-task-list {padding-block:.75rem;}
+@media(max-width:1250px){.mmg-coordination-order-grid {grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:650px){.mmg-coordination-order-grid {grid-template-columns:minmax(0,1fr);}.mmg-order-thumbnail {height:96px;}}
+
+.mmg-coordination-intro {justify-content:flex-end;margin-bottom:.75rem;}
+.mmg-coordination-filters {grid-template-columns:minmax(0,1fr) minmax(180px,.6fr);align-items:end;margin:1rem 0;}
+.mmg-coordination-extra-filters>summary {min-height:44px;padding:.65rem .75rem;cursor:pointer;border:1px solid #8da3ad;border-radius:8px;font-size:.875rem;font-weight:600;background:white;}
+.mmg-coordination-extra-filters>div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;margin-top:.75rem;}
+.mmg-coordination-extra-filters[open] {grid-column:1/-1;}
+@media(max-width:650px){.mmg-coordination-filters {grid-template-columns:minmax(0,1fr);}.mmg-coordination-extra-filters>div {grid-template-columns:minmax(0,1fr);}}

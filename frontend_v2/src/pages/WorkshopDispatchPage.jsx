@@ -308,7 +308,7 @@ export default function WorkshopDispatchPage() {
         </div>}
         {!bureauMode && !detailed && <WorkshopCoordination orders={orders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={value=>{coordinationDirty.current=value;}} renderDetails={(order, clearDirty)=>{
             const saved=async()=>{clearDirty();await refresh();};
-            return <div>{(order.positions || []).map(position=><details key={position.id} className="mmg-coordination-position"><summary>Position {position.reference} · {position.quantity} unité(s) · {position.width ?? '—'} × {position.height ?? '—'} mm</summary>
+            return <div>{(order.positions || []).map(position=><details key={position.id} name={`coordination-position-${order.id}`} className="mmg-coordination-position"><summary>Position {position.reference} · {position.quantity} unité(s) · {position.width ?? '—'} × {position.height ?? '—'} mm</summary>
                 <WorkshopPositionCard position={position} order={order} day={day} showOperations={false}>
                     {order.status !== 'DRAFT' && <WorkshopTechnicalDocumentsOperator positionId={position.id} username={user?.username} />}
                     {canAssign && ['TO_ASSIGN','ASSIGNED','IN_PROGRESS'].includes(order.status) && <WorkshopPositionAssignment position={position} revision={order.revision} operators={resourcesQuery.data?.operators || []} disabled={ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError} onSaved={saved} />}

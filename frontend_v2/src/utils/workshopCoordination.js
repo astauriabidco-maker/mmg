@@ -30,3 +30,13 @@ export function assignmentFingerprint(task) {
 }
 
 export const coordinationPriority = value => ({0:'Basse',25:'Normale',50:'Haute',100:'Urgente'}[value] ?? (value==null?'Non renseignée':`Niveau ${value}`));
+
+
+export function tasksByOrder(rows) {
+ const groups=new Map();
+ for(const row of rows) {
+  if(!groups.has(row.order.id))groups.set(row.order.id,{order:row.order,rows:[]});
+  groups.get(row.order.id).rows.push(row);
+ }
+ return [...groups.values()];
+}
