@@ -12,7 +12,7 @@ import FormField from '../components/ui/FormField';
 import Alert from '../components/ui/Alert';
 import React, { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Plus, RefreshCw, Search, X, SlidersHorizontal } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { userHasPermission, userHasRole } from '../utils/roleNavigation';
@@ -312,19 +312,23 @@ export default function WorkshopDispatchPage() {
         { title: bureauMode ? 'Transmis au chef d’atelier' : 'À répartir', description: bureauMode ? 'Le chef d’atelier organise les postes et affecte les opérateurs.' : 'Dossiers validés par le bureau.', items: filtered.filter(order => order.status === 'TO_ASSIGN') },
         { title: 'En atelier et historique', description: 'Suivi des dossiers affectés, en cours et terminés.', items: filtered.filter(order => !['DRAFT', 'TO_ASSIGN'].includes(order.status)) },
     ];
+    const materialControls=<div className="mmg-workshop-controls" role="group" aria-label="Atelier de destination">{[['ALL','Tous les ateliers'],['PVC','Atelier PVC'],['ALU','Atelier ALU']].map(([value,label])=><Button key={value} variant={material===value?'primary':'secondary'} aria-label={label+' ('+ordersForWorkshop(orders,value).length+')'} aria-pressed={material===value} onClick={()=>{if(coordinationBusy||Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current&&!window.confirm('Des modifications ne sont pas enregistrées. Changer d’atelier et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1);setMaterial(value);}}>{value==='ALL'?'Tous':value} ({ordersForWorkshop(orders,value).length})</Button>)}</div>;
+    const headerActions=<div className="mmg-workshop-header-actions flex flex-wrap gap-2">{!bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); void client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>;
+    const workspaceControls=canEdit && canViewAtelier && <div role="group" aria-label="Espace de travail" className="flex flex-wrap gap-2">
+            <Button variant={bureauMode ? 'primary' : 'secondary'} aria-pressed={bureauMode} onClick={() => changeWorkspace('bureau')}>Préparation bureau</Button>
+            <Button variant={!bureauMode ? 'primary' : 'secondary'} aria-pressed={!bureauMode} onClick={() => changeWorkspace('atelier')}>Répartition atelier</Button>
+        </div>;
     return <section aria-labelledby="workshop-dispatch-title" className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode?'mmg-chief-workspace':''} ${!bureauMode&&detailed?'mmg-detail-workspace':''}`}>
         <header className="flex flex-wrap items-start justify-between gap-4">
             <div><h2 id="workshop-dispatch-title" className="text-2xl font-bold">{bureauMode ? 'Préparation bureau' : detailed ? 'Répartition des commandes' : 'Mon atelier'}</h2>{(bureauMode||detailed)&&<p className="mt-2 text-sm text-slate-600">{bureauMode ? 'Importer le devis, contrôler le dossier et le transmettre au chef d’atelier.' : detailed ? 'Du dossier validé aux postes de fabrication.' : 'Recevoir les commandes, répartir le travail et coordonner les équipes.'}</p>}</div>
-        <div className="mmg-workshop-controls" role="group" aria-label="Atelier de destination">{[['ALL','Tous les ateliers'],['PVC','Atelier PVC'],['ALU','Atelier ALU']].map(([value,label])=><Button key={value} variant={material===value?'primary':'secondary'} aria-label={label+' ('+ordersForWorkshop(orders,value).length+')'} aria-pressed={material===value} onClick={()=>{if(coordinationBusy||Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current&&!window.confirm('Des modifications ne sont pas enregistrées. Changer d’atelier et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1);setMaterial(value);}}>{value==='ALL'?'Tous':value} ({ordersForWorkshop(orders,value).length})</Button>)}</div>
-            <div className="mmg-workshop-header-actions flex flex-wrap gap-2">{!bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); void client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>
+        {materialControls}
+            {headerActions}
+            {!bureauMode&&!detailed&&<MobileWorkshopOptions>{materialControls}{headerActions}{workspaceControls}</MobileWorkshopOptions>}
         </header>
         {material!=='ALL'&&<p className="text-sm text-slate-600">Positions {material} uniquement. Les commandes mixtes conservent leur référence commune ; le périmètre d’affectation est choisi séparément.</p>}
         {bureauMode&&<div className="mmg-workshop-controls" role="group" aria-label="Affichage bureau"><Button variant={bureauLayout==='liste'?'primary':'secondary'} aria-pressed={bureauLayout==='liste'} onClick={()=>setBureauLayout('liste')}>Liste</Button><Button variant={bureauLayout==='kanban'?'primary':'secondary'} aria-pressed={bureauLayout==='kanban'} onClick={()=>setBureauLayout('kanban')}>Kanban</Button></div>}
-        {canEdit && canViewAtelier && <div role="group" aria-label="Espace de travail" className="flex flex-wrap gap-2">
-            <Button variant={bureauMode ? 'primary' : 'secondary'} aria-pressed={bureauMode} onClick={() => changeWorkspace('bureau')}>Préparation bureau</Button>
-            <Button variant={!bureauMode ? 'primary' : 'secondary'} aria-pressed={!bureauMode} onClick={() => changeWorkspace('atelier')}>Répartition atelier</Button>
-        </div>}
-        <WorkshopProductionGoals bureau={bureauMode && canEdit} orders={orders} />
+        {workspaceControls}
+        <WorkshopProductionGoals bureau={bureauMode && canEdit} orders={orders} compact={!bureauMode&&!detailed} />
         {bureauMode && <section aria-label="Parcours bureau" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-sm">
             <ol className="flex flex-wrap gap-x-6 gap-y-2"><li>1. Importer le devis</li><li>2. Contrôler le dossier technique</li><li>3. Transmettre au chef d’atelier</li></ol>
             <p className="text-slate-600">La répartition des opérateurs et des postes est réalisée ensuite par le chef d’atelier.</p>
@@ -401,4 +405,17 @@ export default function WorkshopDispatchPage() {
         {bureauOrder && <WorkshopBureauDialog key={bureauOrder.id} order={bureauOrder} onClose={() => setBureauOrder(null)} onSaved={bureauSaved} />}
         {importOpen && <WorkshopImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={order => { setImportOpen(false); if (order?.status === 'DRAFT') setBureauOrder(order); return refresh(); }} />}
     </section>;
+}
+
+function MobileWorkshopOptions({children}) {
+    return <details className="mmg-chief-mobile-options" onBlur={event=>{
+        if(!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false;
+    }} onKeyDown={event=>{
+        if(event.key==='Escape'){event.currentTarget.open=false;event.currentTarget.querySelector('summary')?.focus();}
+    }}>
+        <summary><SlidersHorizontal size={18} aria-hidden="true"/>Options</summary>
+        <div className="mmg-chief-mobile-options-content" onClick={event=>{
+            if(event.target.closest('button')){const details=event.currentTarget.closest('details');if(details)details.open=false;}
+        }}>{children}</div>
+    </details>;
 }

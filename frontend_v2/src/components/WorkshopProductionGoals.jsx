@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
-import { Target, CheckCircle2 } from 'lucide-react';
+import { Target, CheckCircle2, ChevronDown } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import Button from './ui/Button';
@@ -12,12 +12,18 @@ const displayDate = value => value.split('-').reverse().join('/');
 const control = 'block w-full min-h-11 rounded-lg border border-slate-300 bg-white p-2';
 const errorText = error => typeof error?.response?.data?.detail === 'string' ? error.response.data.detail : 'Enregistrement non confirmé. Réessayez.';
 
-export default function WorkshopProductionGoals({ bureau = false, orders = [] }) {
+export default function WorkshopProductionGoals({ bureau = false, orders = [], compact = false }) {
     const { user } = useAuth();
     const client = useQueryClient();
     const [open, setOpen] = useState(false);
     const [view, setView] = useState('current');
     const [notice, setNotice] = useState('');
+    const [narrow,setNarrow]=useState(()=>compact&&window.matchMedia('(max-width:650px)').matches);
+    useEffect(()=>{
+        if(!compact)return;
+        const media=window.matchMedia('(max-width:650px)'),update=()=>setNarrow(media.matches);
+        update();media.addEventListener('change',update);return ()=>media.removeEventListener('change',update);
+    },[compact]);
     const query = useQuery({
         queryKey: ['workshop', 'production-goals', user?.username],
         queryFn: async ({ signal }) => (await api.get('/v2/workshop/production-goals', { signal })).data,
@@ -30,16 +36,24 @@ export default function WorkshopProductionGoals({ bureau = false, orders = [] })
     const rows = Array.isArray(query.data) ? query.data : [];
     const today = dateKey();
     const visible = rows.filter(goal => view === 'history' ? goal.archived || goal.ends_on < today : !goal.archived && goal.ends_on >= today);
+    const periodControls=<div role="group" aria-label="Période des objectifs" className="flex flex-wrap gap-2">
+            <Button variant={view === 'current' ? 'primary' : 'secondary'} aria-pressed={view === 'current'} onClick={() => setView('current')}>En cours et à venir</Button>
+            <Button variant={view === 'history' ? 'primary' : 'secondary'} aria-pressed={view === 'history'} onClick={() => setView('history')}>Historique</Button>
+        </div>;
+
+    if(compact&&narrow&&!bureau&&!query.isPending&&!query.isError&&!visible.length)return <section aria-label="Objectifs de production" data-operator-empty="true" className="mmg-production-goals mmg-goals-empty-mobile rounded-xl border border-slate-300 bg-white">
+        <details>
+            <summary><h2><Target size={18} aria-hidden="true"/>Objectifs de production</h2><span>{view==='history'?'Historique vide':'Aucun en cours'}</span><ChevronDown size={16} aria-hidden="true"/></summary>
+            <div className="mmg-goals-empty-content">{periodControls}{notice&&<p role="status">{notice}</p>}<p>{view==='history'?'Aucun objectif dans l’historique.':'Aucun objectif défini au bureau pour cette période.'}</p></div>
+        </details>
+    </section>;
     return <section aria-label="Objectifs de production" data-operator-empty={!bureau && !query.isPending && !query.isError && !visible.length ? "true" : undefined} className="mmg-production-goals space-y-4 rounded-xl border border-slate-300 bg-white p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="flex items-center gap-2 text-xl font-bold"><Target size={22} />{bureau ? 'Objectifs définis au bureau' : 'Objectifs de production'}</h2>
                 <p className="mt-1 text-sm text-slate-600">Pièces bonnes déclarées au poste · Tous types d’ouvrages · Rebuts exclus</p></div>
             {bureau && <Button onClick={() => { setOpen(!open); setNotice(''); }}>{open ? 'Fermer le formulaire' : 'Définir un objectif'}</Button>}
         </div>
-        <div role="group" aria-label="Période des objectifs" className="flex flex-wrap gap-2">
-            <Button variant={view === 'current' ? 'primary' : 'secondary'} aria-pressed={view === 'current'} onClick={() => setView('current')}>En cours et à venir</Button>
-            <Button variant={view === 'history' ? 'primary' : 'secondary'} aria-pressed={view === 'history'} onClick={() => setView('history')}>Historique</Button>
-        </div>
+        {periodControls}
         {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
         {open && bureau && <GoalForm resources={resources} orders={orders} onSaved={async () => { setOpen(false); setNotice('Objectif enregistré et partagé avec l’atelier.'); await client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }} />}
         {query.isPending && <p role="status">Chargement des objectifs…</p>}
