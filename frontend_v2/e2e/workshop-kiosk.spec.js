@@ -103,3 +103,18 @@ test('objectifs indisponibles : erreur et réessai conservés sans faux état vi
  const calls=await mock(page);await page.setViewportSize({width:1920,height:1080});await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({status:503,contentType:'application/json',body:'{}'}));await page.goto('/atelier');await enter(page);
  const goals=page.getByRole('complementary',{name:'Mes objectifs de production'});await expect(goals.getByText(/Objectifs indisponibles/)).toBeVisible();await expect(goals.getByRole('button',{name:'Réessayer les objectifs',exact:true})).toBeVisible();await expect(goals.getByRole('region',{name:'Objectifs de production',exact:true})).not.toHaveAttribute('data-operator-empty','true');expect(mutations(calls)).toEqual([]);
 });
+
+for(const [width,height] of [[1512,893],[1920,1080],[2560,1440]]) {
+ test(`essentiel tactile ${width}x${height} : croquis, quantités et Reprendre visibles sans défilement`,async({page},info)=>{
+  const calls=await mock(page);await page.setViewportSize({width,height});
+  await page.route('**/api/v2/workshop/tasks?*',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:101,order_id:10,order_reference:'KIOSK-TEST',position_id:20,position_reference:'POSITION-A',station:'PVC_PACKAGING',station_name:'Emballage PVC',material:'PVC',assigned_to:'operator-a',status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,active_seconds:35,priority:25,width:480,height:700,visual_url:'/api/v2/workshop/positions/20/visual',bureau_spec:{opening:'Ouvrant à droite',instructions:'Contrôler la protection avant emballage.'}}])}));
+  await page.goto('/atelier');
+  const visual=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=480;c.height=700;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,480,700);x.strokeStyle='#253f36';x.lineWidth=8;x.strokeRect(40,40,400,620);x.beginPath();x.moveTo(40,40);x.lineTo(440,660);x.lineTo(40,660);x.stroke();return c.toDataURL('image/png').split(',')[1];});
+  await page.route('**/api/v2/workshop/positions/20/visual',route=>route.fulfill({contentType:'image/png',body:Buffer.from(visual,'base64')}));await enter(page);
+  const detail=page.getByRole('region',{name:'Opération sélectionnée'}),summary=detail.getByRole('region',{name:'Bilan de production'}),resume=detail.getByRole('button',{name:'Reprendre',exact:true}),plan=detail.getByRole('img',{name:'Plan de la position POSITION-A',exact:true});
+  await expect(plan).toBeVisible();await expect(summary).toContainText('1Pièces faites');await expect(summary).toContainText('1Restantes à faire');await expect(detail.getByText('En pause',{exact:true})).toBeVisible();await expect(detail.getByLabel('Temps actif',{exact:true})).toHaveText('00:00:35');
+  for(const item of [summary,resume,plan,detail.getByRole('button',{name:'Agrandir le schéma',exact:true})]){const r=await item.boundingBox();expect(r.y).toBeGreaterThanOrEqual(0);expect(r.y+r.height).toBeLessThan(height);}
+  const a=await detail.getByRole('region',{name:'Prochaine action'}).boundingBox(),b=await detail.getByRole('region',{name:'Fiche technique de la position'}).boundingBox();expect(b.x).toBeGreaterThan(a.x);expect(Math.abs(a.y-b.y)).toBeLessThan(2);expect((await resume.boundingBox()).height).toBeGreaterThanOrEqual(72);expect((await plan.boundingBox()).height).toBeGreaterThanOrEqual(160);expect(await page.evaluate(()=>scrollY)).toBe(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:info.outputPath(`operator-essential-${width}.png`),fullPage:true});expect(mutations(calls)).toEqual([]);
+ });
+}
