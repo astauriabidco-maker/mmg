@@ -282,13 +282,12 @@ export default function WorkshopTasksPage() {
     return (
         <main className={`mmg-operator-simple ${user?.kiosk ? 'mmg-operator-kiosk' : ''} min-h-screen bg-slate-100 p-4 md:p-8 text-slate-900`}>
             <header className="operator-page-header">
-                <div><h1 className="text-3xl font-bold">Mes tâches opérateur</h1><p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p>
+                <div className="operator-identity"><h1 className="text-3xl font-bold">Mes tâches opérateur</h1><p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p></div>
             <div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
-                <span>{!online ? 'Hors ligne — actions indisponibles' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</span>
+                <span className="operator-connection" data-online={online}>{!online ? 'Hors ligne — actions indisponibles' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</span>
                 <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
-                <Button variant="quiet" busy={pending} className="underline min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => { void refetch(); void queryClient.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }}>Actualiser</Button>
+                <Button variant="quiet" busy={pending} className="min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => { void refetch(); void queryClient.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }}>Actualiser</Button>
             </div>
-                </div>
                 <div className="operator-session-controls">
                     {!user?.kiosk && <Link className="underline py-3" to={`/dashboard/${encodeURIComponent(firstStationCode)}`}>Postes atelier</Link>}
                     <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && (pending || Boolean(attempt.current))} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>
@@ -375,6 +374,9 @@ export default function WorkshopTasksPage() {
                         </div>{selected.last_scrap && <p className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-900">Dernier rebut : {selected.last_scrap.reason} · {selected.last_scrap.by}. Le reste à produire compte uniquement les pièces bonnes manquantes.</p>}
 
                         <WorkshopTechnicalDocumentsOperator key={selected.position_id} positionId={selected.position_id} username={user?.username} />
+                        {selected.issue_notes && <p className="bg-amber-50 p-3 mb-4 whitespace-pre-wrap">Blocage : {selected.issue_notes}</p>}
+                        {blocked && <Alert tone="warning" className="mb-4" description="Le chef d’atelier doit lever ce blocage avant reprise." />}
+                        <div className="operator-support-grid">
                         <section aria-label="Consignes du bureau" className="operator-guidance">
                             <h3 className="text-lg font-bold">Consignes du bureau</h3><details className="operator-followup"><summary>Affectation et priorité du poste</summary><p>Affecté à : {selected.assigned_to || 'équipe'} · Équipe : {selected.team || 'Sans équipe'} · Priorité opération : {selected.priority ?? '—'}</p></details>
                             {bureauChanged && <Alert tone="warning" announcement="assertive"><p className="font-bold">Consignes modifiées pendant votre consultation. Vérifiez la priorité et la date avant de poursuivre.</p><Button variant="quiet" className="underline min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</Button></Alert>}
@@ -384,15 +386,14 @@ export default function WorkshopTasksPage() {
                             </dl>
                             <p className="text-sm text-slate-600">Révision {selected.revision ?? '—'} · Dernière modification : {formatDate(selected.updated_at, true)}{selected.updated_by ? ` · Par ${selected.updated_by}` : ''}</p></details>
                         </section>
-
-                        {selected.issue_notes && <p className="bg-amber-50 p-3 mb-4 whitespace-pre-wrap">Blocage : {selected.issue_notes}</p>}
-                        {blocked && <Alert tone="warning" className="mb-4" description="Le chef d’atelier doit lever ce blocage avant reprise." />}
+                        <section aria-label="Temps de l’opération" className="operator-time-summary">
+                            <h3 className="operator-time-title">Temps de travail</h3>
+                            <div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number(selected.active_seconds || 0) + elapsed)}</p><p className="operator-time-help">Temps cumulé{ownActive ? ' · en cours' : ''}{!online || tasksQuery.isError ? ' · estimation depuis la dernière synchronisation' : ''}</p></div>
+                            <div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds || 0) + machineElapsed)}</p><p className="operator-time-help">Temps autonome</p></div>
+                        </section>
+                        </div>
                         <div className="operator-progress-meta"><p>Réalisé : {selected.completed_quantity || 0} / {selected.quantity} pièces</p>
                         <p>Disponible en amont : {selected.available_quantity == null ? 'en attente de synchronisation' : `${available(selected)} pièce(s)`}</p></div>
-                        <section aria-label="Temps de l’opération" className="operator-time-summary">
-                            <div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number(selected.active_seconds || 0) + elapsed)}</p><p className="operator-time-help">Temps cumulé serveur{ownActive ? ' + session en cours' : ''}{!online || tasksQuery.isError ? ' · estimation depuis la dernière synchronisation' : ''}</p></div>
-                            <div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds || 0) + machineElapsed)}</p><p className="operator-time-help">Cycle autonome, séparé du temps opérateur.</p></div>
-                        </section>
                         {selected.machine_running && <Alert tone="info" className="mb-4">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Vous pouvez travailler sur une autre tâche. La fin du cycle ne valide aucune pièce automatiquement.</Alert>}
                         {selected.participant_usernames?.length > 0 && <section aria-label="Travail en équipe" className="mb-4 rounded-xl border border-blue-200 p-4">
                             <h3 className="font-bold">Travail en équipe</h3><p>Responsable : {owner(selected) || selected.assigned_to}. Seul le responsable déclare les pièces produites.</p>

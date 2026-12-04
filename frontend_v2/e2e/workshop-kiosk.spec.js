@@ -69,7 +69,15 @@ for(const width of [1920,2560]) {
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await expect(goals).toContainText('60 %');await expect(goals).toContainText('Reste 4');
   const action=await detail.getByRole('button',{name:'Déclarer une quantité terminée',exact:true}).boundingBox();expect(action.y+action.height).toBeLessThan(1080);
-  expect(mutations(calls)).toEqual([]);await page.screenshot({path:info.outputPath(`operator-aligned-goals-${width}.png`),fullPage:true});
+  const header=page.locator('.operator-page-header'),support=page.locator('.operator-support-grid');
+  expect((await header.getByRole('button',{name:'Actualiser',exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(48);
+  expect((await header.getByRole('button',{name:'Terminé sur cet écran',exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(64);
+  const guidance=await detail.getByRole('region',{name:'Consignes du bureau'}).boundingBox(),times=await detail.getByRole('region',{name:'Temps de l’opération'}).boundingBox();
+  expect(Math.abs(guidance.y-times.y)).toBeLessThan(2);expect(times.x).toBeGreaterThan(guidance.x);
+  await detail.getByText('Affectation et priorité du poste',{exact:true}).click();await expect(detail.getByText(/Affecté à : operator-a/)).toBeVisible();await detail.getByText('Affectation et priorité du poste',{exact:true}).click();
+  expect(mutations(calls)).toEqual([]);
+  await header.screenshot({path:info.outputPath(`operator-header-${width}.png`)});await support.screenshot({path:info.outputPath(`operator-support-${width}.png`)});
+  await page.screenshot({path:info.outputPath(`operator-aligned-goals-${width}.png`),fullPage:true});
   expect(await page.getByRole('button',{name:/^KIOSK-TEST \/ POSITION-A/}).evaluate(el=>{el.classList.add('border-red-400');return getComputedStyle(el).backgroundColor;})).toBe('rgb(255, 241, 242)');
 
  });
