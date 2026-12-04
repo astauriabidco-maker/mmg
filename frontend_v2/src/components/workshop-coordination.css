@@ -192,3 +192,20 @@ html[data-mmg-theme] #root .mmg-chief-workspace:not(.mmg-detail-workspace)>.mmg-
     .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination:has(>.mmg-coordination-focus)>.mmg-coordination-filters {grid-column:1;}
     .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination:has(>.mmg-coordination-focus)>.mmg-coordination-focus {grid-column:2;align-self:end;margin:.5rem 0;}
 }
+
+/* At narrow widths, keep actions and search tools on fewer rows. */
+@media(max-width:650px){
+ .mmg-chief-workspace:not(.mmg-detail-workspace)>header {row-gap:.5rem;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-workshop-header-actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));width:100%;gap:.5rem;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-workshop-header-actions button {min-width:0;min-height:44px;padding:.5rem;font-size:.8125rem;line-height:1.25;white-space:normal;gap:.25rem;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-workshop-header-actions button svg {flex-shrink:0;width:16px;height:16px;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination-filters {grid-template-columns:minmax(0,1fr) 8.5rem;column-gap:.5rem;row-gap:.35rem;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination-filters>label:first-child {display:contents;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination-filters>label:first-child>span {grid-column:1/-1;font-size:.8125rem;font-weight:600;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination-filters>label:first-child>input {grid-column:1;grid-row:2;margin:0;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination-extra-filters {grid-column:2;grid-row:2;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination-extra-filters>summary {padding:.5rem;font-size:.8125rem;line-height:1.25;}
+ .mmg-chief-workspace:not(.mmg-detail-workspace) .mmg-coordination-extra-filters[open] {grid-column:1/-1;grid-row:3;}
+}
+
+@media(max-width:650px){html[data-mmg-theme] #root .mmg-chief-workspace:not(.mmg-detail-workspace)>.mmg-production-goals[data-operator-empty="true"] {row-gap:.125rem;}}

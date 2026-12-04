@@ -1011,3 +1011,19 @@ for(const width of [1280,390])test('densité : objectifs vides, historique, prog
  await expect(goals.getByRole('progressbar')).toHaveAttribute('value','1');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();expect(state.writes).toEqual([]);
 });
+
+for(const width of [1280,390])test('responsive bureau dans Mon atelier : première action accessible à '+width+'px',async({page},testInfo)=>{
+ const height=width===1280?800:844;await page.setViewportSize({width,height});
+ const orders=makeOrders();orders[0].due_date=null;orders[0].positions=orders[0].positions.slice(0,1);
+ const state=await mockWorkshop(page,{coordination:true,permissions:['*'],roles:['ADMIN'],orders});
+ await page.getByRole('button',{name:'Répartition atelier',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Objectifs de production',exact:true})).toHaveAttribute('data-operator-empty','true');
+ const card=page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}),box=await card.boundingBox();
+ expect(box.y).toBeLessThan(width===1280?500:610);
+ const action=await card.getByRole('button',{name:/Attribuer le débit/}).boundingBox();expect(action.y+action.height).toBeLessThanOrEqual(height);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+ for(const button of await page.locator('.mmg-workshop-header-actions').getByRole('button').all())expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+ await page.locator('details.mmg-coordination-extra-filters>summary').click();await expect(page.getByRole('combobox',{name:'Équipe des tâches',exact:true})).toBeVisible();
+ await page.locator('details.mmg-coordination-extra-filters>summary').click();
+ await page.screenshot({path:testInfo.outputPath('responsive-bureau-'+width+'.png'),fullPage:true});expect(state.writes).toEqual([]);
+});
