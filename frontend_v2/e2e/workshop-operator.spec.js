@@ -666,3 +666,91 @@ for(const size of [{width:1920,height:1080},{width:2560,height:1440},{width:768,
   await page.screenshot({path:info.outputPath(`operator-integrated-${size.width}-${mode}-synthetic.png`),fullPage:true});
  });
 }
+
+async function lotFlow(page, options={}) {
+ await session(page,'operator-a',options.permissions||permissions);
+ const state=await mockWorkshop(page,[0,1,2,3].map(n=>makeTask({id:101+n,position_id:20+n,position_reference:'LOT-P'+(n+1),quantity:2,available_quantity:2,completed_quantity:0})));
+ const calls=[],cache=new Map();let lost=false;
+ await page.route('**/api/v2/workshop/task-lots/**',async route=>{
+  const request=route.request(),body=request.postDataJSON(),tail=new URL(request.url()).pathname.split('/task-lots/')[1];
+  calls.push({path:tail,body});expect(body.request_id).toMatch(/^[a-f0-9-]{36}$/i);
+  const json=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
+  if(cache.has(body.request_id))return json(cache.get(body.request_id));
+  if(tail==='start'){
+   const lot={lot_id:body.request_id,anchor_task_id:body.task_ids[0],task_ids:body.task_ids,order_id:10,station:'PVC_DEBIT',operator:'operator-a',elapsed_seconds:35,started_at:new Date().toISOString()};
+   state.tasks.forEach(t=>{if(body.task_ids.includes(t.id)){t.status='IN_PROGRESS';t.active_lot=lot;t.active_operator=t.id===lot.anchor_task_id?'operator-a':null;}});
+   cache.set(body.request_id,lot);return json(lot);
+  }
+  const action=tail.split('/')[1];const lot=state.tasks.find(t=>t.active_lot)?.active_lot;
+  const members=state.tasks.filter(t=>lot.task_ids.includes(t.id));
+  for(const task of members){
+   if(action==='report'){const row=body.rows.find(r=>r.task_id===task.id);task.completed_quantity+=row.quantity;task.available_quantity-=row.quantity;task.status=task.completed_quantity===task.quantity?'DONE':'PAUSED';}
+   if(action==='pause')task.status='PAUSED';
+   if(action==='issue'){task.status=task.id===body.task_id?'ISSUE':'PAUSED';if(task.id===body.task_id)task.issue_notes=body.reason;}
+   task.active_lot=null;task.active_operator=null;
+  }
+  const result={lot_id:lot.lot_id,action};cache.set(body.request_id,result);
+  if(options.lost&&action==='report'&&!lost){lost=true;return json({detail:'Réponse perdue après enregistrement synthétique'},503);}
+  return json(result);
+ });
+ await page.goto('/workshop/tasks');
+ const panel=page.getByRole('region',{name:'Lot de chantier au poste',exact:true});await expect(panel).toBeVisible();
+ return {state,calls,panel};
+}
+
+test('lot : un démarrage pour quatre positions et déclaration partielle distincte',async({page},info)=>{
+ const {state,calls,panel}=await lotFlow(page);
+ await expect(panel.getByRole('checkbox')).toHaveCount(4);expect(calls).toEqual([]);
+ await panel.getByRole('button',{name:'Démarrer le lot (4 positions)',exact:true}).click();
+ await expect(panel.getByRole('status').filter({hasText:'Lot en cours'})).toContainText('Lot en cours');expect(calls).toHaveLength(1);
+ expect(calls[0].body.task_ids).toEqual([101,102,103,104]);expect(state.commands).toEqual([]);
+ await panel.getByRole('button',{name:'Consulter LOT-P3',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Opération sélectionnée'}).getByRole('heading',{name:'ATELIER-TEST / LOT-P3',exact:true})).toBeVisible();
+ expect(calls).toHaveLength(1);
+ await panel.getByRole('button',{name:'Déclarer les quantités par position',exact:true}).click();
+ await panel.getByLabel('Pièces bonnes LOT-P1',{exact:true}).fill('1');await panel.getByLabel('Pièces bonnes LOT-P2',{exact:true}).fill('2');
+ await panel.getByRole('button',{name:'Confirmer le résultat du lot',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('Action du lot enregistrée');
+ expect(state.tasks.map(t=>t.completed_quantity)).toEqual([1,2,0,0]);expect(state.tasks.map(t=>t.assigned_to)).toEqual(Array(4).fill('operator-a'));
+ expect(calls).toHaveLength(2);expect(state.commands).toEqual([]);
+ await page.screenshot({path:info.outputPath('station-lot-partial-synthetic.png'),fullPage:true});
+});
+
+test('lot : réponse de déclaration perdue, rechargement et même requête sans doublon',async({page})=>{
+ const {state,calls,panel}=await lotFlow(page,{lost:true});
+ await panel.getByRole('button',{name:/Démarrer le lot/}).click();await panel.getByRole('button',{name:'Déclarer les quantités par position',exact:true}).click();await panel.getByLabel('Pièces bonnes LOT-P1',{exact:true}).fill('1');
+ await panel.getByRole('button',{name:'Confirmer le résultat du lot',exact:true}).click();await expect(panel.getByRole('status').filter({hasText:'Résultat non confirmé'})).toBeVisible();
+ expect(state.tasks[0].completed_quantity).toBe(1);const original=calls[1];
+ await page.reload();const restored=page.getByRole('region',{name:'Lot de chantier au poste',exact:true});
+ await restored.getByRole('button',{name:'Vérifier et réessayer la même action du lot',exact:true}).click();await expect(restored.getByRole('status')).toContainText('Action du lot enregistrée');
+ expect(calls[2]).toEqual(original);expect(state.tasks[0].completed_quantity).toBe(1);expect(state.commands).toEqual([]);
+});
+
+test('lot : blocage ciblé et reprise des trois autres positions sans déclaration',async({page})=>{
+ const {state,calls,panel}=await lotFlow(page);await panel.getByRole('button',{name:/Démarrer le lot/}).click();
+ await panel.getByRole('button',{name:'Signaler une position bloquée',exact:true}).click();await panel.getByLabel('Position bloquée',{exact:true}).selectOption('102');await panel.getByLabel('Motif du blocage',{exact:true}).selectOption('Pièce manquante');
+ await panel.getByRole('button',{name:'Confirmer le résultat du lot',exact:true}).click();
+ await expect(panel.getByRole('checkbox',{name:'Inclure la position LOT-P2',exact:true})).toBeDisabled();
+ await panel.getByRole('button',{name:'Démarrer le lot (3 positions)',exact:true}).click();await expect(panel.getByRole('status').filter({hasText:'Lot en cours'})).toContainText('Lot en cours');
+ expect(calls[2].body.task_ids).toEqual([101,103,104]);expect(state.tasks.map(t=>t.completed_quantity)).toEqual([0,0,0,0]);expect(state.commands).toEqual([]);
+});
+
+test('lot : consultation seule sans droit de démarrer ni déclaration',async({page})=>{
+ const {calls,panel}=await lotFlow(page,{permissions:['PROD_VIEW']});await expect(panel.getByRole('button',{name:/Démarrer le lot/})).toBeDisabled();expect(calls).toEqual([]);
+});
+
+for(const [width,height] of [[320,900],[390,900],[768,1024],[1080,1920],[1280,900],[1920,1080],[2560,1440]]){
+ test('lot tactile sans débordement à '+width+'px',async({page},info)=>{
+  await page.setViewportSize({width,height});const {state,calls,panel}=await lotFlow(page);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  const start=await panel.getByRole('button',{name:/Démarrer le lot/}).boundingBox();expect(start.height).toBeGreaterThanOrEqual(56);
+  expect(calls).toEqual([]);expect(state.commands).toEqual([]);
+  if([390,1920].includes(width))await page.screenshot({path:info.outputPath('station-lot-ready-'+width+'-synthetic.png'),fullPage:true});
+ });
+}
+
+
+test('lot : brouillon de quantités conservé après rechargement sans déclaration',async({page})=>{
+ const {state,calls,panel}=await lotFlow(page);await panel.getByRole('button',{name:/Démarrer le lot/}).click();await panel.getByRole('button',{name:'Déclarer les quantités par position',exact:true}).click();await panel.getByLabel('Pièces bonnes LOT-P2',{exact:true}).fill('1');
+ await page.reload();const restored=page.getByRole('region',{name:'Lot de chantier au poste',exact:true});await expect(restored.getByLabel('Pièces bonnes LOT-P2',{exact:true})).toHaveValue('1');expect(calls).toHaveLength(1);expect(state.tasks.map(t=>t.completed_quantity)).toEqual([0,0,0,0]);
+});

@@ -104,6 +104,19 @@ async function mockWorkshop(page, options = {}) {
             return json(state.orders[0]);
         }
         if (path === '/v2/workshop/production-goals') return json(state.failGoals ? {detail:'Service temporairement indisponible'} : state.goals || [], state.failGoals ? 503 : 200);
+
+        if(path.match(/^\/v2\/workshop\/orders\/\d+\/station-assignment(?:-preview)?$/)){
+            const order=state.orders[0],body=request.postDataJSON();
+            if(body.expected_revision!==order.revision)return json({detail:'Le dossier a changé'},409);
+            const selected=order.positions.flatMap(position=>(position.operations||[]).map(task=>({...task,position_reference:position.reference}))).filter(task=>body.task_ids.includes(task.id));
+            const rows=selected.map(t=>({task_id:t.id,position_reference:t.position_reference,assigned_to:t.assigned_to,decision:t.assigned_to?'PRESERVED':'FREE'}));
+            const plan={revision:order.revision,rows,free_task_ids:rows.filter(r=>r.decision==='FREE').map(r=>r.task_id),preserved_task_ids:rows.filter(r=>r.decision==='PRESERVED').map(r=>r.task_id),can_assign:rows.some(r=>r.decision==='FREE')};
+            if(path.endsWith('-preview')){state.previews.push(body);return json(plan);}
+            state.writes.push({path,body});
+            for(const position of order.positions)for(const task of position.operations)if(plan.free_task_ids.includes(task.id))task.assigned_to=body.assigned_to;
+            order.revision++;return json({...plan,revision:order.revision,assigned_task_ids:plan.free_task_ids});
+        }
+
         if (path === '/v2/workshop/resources') { state.resourceReads++; return json({
             stations: [{ code: 'CUT', display_name: 'Débit', material: 'ALU', order_index: 1 }],
             operators: state.operatorResources || [{ username: 'synthetic-cut', full_name: 'Opérateur débit fictif', stations: ['CUT'] },
@@ -1109,3 +1122,23 @@ test('blocage chef : réponse incertaine garde le même identifiant et le motif'
 test('blocage chef : lecture seule sans action de blocage',async({page})=>{
  await mockWorkshop(page,{coordination:true,permissions:['PROD_VIEW']});const section=await openCoordinationPosition(page);await section.locator('summary').filter({hasText:'Débit'}).click();await expect(section.getByRole('button',{name:'Bloquer l’opération',exact:true})).toHaveCount(0);
 });
+
+for(const scope of ['position','chantier']){
+ test('affectation au même poste : '+scope+' et affectation existante conservée',async({page},info)=>{
+  const orders=makeOrders();const original=orders[0].positions[0];
+  orders[0].positions=[0,1,2,3].map(n=>({...structuredClone(original),id:911+n,reference:'P-SYN-0'+(n+1),operations:[{...structuredClone(original.operations[0]),id:921+n,assigned_to:n===0?'synthetic-helper':null}]}));
+  const state=await mockWorkshop(page,{coordination:true,orders,permissions:chiefPermissions});await openCoordinationPosition(page);
+  await page.getByText('Affecter des positions à un même poste',{exact:true}).click();
+  const form=page.getByRole('form',{name:'Affectation par poste du chantier',exact:true});
+  await form.getByLabel('Poste du lot',{exact:true}).selectOption('CUT');await form.getByLabel('Opérateur du poste',{exact:true}).selectOption('synthetic-cut');
+  await expect(form.getByRole('checkbox',{name:/Position P-SYN-01/})).toBeDisabled();
+  if(scope==='chantier')await form.getByRole('button',{name:'Sélectionner toutes les positions libres',exact:true}).click();
+  else await form.getByRole('checkbox',{name:/Position P-SYN-02/}).check();
+  await form.getByRole('button',{name:'Vérifier cette affectation',exact:true}).click();await expect(form.getByRole('region',{name:'Vérification de l’affectation au poste'})).toBeVisible();expect(state.writes).toEqual([]);
+  await form.getByRole('button',{name:'Confirmer l’affectation à ce poste',exact:true}).click();await expect(form.getByRole('status')).toContainText(scope==='chantier'?'3 position(s)':'1 position(s)');
+  expect(state.writes).toHaveLength(1);expect(state.writes[0].body.task_ids).toEqual(scope==='chantier'?[922,923,924]:[922]);
+  expect(state.orders[0].positions.map(p=>p.operations[0].completed_quantity)).toEqual([3,3,3,3]);
+  expect(state.orders[0].positions[0].operations[0].assigned_to).toBe('synthetic-helper');
+  await page.screenshot({path:info.outputPath('station-assignment-'+scope+'-synthetic.png'),fullPage:true});
+ });
+}

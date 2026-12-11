@@ -128,7 +128,10 @@ def _load_execution_snapshot(db, position_ids):
     users = db.query(m.User.id, m.User.username).filter(m.User.id.in_(
         {session.user_id for session in sessions} | {cycle.user_id for cycle in cycles} |
         {member.user_id for task in tasks for member in task.workshop_members})).all()
+    from .workshop_lots import lot_snapshot
+    lots, shared_sessions, lot_times = lot_snapshot(db, [task.id for task in tasks])
     return {
+        "active_lots": lots, "shared_sessions": shared_sessions, "lot_times": lot_times,
         "scrap_reports": scraps,
         "timer_reviews": {event.task_id: event.response["timer_review"] for event in reviews if event.action == "timer-stop"},
         "operations": by_position,
@@ -186,14 +189,17 @@ def serialize_task(db, task, now=None, snapshot=None):
     now = now or utcnow()
     sessions = (snapshot["sessions"].get(task.id, []) if snapshot is not None
                 else db.query(m.WorkshopSession).filter_by(task_id=task.id).all())
+    from .workshop_lots import lot_snapshot
+    lots, shared_sessions, lot_times = ((snapshot.get("active_lots", {}), snapshot.get("shared_sessions", set()), snapshot.get("lot_times", {})) if snapshot is not None else lot_snapshot(db, [t.id for t in db.query(m.Planning).join(m.Order).filter(m.Order.batch_id == task.order.batch_id).all()]))
+    timed_sessions = [s for s in sessions if s.id not in shared_sessions]
     seconds = sum(s.total_seconds if s.ended_at else
-                  max(0, int((now - s.started_at).total_seconds())) for s in sessions)
+                  max(0, int((now - s.started_at).total_seconds())) for s in timed_sessions)
     active = next((s for s in sessions if s.ended_at is None and s.active_task_id == task.id), None)
     def username(user_id):
         return (snapshot["users"].get(user_id) if snapshot is not None else db.get(m.User, user_id).username)
     operator_times = []
-    for user_id in sorted({s.user_id for s in sessions}):
-        own_sessions = [s for s in sessions if s.user_id == user_id]
+    for user_id in sorted({s.user_id for s in timed_sessions}):
+        own_sessions = [s for s in timed_sessions if s.user_id == user_id]
         operator_times.append({"username": username(user_id),
             "active_seconds": sum(s.total_seconds if s.ended_at else
                 max(0, int((now - s.started_at).total_seconds())) for s in own_sessions),
@@ -237,6 +243,7 @@ def serialize_task(db, task, now=None, snapshot=None):
     reports = (snapshot["scrap_reports"].get(task.id, []) if snapshot is not None else
         [event.response["scrap_report"] for event in db.query(m.WorkshopEvent).filter_by(task_id=task.id, action="complete").order_by(m.WorkshopEvent.id).all() if event.response.get("scrap_report")])
     return {"id": task.id, "station": task.station,
+            "active_lot": lots.get(task.id), "lot_times": lot_times.get(task.id, []),
             "scrap_quantity": sum(report["quantity"] for report in reports),
             "last_scrap": reports[-1] if reports else None,
             "remaining_quantity": max(0, task.order.quantity - task.completed_quantity),
@@ -329,7 +336,7 @@ def atelier_order(db, batch, snapshot=None):
         for entry in order["positions"]
     ]
     public_keys = ("id", "status", "priority", "due_date", "revision", "updated_at", "updated_by",
-                   "active_seconds", "machine_seconds", "state", "bureau_control_required")
+                   "active_seconds", "shared_lot_seconds", "machine_seconds", "state", "bureau_control_required")
     return {**{key: order[key] for key in public_keys}, "reference": workshop_reference(batch), "internal_reference": f"AT-{batch.id}",
             "positions": technical_positions, "bureau_blocker_count": len(order["bureau_blockers"]),
             "has_source_visuals": any(atelier_visual_source(position) for position in batch.positions)}
@@ -358,7 +365,8 @@ def serialize_workshop_order(db, batch, snapshot=None):
             "notes": batch.notes, "revision": batch.revision, "positions": positions,
             "created_at": iso(batch.created_at), "created_by": batch.created_by,
             "updated_at": iso(batch.updated_at), "updated_by": batch.updated_by,
-            "active_seconds": sum(t["active_seconds"] for t in tasks),
+            "active_seconds": sum(t["active_seconds"] for t in tasks) + sum({entry["lot_id"]: entry["seconds"] for t in tasks for entry in t.get("lot_times", [])}.values()),
+            "shared_lot_seconds": sum({entry["lot_id"]: entry["seconds"] for t in tasks for entry in t.get("lot_times", [])}.values()),
             "machine_seconds": sum(t["machine_seconds"] for t in tasks),
             "state": "block" if batch.status == "DRAFT" or any(t["status"] == "ISSUE" for t in tasks)
                      else "partial" if any(t["completed_quantity"] for t in tasks) and batch.status != "DONE"
@@ -843,6 +851,9 @@ def execute_task(db, task_id, action, payload, current_user):
         fail("Action inconnue", 422)
     require(db, user, permission)
     task, batch = locked_task(db, task_id)
+    from .workshop_lots import active_lot
+    if active_lot(db, task.id):
+        fail("Cette position appartient à un lot actif. Utilisez les actions du lot.")
     if task.station not in station_codes(user) or not own_task(user, task):
         fail("Opération non affectée à cet opérateur ou poste non autorisé", 403)
     request_id = payload.get("request_id")
@@ -1045,6 +1056,8 @@ def stop_forgotten_timer(db, task_id, payload, current_user):
     machine = db.query(m.WorkshopMachineCycle).filter_by(active_task_id=task.id).first()
     if value(task.status) != "IN_PROGRESS" or not (sessions or machine):
         fail("Aucun chronomètre actif à vérifier")
+    from .workshop_lots import active_lot
+    lot = active_lot(db, task.id)
     touch(db, batch, username=user.username)
     now = utcnow()
     for session in sessions:
@@ -1055,6 +1068,9 @@ def stop_forgotten_timer(db, task_id, payload, current_user):
         machine.active_task_id = None
         machine.active_machine_key = None
     task.status = m.PlanningStatus.PAUSED
+    if lot:
+        for member in db.query(m.Planning).filter(m.Planning.id.in_(lot["task_ids"])).populate_existing().with_for_update().all():
+            member.status = m.PlanningStatus.PAUSED
     db.flush()
     response = serialize_task(db, task, now)
     response["timer_review"] = {"by": user.username, "at": iso(now), "reason": reason.strip(),

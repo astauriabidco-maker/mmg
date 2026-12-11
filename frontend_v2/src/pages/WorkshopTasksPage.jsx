@@ -1,6 +1,7 @@
+import WorkshopOperatorLot from '../components/WorkshopOperatorLot';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { API_BASE_URL, getAccessToken } from '../services/api';
@@ -68,6 +69,7 @@ export default function WorkshopTasksPage() {
     const [scrapQuantity, setScrapQuantity] = useState(draft?.scrapQuantity ?? '0');
     const [scrapReason, setScrapReason] = useState(draft?.scrapReason ?? '');
     const [machineName, setMachineName] = useState(draft?.machineName ?? '');
+    const [lotBusy, setLotBusy] = useState(false);
     const [pending, setPending] = useState(false);
     const [failure, setFailure] = useState(null);
     const [notice, setNotice] = useState('');
@@ -78,6 +80,7 @@ export default function WorkshopTasksPage() {
     const [now, setNow] = useState(Date.now());
     const busy = useRef(false);
     const attempt = useRef(null);
+    const onLotLockChange = useCallback(value => { setLotBusy(value); busy.current = value; }, []);
     const formRef = useRef(null);
     const taskDrawer = useRef(null);
     const optionsDrawer = useRef(null);
@@ -175,11 +178,11 @@ export default function WorkshopTasksPage() {
     const terminal = selected && finished(selected);
     const blocked = selected && isBlocked(selected.status);
     const activePeople = selected?.active_operators?.length ?? (selected && running(selected) && !selected.machine_running ? 1 : 0);
-    const elapsed = activePeople ? activePeople * Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
+    const elapsed = selected?.active_lot ? 0 : activePeople ? activePeople * Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
     const canJoin = assignedParticipant && !ownParticipation && !ownOtherActive && running(selected) && !selected.machine_running && Boolean(owner(selected));
     const firstStation = user?.stations?.[0];
     const firstStationCode = (typeof firstStation === 'string' ? firstStation : firstStation?.code) || 'PVC_DEBIT';
-    const disabled = pending || !online || tasksQuery.isError || Boolean(attempt.current);
+    const disabled = pending || lotBusy || Boolean(selected?.active_lot) || !online || tasksQuery.isError || Boolean(attempt.current);
     const returnToKiosk = () => {
         if (busy.current || attempt.current) return;
         logout(); navigate('/atelier', { replace: true });
@@ -298,7 +301,7 @@ export default function WorkshopTasksPage() {
             </div><Button variant="secondary" onClick={() => optionsDrawer.current?.close()}>Fermer les options</Button></dialog></div>
                 <div className="operator-session-controls">
                     {!user?.kiosk && <Button variant="secondary" onClick={() => navigate(`/dashboard/${encodeURIComponent(firstStationCode)}`)}>Postes atelier</Button>}
-                    <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && (pending || Boolean(attempt.current))} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>
+                    <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && (pending || lotBusy || Boolean(attempt.current))} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>
                     {user?.kiosk && <p className="text-sm">{pending || attempt.current ? 'Enregistrement à confirmer : restez sur cet écran avant de le libérer.' : 'Retour accueil après 90 s sans interaction. La tâche continue.'}</p>}
                 </div>
             </header>
@@ -313,6 +316,7 @@ export default function WorkshopTasksPage() {
                 <div className="flex flex-wrap gap-2">{tasks.filter(task => task.machine_running).map(task => <Button variant="secondary" busy={pending} key={task.id} className={`${buttonStyle} bg-white text-indigo-900`} disabled={disabled} onClick={() => { setSelectedId(task.id); setDialog(null); setStation(''); setTeam(''); setNotice(''); setFailure(null); }}>{task.machine_name} · {task.order_reference} / {task.position_reference}</Button>)}</div>
             </section>}
 
+            <WorkshopOperatorLot tasks={tasks} selected={selected} user={user} onSelect={selectOperation} onSaved={() => queryClient.invalidateQueries({ queryKey: ['workshop'] })} onLockChange={onLotLockChange} fetchedAt={tasksQuery.data?.fetchedAt} disabled={pending || tasksQuery.isError || !online} />
             <div className="mmg-operation-workspace grid lg:grid-cols-[minmax(260px,1fr)_2fr] gap-6">
                 <dialog ref={taskDrawer} className="operator-task-dialog" aria-label="Mes fiches"><Button variant="secondary" className="operator-close-tasks" onClick={() => taskDrawer.current?.close()}>Fermer les fiches</Button><section id="operator-task-list" aria-label="Mes opérations" className="operator-task-panel space-y-3"><h2>Mes tâches</h2>
             <div className="operator-filters flex flex-wrap gap-4 mb-5">
@@ -325,7 +329,7 @@ export default function WorkshopTasksPage() {
                         {[['ready', 'À faire'], ['waiting', 'En attente'], ['done', 'Terminées'], ['all', 'Toutes les tâches']].map(([value, label]) => <button type="button" key={value} aria-pressed={taskView === value} onClick={() => setTaskView(value)}>{label} ({filteredTasks.filter(task => inView(task, value)).length})</button>)}
                     </div>
                     {orderGroups.map(group => <div key={group.key} className="operator-order-group">
-                        <h3>Commande {group.tasks[0].order_reference}</h3>
+                        <h3>Commande {group.tasks[0].order_reference}</h3><div aria-label="Lots du chantier">{[...new Set(group.tasks.map(t=>t.station))].map(code=>{const members=group.tasks.filter(t=>t.station===code);return members.length>1&&<Button type="button" variant="secondary" key={code} disabled={pending||lotBusy||Boolean(attempt.current)} onClick={()=>{selectOperation(members[0].id);taskDrawer.current?.close();}}>Lot · {members[0].station_name||code} · {members.length} positions</Button>;})}</div>
                         {group.tasks.map(task => <button key={task.id} disabled={pending || Boolean(attempt.current)} aria-label={`${task.order_reference} / ${task.position_reference} ${stationLabel(task)} · ${relayStatus(task)} · ${task.completed_quantity || 0} / ${task.quantity} pièces · Affecté à : ${task.assigned_to || 'équipe'}`} aria-pressed={task.id === selectedId} onClick={() => { selectOperation(task.id); taskDrawer.current?.close(); }} className={`operator-task-choice ${urgencyClass(signalsFor(task))}`}>
                             <strong>{stationLabel(task)}</strong>
                             <span>Position {task.position_reference} · {task.material || task.station?.split('_')[0]}</span>
@@ -375,7 +379,7 @@ export default function WorkshopTasksPage() {
                         
 
                         <section className="operator-time-followup"><h3>Temps et suivi</h3><section aria-label="Temps de l’opération" className="operator-time-summary">
-                            <h3 className="operator-time-title">Temps de travail</h3>
+                            <h3 className="operator-time-title">Temps de travail</h3>{selected.lot_times?.length>0&&<p>Temps individuel hors lots ; le temps commun du lot est affiché au-dessus.</p>}
                             <div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number(selected.active_seconds || 0) + elapsed)}</p><p className="operator-time-help">Temps cumulé{ownActive ? ' · en cours' : ''}{!online || tasksQuery.isError ? ' · estimation depuis la dernière synchronisation' : ''}</p></div>
                             <div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds || 0) + machineElapsed)}</p><p className="operator-time-help">Temps autonome</p></div>
                         </section><p className="operator-estimate">Estimation du poste : {selected.estimated_minutes == null ? 'Non renseignée' : `${selected.estimated_minutes} min`}</p><div className="operator-progress-meta"><p>Réalisé : {selected.completed_quantity || 0} / {selected.quantity} pièces</p>

@@ -525,3 +525,42 @@ async def create_production_goal(payload: ProductionGoal, db: Session = Depends(
 @router.post("/production-goals/{goal_id}/archive")
 async def archive_production_goal(goal_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
     return await mutate(db, lambda: goals.archive(db, goal_id, current_user))
+
+
+# New station-scoped operations leave legacy individual routes unchanged.
+class StationSelection(Request):
+    task_ids: list[StrictInt] = Field(min_length=1, max_length=200)
+    station: str = Field(min_length=1, max_length=100)
+    assigned_to: str = Field(min_length=1, max_length=200)
+    expected_revision: StrictInt = Field(ge=1)
+
+class StationAssignment(StationSelection):
+    request_id: str = Field(min_length=1, max_length=128)
+
+class LotStart(Action):
+    task_ids: list[StrictInt] = Field(min_length=1, max_length=200)
+
+class LotFinish(Action):
+    lot_id: str = Field(min_length=1, max_length=128)
+    rows: list[dict] = Field(default_factory=list, max_length=200)
+    reason: str | None = Field(default=None, max_length=4000)
+    task_id: StrictInt | None = Field(default=None, ge=1)
+
+from ..services import workshop_lots
+
+@router.post("/orders/{order_id}/station-assignment-preview")
+def preview_station_lot(order_id: int, payload: StationSelection, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return workshop_lots.assignment_plan(db, order_id, payload.model_dump(), current_user)[0]
+
+@router.patch("/orders/{order_id}/station-assignment")
+async def assign_station_lot(order_id: int, payload: StationAssignment, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: workshop_lots.assign(db, order_id, payload.model_dump(), current_user))
+
+@router.post("/task-lots/start")
+async def start_station_lot(payload: LotStart, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: workshop_lots.start(db, payload.model_dump(), current_user))
+
+@router.post("/task-lots/{anchor_id}/{action}")
+async def finish_station_lot(anchor_id: int, action: Literal["report", "pause", "issue"], payload: LotFinish,
+                            db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: workshop_lots.finish(db, anchor_id, action, payload.model_dump(), current_user))

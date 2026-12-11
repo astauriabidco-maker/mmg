@@ -1560,3 +1560,180 @@ def test_chief_block_endpoint_is_shared_with_operator_tasks(db):
         rows=client.get('/v2/workshop/tasks').json()
         assert next(row for row in rows if row['id']==task['id'])['issue_notes']=='Blocage API fictif'
         assert client.post(path,json={**body,"request_id":"operator-hold"}).status_code==403
+
+# Station lots: all data is synthetic and every write targets the in-memory fixture.
+from backend.services import workshop_lots as lots
+
+def lot_tasks(db, count=4, assignee="alice"):
+    positions = [{**payload()["positions"][0], "reference": "P"+str(n+1), "quantity": 2} for n in range(count)]
+    order = released(db, payload(positions=positions))
+    selected = [position["operations"][0] for position in order["positions"]]
+    if assignee:
+        for task in selected:
+            assign(db, task, assignee)
+    return order, selected
+
+def lot_start(db, tasks, rid="lot-start-test", who=ALICE):
+    result = lots.start(db, {"task_ids": [t["id"] for t in tasks], "request_id": rid}, who)
+    db.commit(); return result
+
+def lot_finish(db, lot, verb, rid, who=ALICE, **body):
+    result = lots.finish(db, lot["anchor_task_id"], verb, {"lot_id": lot["lot_id"], "request_id": rid, **body}, who)
+    db.commit(); return result
+
+def test_station_assignment_subset_preview_preserves_existing_and_quantities(db):
+    order, tasks = lot_tasks(db, assignee=None)
+    assign(db, tasks[0], "bob")
+    batch = db.get(models.WorkshopBatch, order["id"])
+    body = {"task_ids": [t["id"] for t in tasks], "station": "PVC_DEBIT", "assigned_to": "alice", "expected_revision": batch.revision}
+    plan = lots.assignment_plan(db, order["id"], body, ADMIN)[0]
+    assert plan["free_task_ids"] == [t["id"] for t in tasks[1:]]
+    assert plan["preserved_task_ids"] == [tasks[0]["id"]]
+    assert db.get(models.Planning, tasks[1]["id"]).assigned_to is None
+    body["request_id"] = "assign-station-once"
+    result = lots.assign(db, order["id"], body, ADMIN); db.commit()
+    assert lots.assign(db, order["id"], body, ADMIN) == result; db.commit()
+    assert db.get(models.Planning, tasks[0]["id"]).assigned_to == "bob"
+    assert all(db.get(models.Planning, t["id"]).completed_quantity == 0 for t in tasks)
+    assert all(db.get(models.Planning, t["id"]).assigned_to == "alice" for t in tasks[1:])
+    assert all(op.assigned_to is None for op in db.query(models.Planning).filter(models.Planning.station=="PVC_SOUDURE"))
+    reject(db, lambda: lots.assignment_plan(db, order["id"], body, ADMIN))
+
+@pytest.mark.parametrize("kind", ["cross-station", "cross-order", "no-station-grant", "duplicate", "not-dispatcher"])
+def test_station_assignment_rejects_bad_scope_without_writes(db, kind):
+    order, tasks = lot_tasks(db, assignee=None)
+    body = {"task_ids":[tasks[0]["id"]], "station":"PVC_DEBIT", "assigned_to":"alice", "expected_revision":db.get(models.WorkshopBatch,order["id"]).revision}
+    who = ADMIN
+    if kind == "cross-station": body["task_ids"].append(order["positions"][0]["operations"][1]["id"])
+    if kind == "cross-order":
+        other = released(db,payload(source_id="b"*64,reference="FICTIF-SECOND")); body["task_ids"].append(other["positions"][0]["operations"][0]["id"])
+    if kind == "no-station-grant": body["assigned_to"]="alu"
+    if kind == "duplicate": body["task_ids"]*=2
+    if kind == "not-dispatcher": who=ALICE
+    reject(db,lambda:lots.assignment_plan(db,order["id"],body,who),403 if kind=="not-dispatcher" else 422)
+    assert all(db.get(models.Planning,t["id"]).assigned_to is None for t in tasks)
+
+def test_lot_single_start_one_clock_idempotent_reload_and_partial_rows(db, monkeypatch):
+    clock=[datetime(2026,12,11,12)]; monkeypatch.setattr(workshop,"utcnow",lambda:clock[0])
+    order,tasks=lot_tasks(db)
+    lot=lot_start(db,tasks)
+    assert lot_start(db,tasks)==lot
+    assert db.query(models.WorkshopSession).filter_by(ended_at=None).count()==1
+    assert all(db.get(models.Planning,t["id"]).status==models.PlanningStatus.IN_PROGRESS for t in tasks)
+    assert all(db.get(models.Planning,t["id"]).completed_quantity==0 for t in tasks)
+    clock[0]+=timedelta(seconds=60)
+    refreshed=workshop.list_tasks(db,ALICE)
+    assert all(t["active_lot"]["lot_id"]==lot["lot_id"] for t in refreshed)
+    assert sum(t["active_seconds"] for t in refreshed)==0  # time is shared, not fabricated per position
+    assert workshop.list_orders(db,ADMIN)[0]["active_seconds"]==60
+    assert workshop.list_orders(db,ADMIN)[0]["shared_lot_seconds"]==60
+    reject(db,lambda:action(db,tasks[1],"start","individual-in-lot"))
+    rows=[{"task_id":t["id"],"quantity":n%3,"scrap_quantity":0} for n,t in enumerate(tasks)]
+    result=lot_finish(db,lot,"report","report-once",rows=rows)
+    assert lot_finish(db,lot,"report","report-once",rows=rows)==result
+    assert result["shared_seconds"]==60
+    assert [db.get(models.Planning,t["id"]).completed_quantity for t in tasks]==[0,1,2,0]
+    assert db.query(models.WorkshopSession).filter_by(ended_at=None).count()==0
+    assert sum(log.duration_seconds for log in db.query(models.ProductionLog))==60
+    assert workshop.list_orders(db,ADMIN)[0]["active_seconds"]==60
+    assert all(t["active_lot"] is None for t in workshop.list_tasks(db,ALICE))
+    assert db.get(models.WorkshopBatch,order["id"]).status!="DONE"
+    assert db.query(models.WorkshopEvent).filter_by(action="complete").count()==2
+    assert all(db.get(models.Planning,t["id"]).assigned_to=="alice" for t in tasks)
+
+@pytest.mark.parametrize("bad", ["too-many","negative","foreign","duplicate","zero","malformed","missing","scrap-no-reason"])
+def test_lot_report_is_atomic_and_refuses_invalid_position_rows(db,bad):
+    order,tasks=lot_tasks(db);lot=lot_start(db,tasks)
+    rows=[{"task_id":t["id"],"quantity":1} for t in tasks]
+    if bad=="too-many": rows[-1]["quantity"]=3
+    if bad=="negative": rows[-1]["quantity"]=-1
+    if bad=="foreign": rows[-1]["task_id"]=999999
+    if bad=="duplicate": rows[-1]["task_id"]=tasks[0]["id"]
+    if bad=="zero":
+        for row in rows: row["quantity"]=0
+    if bad=="malformed": rows[-1]=1
+    if bad=="missing": rows.pop()
+    if bad=="scrap-no-reason": rows[-1]["scrap_quantity"]=1
+    reject(db,lambda:lot_finish(db,lot,"report","bad-result",rows=rows),409 if bad=="too-many" else 422)
+    assert all(db.get(models.Planning,t["id"]).completed_quantity==0 for t in tasks)
+    assert db.query(models.WorkshopSession).filter_by(ended_at=None).count()==1
+    assert db.query(models.WorkshopEvent).filter_by(action="complete").count()==0
+
+def test_lot_pause_then_block_one_position_preserves_other_positions(db):
+    _,tasks=lot_tasks(db);lot=lot_start(db,tasks)
+    lot_finish(db,lot,"pause","lot-pause",reason="Changement d’outil")
+    lot=lot_start(db,tasks,"lot-restart")
+    lot_finish(db,lot,"issue","lot-issue",task_id=tasks[1]["id"],reason="Pièce manquante")
+    assert [db.get(models.Planning,t["id"]).status for t in tasks]==[models.PlanningStatus.PAUSED,models.PlanningStatus.ISSUE,models.PlanningStatus.PAUSED,models.PlanningStatus.PAUSED]
+    assert db.query(models.WorkshopSession).filter_by(ended_at=None).count()==0
+    remaining=lot_start(db,[tasks[0],tasks[2],tasks[3]],"restart-unblocked")
+    assert len(remaining["task_ids"])==3
+    assert all(db.get(models.Planning,t["id"]).completed_quantity==0 for t in tasks)
+
+def test_lot_scrap_requires_review_and_advances_only_good_quantity(db):
+    _,tasks=lot_tasks(db);lot=lot_start(db,tasks)
+    rows=[{"task_id":t["id"],"quantity":1} for t in tasks]
+    rows[0].update(scrap_quantity=1,scrap_reason="Défaut fictif")
+    lot_finish(db,lot,"report","lot-scrap",rows=rows)
+    listed=workshop.list_tasks(db,ALICE)
+    target=next(t for t in listed if t["id"]==tasks[0]["id"])
+    assert target["scrap_quantity"]==1 and target["status"]=="ISSUE"
+    next_task=db.query(models.Planning).filter_by(order_id=target["position_id"],station="PVC_SOUDURE").one()
+    assert workshop.available_quantity(db,next_task)==1
+
+@pytest.mark.parametrize("kind", ["other-operator","blocked","not-ready","helpers","active-elsewhere","cross-station","duplicate","read-only"])
+def test_lot_start_enforces_existing_workshop_rules(db,kind):
+    order,tasks=lot_tasks(db)
+    who=ALICE;selected=tasks[:2]
+    if kind=="other-operator": who=BOB
+    if kind=="blocked": db.get(models.Planning,tasks[1]["id"]).status=models.PlanningStatus.ISSUE;db.commit()
+    if kind=="not-ready": selected=[order["positions"][0]["operations"][1]];assign(db,selected[0])
+    if kind=="helpers": assign(db,tasks[1],participant_usernames=["bob"])
+    if kind=="active-elsewhere": action(db,tasks[-1],"start","other-active")
+    if kind=="cross-station": selected.append(order["positions"][0]["operations"][1])
+    if kind=="duplicate": selected=[tasks[0],tasks[0]]
+    if kind=="read-only":
+        role=db.query(models.Role).filter_by(name="OPERATOR").one();role.permissions=[p for p in role.permissions if p.code!="planning:start"];db.commit()
+    reject(db,lambda:lot_start(db,selected,who=who),403 if kind in ["other-operator","read-only"] else 422 if kind in ["helpers","cross-station","duplicate"] else 409)
+    assert all(db.get(models.Planning,t["id"]).completed_quantity==0 for t in tasks)
+
+def test_chief_stops_whole_shared_clock_without_orphaned_positions(db):
+    _,tasks=lot_tasks(db);lot=lot_start(db,tasks)
+    result=workshop.stop_forgotten_timer(db,lot["anchor_task_id"],{"request_id":"chief-lot-stop","reason":"Vérification fictive"},ADMIN);db.commit()
+    assert all(db.get(models.Planning,t["id"]).status==models.PlanningStatus.PAUSED for t in tasks)
+    assert db.query(models.WorkshopSession).filter_by(ended_at=None).count()==0
+    assert all(db.get(models.Planning,t["id"]).completed_quantity==0 for t in tasks)
+
+
+def test_station_lots_http_strict_ids_and_committed_request_retry(db):
+    _, tasks = lot_tasks(db)
+    app = FastAPI(); app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: ALICE
+    client = TestClient(app)
+    assert client.post("/v2/workshop/task-lots/start",json={"request_id":"bad-http","task_ids":[True]}).status_code==422
+    body={"request_id":"http-start-lot","task_ids":[t["id"] for t in tasks]}
+    first=client.post("/v2/workshop/task-lots/start",json=body)
+    assert first.status_code==200
+    assert client.post("/v2/workshop/task-lots/start",json=body).json()==first.json()
+    lot=first.json()
+    report={"request_id":"http-lot-report","lot_id":lot["lot_id"],"rows":[{"task_id":t["id"],"quantity":1} for t in tasks]}
+    url="/v2/workshop/task-lots/"+str(lot["anchor_task_id"])+"/report"
+    result=client.post(url,json=report)
+    assert result.status_code==200
+    assert client.post(url,json=report).json()==result.json()
+    assert all(db.get(models.Planning,t["id"]).completed_quantity==1 for t in tasks)
+
+
+def test_lot_production_feeds_objectives_once_and_excludes_scrap(db,monkeypatch):
+    from backend.services import workshop_goals as goals
+    from datetime import date
+    now=datetime(2026,12,11,12)
+    monkeypatch.setattr(workshop,"utcnow",lambda:now);monkeypatch.setattr(goals,"utcnow",lambda:now)
+    order,tasks=lot_tasks(db)
+    goals.create(db,{"request_id":"lot-goal-test","label":"Objectif synthétique du lot","operator":"alice","station":"PVC_DEBIT","position_ids":[p["id"] for p in order["positions"]],"target_quantity":8,"starts_on":date(2026,12,11),"period":"day"},ADMIN);db.commit()
+    lot=lot_start(db,tasks)
+    rows=[{"task_id":task["id"],"quantity":1} for task in tasks];rows[0].update(scrap_quantity=1,scrap_reason="Défaut fictif")
+    lot_finish(db,lot,"report","goal-report-once",rows=rows);lot_finish(db,lot,"report","goal-report-once",rows=rows)
+    result=goals.list_goals(db,ALICE)[0]
+    assert result["completed_quantity"]==4 and result["percent"]==50
