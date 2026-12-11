@@ -91,6 +91,7 @@ for (const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,8
   const box=await main.boundingBox();expect(box.x).toBe(0);expect(box.width).toBe(width);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const end=await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).boundingBox();expect(end.height).toBeGreaterThanOrEqual(64);
+  await page.locator('.operator-options>summary').click();const options=await page.locator('.operator-options .operator-sync').boundingBox();expect(options.x).toBeGreaterThanOrEqual(0);expect(options.x+options.width).toBeLessThanOrEqual(width);await expect(page.getByRole('button',{name:'Actualiser',exact:true})).toBeVisible();await page.locator('.operator-options>summary').click();
   if(width>=768) { const b=await resume.boundingBox();expect(b.y+b.height).toBeLessThan(height); }
   if(width===1080) { expect((await detail.boundingBox()).width).toBeGreaterThan(width-100); }
   await page.screenshot({path:info.outputPath(`operator-fluid-${width}x${height}-synthetic.png`),fullPage:true});

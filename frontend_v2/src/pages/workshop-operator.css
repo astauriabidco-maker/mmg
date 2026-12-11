@@ -85,3 +85,5 @@ html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]
 @media(max-width:520px){html[data-mmg-theme] #root .operator-workstation .operator-page-header{display:flex;flex-direction:column;align-items:stretch}html[data-mmg-theme] #root .operator-workstation .operator-session-controls{width:100%;flex:auto}}
 
 @media (min-width:900px) and (max-width:1100px){html[data-mmg-theme] #root .operator-workstation .operator-page-header{grid-template-columns:minmax(0,1fr) auto minmax(220px,280px)}html[data-mmg-theme] #root .operator-workstation .operator-workstation-tools{grid-column:2;grid-row:1}html[data-mmg-theme] #root .operator-workstation .operator-session-controls{grid-column:3;grid-row:1}}
+
+@media(max-width:850px){html[data-mmg-theme] #root .operator-workstation .operator-workstation-tools{position:relative}html[data-mmg-theme] #root .operator-workstation .operator-options{position:static}html[data-mmg-theme] #root .operator-workstation .operator-options .operator-sync{left:0;right:auto;top:calc(100% + 8px)}}
