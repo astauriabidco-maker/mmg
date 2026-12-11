@@ -57,7 +57,7 @@ export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSave
  const valid=reportRows.some(r=>r.quantity+r.scrap_quantity>0)&&reportRows.every(r=>Number.isInteger(r.quantity)&&r.quantity>=0&&Number.isInteger(r.scrap_quantity)&&r.scrap_quantity>=0&&r.quantity+r.scrap_quantity<=Number(members.find(t=>t.id===r.task_id).available_quantity)&&(!r.scrap_quantity||r.scrap_reason.trim()));
  if(!context||(group.length<2&&!lot&&!uncertain))return null;
  const locked=disabled||busy||Boolean(uncertain)||!navigator.onLine;
- return <section className="workshop-operator-lot" aria-label="Lot de chantier au poste">
+ return <section className="workshop-operator-lot" data-active-lot={lot ? "true" : undefined} aria-label="Lot de chantier au poste">
   <header><div><h2>{context.order_reference} · {context.station_name||context.station}</h2><p>{members.length} position(s) au même poste · un démarrage pour le lot</p></div>
    {lot&&<strong role="status">Lot en cours · {user.display_name||user.username}</strong>}
   </header>
@@ -65,8 +65,8 @@ export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSave
   {!lot&&history.length>0&&<p>Temps enregistré des lots : <strong>{displayTime(history.reduce((total,entry)=>total+Number(entry.seconds||0),0))}</strong> · temps commun aux positions.</p>}
   {!lot&&<p>Choisissez les positions prêtes. Les positions bloquées ou en attente du poste amont ne démarreront pas.</p>}
   <div className="workshop-lot-table"><table><caption className="sr-only">Avancement par position du lot</caption><thead><tr>{!lot&&<th>Choix</th>}<th>Position</th><th>Faites</th><th>Restantes</th><th>Disponible</th><th>État</th><th>Fiche</th></tr></thead><tbody>
-   {members.map(t=><tr key={t.id}>{!lot&&<td><label className="workshop-lot-pick"><input type="checkbox" aria-label={'Inclure la position '+t.position_reference} checked={picked.includes(t.id)} disabled={locked||!ready(t)} onChange={e=>setPicked(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/></label></td>}
-    <th scope="row">{t.position_reference}</th><td>{t.completed_quantity}</td><td>{Math.max(0,t.quantity-t.completed_quantity)}</td><td>{t.available_quantity}</td><td>{t.active_lot?'Dans le lot en cours':t.status==='ISSUE'?'Bloquée':t.status==='DONE'?'Terminée':(t.participant_usernames||[]).length?'Parcours collectif':ready(t)?'Prête':'En attente amont'}</td><td><Button type="button" variant="secondary" disabled={busy} onClick={()=>onSelect(t.id)}>Consulter {t.position_reference}</Button></td></tr>)}
+   {members.map(t=><tr key={t.id}>{!lot&&<td data-label="Choix"><label className="workshop-lot-pick"><input type="checkbox" aria-label={'Inclure la position '+t.position_reference} checked={picked.includes(t.id)} disabled={locked||!ready(t)} onChange={e=>setPicked(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/></label></td>}
+    <th scope="row" data-label="Position">{t.position_reference}</th><td data-label="Faites">{t.completed_quantity}</td><td data-label="Restantes">{Math.max(0,t.quantity-t.completed_quantity)}</td><td data-label="Disponible">{t.available_quantity}</td><td data-label="État">{t.active_lot?'Dans le lot en cours':t.status==='ISSUE'?'Bloquée':t.status==='DONE'?'Terminée':(t.participant_usernames||[]).length?'Parcours collectif':ready(t)?'Prête':'En attente amont'}</td><td data-label="Fiche"><Button type="button" variant="secondary" disabled={busy} onClick={()=>onSelect(t.id)}>Consulter {t.position_reference}</Button></td></tr>)}
   </tbody></table></div>
   {!lot&&<Button type="button" disabled={locked||!picked.length||!can('planning:start')||tasks.some(t=>t.active_operator===user.username)} onClick={()=>send('start',{task_ids:picked})}>Démarrer le lot ({picked.length} positions)</Button>}
   {lot&&!mode&&<div className="workshop-lot-controls">

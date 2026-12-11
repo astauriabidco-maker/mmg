@@ -195,3 +195,38 @@ html[data-mmg-theme] #root .operator-fullboard .operator-action-dialog-header{di
 
 /* Align the three columns on one content baseline, without stretching to the viewport. */
 @media(min-width:1400px){html[data-mmg-theme] #root .operator-fullboard .mmg-execution-zone{flex:0 0 auto;align-items:safe end}html[data-mmg-theme] #root .operator-fullboard .operator-goals-slot{align-self:safe end;gap:8px}html[data-mmg-theme] #root .operator-fullboard .operator-goal-period{margin:8px 0}html[data-mmg-theme] #root .operator-fullboard .mmg-production-goal{padding:6px 0}}
+
+/* Keep the lot overview beside its explanation, rather than above the workstation. */
+@media(min-width:1400px){
+html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot{display:grid;grid-template-columns:minmax(320px,.9fr) minmax(0,3fr);gap:4px 16px;padding:8px 12px;margin:8px 0;font-size:13px}
+html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot>header{grid-column:1;grid-row:1;gap:4px}
+html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot h2{font-size:18px;margin:0}
+html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot p{font-size:13px;line-height:1.35;margin:4px 0}
+html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot>p{grid-column:1}
+html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot>button,html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot>.workshop-lot-controls{grid-column:1;align-self:end}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table{grid-column:2;grid-row:1 / span 4;align-self:center;overflow:visible;margin:0}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table :is(table,tbody){display:block;width:100%}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:8px}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table tr{display:grid;grid-template-columns:48px repeat(3,minmax(32px,1fr)) minmax(92px,.8fr);grid-template-areas:"pick position position position action" "pick good remaining available action" "pick state state state action";gap:4px 6px;padding:8px;border:1px solid var(--line);border-radius:8px;align-items:center}
+html[data-mmg-theme] #root .operator-fullboard [data-active-lot] .workshop-lot-table tr{grid-template-columns:repeat(3,minmax(32px,1fr)) minmax(92px,.8fr);grid-template-areas:"position position position action" "good remaining available action" "state state state action"}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table :is(th,td){padding:0;border:0;font-size:14px;min-width:0}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table [data-label="Choix"]{grid-area:pick}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table [data-label="Position"]{grid-area:position;font-weight:700;overflow-wrap:anywhere}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table [data-label="Faites"]{grid-area:good}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table [data-label="Restantes"]{grid-area:remaining}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table [data-label="Disponible"]{grid-area:available}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table [data-label="État"]{grid-area:state}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table [data-label="Fiche"]{grid-area:action}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table :is([data-label="Faites"],[data-label="Restantes"],[data-label="Disponible"])::before{content:attr(data-label);display:block;font-size:11px;color:var(--muted)}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-table [data-label="Position"]::before{content:"Position ";font-weight:400}
+html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot button{font-size:14px;min-height:56px;padding:8px;overflow-wrap:anywhere}
+html[data-mmg-theme] #root .operator-fullboard .workshop-lot-form,html[data-mmg-theme] #root .operator-fullboard .workshop-operator-lot>[role=alert]{grid-column:1/-1}
+}
+
+@media(min-width:1400px) and (max-height:1100px){
+html[data-mmg-theme] #root .operator-fullboard:has(.workshop-operator-lot) .workshop-operator-lot{margin:4px 0}
+html[data-mmg-theme] #root .operator-fullboard:has(.workshop-operator-lot) .operator-time-followup{margin-top:8px;padding-top:8px}
+html[data-mmg-theme] #root .operator-fullboard:has(.workshop-operator-lot) .operator-operation-progress{margin-bottom:8px}
+html[data-mmg-theme] #root .operator-fullboard:has(.workshop-operator-lot) .operator-production-summary{margin-bottom:8px}
+}
