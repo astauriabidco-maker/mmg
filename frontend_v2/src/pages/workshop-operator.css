@@ -192,3 +192,6 @@ html[data-mmg-theme] #root:has(.operator-fullboard) button[aria-label="Ouvrir Ay
 html[data-mmg-theme] #root .operator-fullboard .operator-support-grid{margin:0}html[data-mmg-theme] #root .operator-fullboard .operator-guidance{display:block}html[data-mmg-theme] #root .operator-fullboard .operator-followup{margin:6px 0}html[data-mmg-theme] #root .operator-fullboard .operator-goals-slot{gap:10px}
 
 html[data-mmg-theme] #root .operator-fullboard .operator-action-dialog-header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}html[data-mmg-theme] #root .operator-fullboard .operator-action-dialog-header h2{font-size:22px;font-weight:700}html[data-mmg-theme] #root .operator-fullboard .operator-action-dialog-header button{min-height:64px!important}
+
+/* Keep the supporting column at the bottom of the desktop work area. */
+@media(min-width:1400px){html[data-mmg-theme] #root .operator-fullboard .operator-goals-slot{align-self:safe end;gap:8px}html[data-mmg-theme] #root .operator-fullboard .operator-goal-period{margin:8px 0}html[data-mmg-theme] #root .operator-fullboard .mmg-production-goal{padding:6px 0}}
