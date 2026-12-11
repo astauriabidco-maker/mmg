@@ -965,6 +965,37 @@ def execute_task(db, task_id, action, payload, current_user):
     return response
 
 
+def block_task(db, task_id, payload, current_user):
+    """Chief holds an idle operation; never stops clocks or declares production."""
+    user = actor(db, current_user)
+    require(db, user, "planning:unblock", "PROD_EDIT")
+    task, batch = locked_task(db, task_id)
+    request_id, reason = payload.get("request_id"), payload.get("reason")
+    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
+        fail("request_id requis (1 à 128 caractères)", 422)
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 4000:
+        fail("Motif de blocage requis (4000 caractères maximum)", 422)
+    fingerprint = digest({"action": "block", "task_id": task_id, "user_id": user.id, "payload": payload})
+    existing = db.query(m.WorkshopEvent).filter_by(request_id=request_id).first()
+    if existing:
+        if existing.payload_hash != fingerprint:
+            fail("request_id déjà utilisé pour une autre action")
+        return existing.response
+    if (value(task.status) not in ("PENDING", "PAUSED") or
+            db.query(m.WorkshopSession).filter_by(task_id=task.id, ended_at=None).first() or
+            db.query(m.WorkshopMachineCycle).filter_by(task_id=task.id, ended_at=None).first()):
+        fail("Seule une opération à démarrer ou en pause, sans travail ni cycle actif, peut être bloquée ici. Faites d’abord mettre la tâche en pause ou signaler le blocage par l’opérateur.")
+    touch(db, batch, username=user.username)
+    task.status = m.PlanningStatus.ISSUE
+    task.issue_notes = reason.strip()
+    db.flush()
+    response = serialize_task(db, task)
+    db.add(m.WorkshopEvent(request_id=request_id, task_id=task.id, user_id=user.id,
+        action="block", payload_hash=fingerprint, response=response))
+    db.flush()
+    return response
+
+
 def unblock_task(db, task_id, payload, current_user):
     user = actor(db, current_user)
     require(db, user, "planning:unblock", "PROD_EDIT")

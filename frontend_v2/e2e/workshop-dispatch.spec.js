@@ -150,6 +150,12 @@ async function mockWorkshop(page, options = {}) {
             Object.assign(operation, { status: 'PAUSED', timer_monitors: [], timer_review: { by: 'chef-synthetique', at: new Date().toISOString(), reason: body.reason } });
             return json(operation);
         }
+        if (path === '/v2/workshop/tasks/921/block' && request.method() === 'POST') {
+            const body=request.postDataJSON();state.writes.push({path,body});
+            if(state.blockFailure)return json({detail:'Confirmation temporairement indisponible'},503);
+            const task=state.orders[0].positions[0].operations[0];task.status='ISSUE';task.issue_notes=body.reason;
+            return json(task);
+        }
         if (path === '/v2/workshop/tasks/921/unblock' && request.method() === 'POST') {
             const body = request.postDataJSON(); state.writes.push({ path, body });
             if (state.unblockStatus) return json({ detail: 'Levée du blocage refusée' }, state.unblockStatus);
@@ -1081,4 +1087,25 @@ for(const size of [{width:768,height:1024},{width:1024,height:768},{width:844,he
  await goals.getByRole('button',{name:'En cours et à venir',exact:true}).click();await goals.locator('summary').click();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();expect(state.writes).toEqual([]);
  await page.screenshot({path:testInfo.outputPath('options-tablet-landscape-'+size.width+'.png'),fullPage:false});
+});
+
+
+for(const width of [1920,768])test(`blocage chef : motif, confirmation et état partagé à ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:width===768?1024:1080});const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions});
+ const section=await openCoordinationPosition(page);await section.locator('summary').filter({hasText:'Débit'}).click();
+ await section.getByRole('button',{name:'Bloquer l’opération',exact:true}).click();const form=section.getByRole('form',{name:'Blocage chef Débit',exact:true});
+ await expect(form.getByRole('button',{name:'Confirmer le blocage',exact:true})).toBeDisabled();
+ await form.getByLabel('Motif du blocage',{exact:true}).fill('Contrôle qualité entièrement fictif');
+ await form.getByRole('button',{name:'Confirmer le blocage',exact:true}).click();
+ await expect(section.getByText('Contrôle qualité entièrement fictif',{exact:true})).toBeVisible();await expect(section.getByRole('button',{name:'Lever le blocage',exact:true})).toBeVisible();
+ expect(state.writes).toHaveLength(1);expect(state.writes[0].path).toBe('/v2/workshop/tasks/921/block');expect(state.orders[0].positions[0].operations[0].completed_quantity).toBe(3);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+test('blocage chef : réponse incertaine garde le même identifiant et le motif',async({page})=>{
+ const state=await mockWorkshop(page,{coordination:true,permissions:chiefPermissions,blockFailure:true});const section=await openCoordinationPosition(page);await section.locator('summary').filter({hasText:'Débit'}).click();
+ await section.getByRole('button',{name:'Bloquer l’opération',exact:true}).click();const form=section.getByRole('form',{name:'Blocage chef Débit'});await form.getByLabel('Motif du blocage').fill('Test fictif de réponse perdue');await form.getByRole('button',{name:'Confirmer le blocage',exact:true}).click();
+ await expect(form.getByRole('button',{name:'Réessayer le blocage',exact:true})).toBeVisible();await expect(form.getByLabel('Motif du blocage')).toBeDisabled();state.blockFailure=false;await form.getByRole('button',{name:'Réessayer le blocage',exact:true}).click();await expect(section.getByRole('button',{name:'Lever le blocage',exact:true})).toBeVisible();expect(state.writes[0].body).toEqual(state.writes[1].body);
+});
+test('blocage chef : lecture seule sans action de blocage',async({page})=>{
+ await mockWorkshop(page,{coordination:true,permissions:['PROD_VIEW']});const section=await openCoordinationPosition(page);await section.locator('summary').filter({hasText:'Débit'}).click();await expect(section.getByRole('button',{name:'Bloquer l’opération',exact:true})).toHaveCount(0);
 });

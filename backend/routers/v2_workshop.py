@@ -471,6 +471,12 @@ async def issue(task_id: int, payload: ReasonAction, db: Session = Depends(get_d
     return await mutate(db, lambda: service.execute_task(db, task_id, "issue", payload.model_dump(), current_user))
 
 
+@router.post("/tasks/{task_id}/block")
+async def block(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
+                current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.block_task(db, task_id, payload.model_dump(), current_user))
+
+
 @router.post("/tasks/{task_id}/unblock")
 async def unblock(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
                   current_user: dict = Depends(view)):

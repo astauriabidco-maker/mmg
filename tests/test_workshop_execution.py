@@ -1500,3 +1500,63 @@ def test_order_assignment_preserves_team_and_participants(db):
     assert first.id in result['preserved_task_ids'] and second.id in result['preserved_task_ids']
     assert first.team=='EQUIPE-A' and first.assigned_to is None
     assert second.assigned_to=='bob' and [member.user_id for member in second.workshop_members]==[alice.id]
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_chief_block_roundtrip_shared_state_counts_audit_and_replay(db, paused):
+    order = released(db); task = order["positions"][0]["operations"][0]; assign(db, task)
+    if paused:
+        action(db, task, "start", "before-block-start")
+        action(db, task, "pause", "before-block-pause", reason="Réglage fictif")
+    before = workshop.serialize_task(db, db.get(models.Planning, task["id"]))
+    body = {"request_id": "chief-block", "reason": " Contrôle fictif requis "}
+    result = workshop.block_task(db, task["id"], body, ADMIN); db.commit()
+    assert result["status"] == "ISSUE" and result["issue_notes"] == "Contrôle fictif requis"
+    assert workshop.block_task(db, task["id"], body, ADMIN) == result
+    db.commit()
+    assert db.query(models.WorkshopEvent).filter_by(action="block").count() == 1
+    assert workshop.list_tasks(db, ALICE)[0]["status"] == "ISSUE"
+    assert workshop.get_workshop_order(db, order["id"], ADMIN)["positions"][0]["operations"][0]["issue_notes"] == result["issue_notes"]
+    for key in ["completed_quantity", "quantity", "assigned_to", "active_seconds", "machine_seconds"]:
+        assert result[key] == before[key]
+    reject(db, lambda: action(db, task, "start", "blocked-cannot-start"))
+    reject(db, lambda: workshop.block_task(db, task["id"], {**body,"reason":"Autre motif"}, ADMIN))
+    lifted = workshop.unblock_task(db, task["id"], {"request_id":"chief-lift", "reason":"Contrôle fictif terminé"}, ADMIN); db.commit()
+    assert lifted["status"] == "PAUSED" and lifted["active_operator"] is None
+    assert "Contrôle fictif requis" in lifted["issue_notes"]
+
+
+def test_chief_block_requires_supervision_and_a_reason(db):
+    task = released(db)["positions"][0]["operations"][0]; assign(db, task)
+    body = {"request_id":"hold", "reason":"Test"}
+    reject(db, lambda: workshop.block_task(db, task["id"], body, ALICE), 403)
+    for invalid in ["", " ", "x"*4001]:
+        reject(db, lambda: workshop.block_task(db, task["id"], {**body,"reason":invalid}, ADMIN), 422)
+    assert workshop.list_tasks(db, ALICE)[0]["status"] == "PENDING"
+
+
+@pytest.mark.parametrize("state", ["human", "machine", "done"])
+def test_chief_block_never_changes_active_work_or_completed_work(db, state):
+    task = released(db)["positions"][0]["operations"][0];assign(db, task, autonomous_allowed=True)
+    action(db, task, "start", "start-before-hold")
+    if state == "machine": action(db, task, "machine-start", "machine-before-hold", machine_name="Machine fictive")
+    if state == "done": action(db, task, "complete", "done-before-hold", quantity=3)
+    before = workshop.serialize_task(db, db.get(models.Planning, task["id"]))
+    reject(db, lambda: workshop.block_task(db, task["id"], {"request_id":"hold-active", "reason":"Test"}, ADMIN))
+    after = workshop.serialize_task(db, db.get(models.Planning, task["id"]))
+    assert after["status"] == before["status"] and after["completed_quantity"] == before["completed_quantity"]
+    assert after["active_operator"] == before["active_operator"] and after["machine_running"] == before["machine_running"]
+
+
+def test_chief_block_endpoint_is_shared_with_operator_tasks(db):
+    task = released(db)["positions"][0]["operations"][0];assign(db, task)
+    app=FastAPI();app.include_router(router);identity=[ADMIN]
+    app.dependency_overrides[get_db]=lambda:db;app.dependency_overrides[get_current_user]=lambda:identity[0]
+    with TestClient(app) as client:
+        path=f"/v2/workshop/tasks/{task['id']}/block";body={"request_id":"http-block", "reason":"Blocage API fictif"}
+        assert client.post(path,json={"request_id":"no-reason"}).status_code==422
+        assert client.post(path,json=body).status_code==200
+        identity[0]=ALICE
+        rows=client.get('/v2/workshop/tasks').json()
+        assert next(row for row in rows if row['id']==task['id'])['issue_notes']=='Blocage API fictif'
+        assert client.post(path,json={**body,"request_id":"operator-hold"}).status_code==403

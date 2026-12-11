@@ -87,6 +87,45 @@ function AssignmentForm({ operation, resources, disabled, onSaved, currentUserna
     </form>;
 }
 
+function BlockForm({ operation, canBlock, onSaved, onDirtyChange }) {
+    const [open, setOpen] = useState(false);
+    const [reason, setReason] = useState('');
+    const [uncertain, setUncertain] = useState(false);
+    const request = useRef(null);
+    const lock = useRef(false);
+    const eligible = ['PENDING', 'PAUSED'].includes(operation.status) && !operation.machine_running && !operation.active_operator;
+    const mutation = useMutation({
+        mutationFn: payload => api.post(`/v2/workshop/tasks/${encodeURIComponent(operation.id)}/block`, payload),
+        onSuccess: async () => { request.current = null; setUncertain(false); setOpen(false); setReason(''); await onSaved(); },
+        onError: error => {
+            const status = error.response?.status;
+            const definitive = status >= 400 && status < 500 && ![408, 429].includes(status);
+            setUncertain(!definitive);
+            if (definitive) request.current = null;
+        },
+        onSettled: () => { lock.current = false; },
+    });
+    useEffect(() => { onDirtyChange?.(Boolean(open && reason), mutation.isPending || uncertain); }, [open, reason, mutation.isPending, uncertain, onDirtyChange]);
+    const submit = event => {
+        event.preventDefault();
+        if (!canBlock || (!eligible && !uncertain) || !reason.trim() || lock.current || mutation.isPending) return;
+        if (!request.current) request.current = { reason: reason.trim(), request_id: crypto.randomUUID() };
+        lock.current = true;
+        mutation.mutate(request.current);
+    };
+    if (!canBlock || (!eligible && !open)) return null;
+    return <div className="mt-3 space-y-3">
+        {!open && <Button variant="secondary" type="button" onClick={() => { mutation.reset(); setOpen(true); }}>Bloquer l’opération</Button>}
+        {open && <form aria-label={`Blocage chef ${operation.station_name || operation.station}`} className="space-y-3 rounded-lg border border-red-200 bg-red-50 p-3" onSubmit={submit}>
+            <p className="text-sm text-red-950">Le blocage empêche le démarrage ou la reprise côté opérateur. Les quantités, affectations et temps enregistrés sont conservés. Une levée motivée par le chef sera nécessaire.</p>
+            <FormField controlId={`dispatch-block-reason-${operation.id}`} label="Motif du blocage"><textarea className={inputClass} required maxLength={4000} rows={3} value={reason} disabled={mutation.isPending || uncertain} onChange={event => { setReason(event.target.value); request.current = null; mutation.reset(); }} /></FormField>
+            <ErrorMessage error={mutation.error} showConflictDetail />
+            {uncertain && <p role="alert">Confirmation non reçue. Réessayez le même blocage avant de quitter cet écran.</p>}
+            <div className="flex flex-wrap gap-2"><Button variant="primary" type="submit" disabled={!reason.trim() || mutation.isPending || (!eligible && !uncertain)}>{mutation.isPending ? 'Blocage en cours…' : uncertain ? 'Réessayer le blocage' : 'Confirmer le blocage'}</Button><Button variant="secondary" type="button" disabled={mutation.isPending || uncertain} onClick={() => { setOpen(false); setReason(''); request.current = null; }}>Annuler</Button></div>
+        </form>}
+    </div>;
+}
+
 function UnblockForm({ operation, canUnblock, onSaved, onDirtyChange }) {
     const [open, setOpen] = useState(false);
     const [reason, setReason] = useState('');
@@ -355,7 +394,7 @@ export default function WorkshopDispatchPage() {
                     <div className="p-4">{(position.operations || []).map(operation=><details key={operation.id} open={['ISSUE','BLOCKED'].includes(operation.status)||undefined} className="mmg-coordination-operation"><summary>{stationLabel(operation)} · {relayStatus(operation)}<span>{relayOwner(operation) || 'Sans opérateur'} · {operation.completed_quantity || 0} / {operation.quantity ?? position.quantity} réalisées · {Math.max(0,(operation.quantity ?? position.quantity)-(operation.completed_quantity || 0))} restantes</span></summary>
                         <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user,'PROD_EDIT')} canAssign={canAssign} onDirtyChange={(dirty,busy)=>trackDirty('timer-'+operation.id,dirty,busy)} onSaved={saved} />
                         <AssignmentForm operation={operation} resources={resourcesQuery.data} currentUsername={user?.username} onDirtyChange={(dirty,busy)=>trackDirty('assignment-'+operation.id,dirty,busy)} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT','CANCELLED','COMPLETED','DONE'].includes(order.status) || ['IN_PROGRESS','COMPLETED','DONE','CANCELLED'].includes(operation.status)} onSaved={saved} />
-                        <UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDirty('unblock-'+operation.id,dirty,busy)} onSaved={saved} />
+                        <BlockForm operation={operation} canBlock={canUnblock} onDirtyChange={(dirty,busy)=>trackDirty('block-'+operation.id,dirty,busy)} onSaved={saved} /><UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDirty('unblock-'+operation.id,dirty,busy)} onSaved={saved} />
                         {operation.issue_notes && <p className="whitespace-pre-wrap break-words text-sm text-red-800">Incident / historique : {operation.issue_notes}</p>}
                     </details>)}</div>
                 </WorkshopPositionCard></details>)}</div>;
@@ -381,7 +420,7 @@ export default function WorkshopDispatchPage() {
                     renderOperation={operation => <>
                     <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user, 'PROD_EDIT')} canAssign={canAssign} onDirtyChange={(dirty,busy)=>trackDetail('timer-'+operation.id,dirty,busy)} onSaved={refresh} />
                     <AssignmentForm operation={operation} resources={resourcesQuery.data} currentUsername={user?.username} onDirtyChange={(dirty,busy)=>trackDetail('assignment-'+operation.id,dirty,busy)} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
-                    <UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDetail('unblock-'+operation.id,dirty,busy)} onSaved={refresh} />
+                    <BlockForm operation={operation} canBlock={canUnblock} onDirtyChange={(dirty,busy)=>trackDetail('block-'+operation.id,dirty,busy)} onSaved={refresh} /><UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDetail('unblock-'+operation.id,dirty,busy)} onSaved={refresh} />
                 </>}>
                     {!bureauMode && order.status !== 'DRAFT' && (position.operations?.length ?? 0) > 1 && <details className="mmg-detail-relays"><summary>Relais entre postes</summary><section aria-label="Relais entre postes" className="space-y-2 border-t border-slate-100 p-5 text-sm">
                         <ol className="space-y-2">{position.operations.map((task, index) => <li key={task.id} className="rounded-lg bg-slate-50 p-2">
