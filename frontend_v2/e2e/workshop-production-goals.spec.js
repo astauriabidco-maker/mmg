@@ -67,12 +67,12 @@ for (const width of [1440, 390]) test(`objectifs bureau, chef et opérateur · $
     await page.evaluate(() => localStorage.setItem('recipeRole', 'OPERATOR'));
     await page.goto('/workshop/tasks');
     await expect(goals.getByRole('progressbar')).toHaveAttribute('value', '1');
-    await expect(goals.getByRole('paragraph').filter({ hasText: /^25 %$/ })).toBeVisible();
+    await expect(goals).toContainText('1 / 4 · 25 %');
     await expect(goals.getByRole('button', { name: 'Archiver', exact: true })).toHaveCount(0);
     await page.getByRole('button',{name:/^Mes fiches/}).click();
     const task = page.getByRole('button', { name: /AT-FICTIF \/ PORTE-1/ });
     await expect(task).toHaveClass(/border-red-400/);
-    await expect(task).toHaveCSS('background-color', 'rgb(163, 45, 53)');
+    await expect(task).toHaveCSS('background-color', 'rgb(161, 46, 56)');
     await expect(task.getByText(/Risque de retard/)).toBeVisible();
     await page.screenshot({ path: `${(process.env.BUILD_PROOFS_DIR || test.info().outputDir)}/goals-progress-${width}.png`, fullPage: true });
     state.goals[0] = { ...state.goals[0], completed_quantity: 4, remaining_quantity: 0, percent: 100, state: 'complete' };
@@ -81,7 +81,7 @@ for (const width of [1440, 390]) test(`objectifs bureau, chef et opérateur · $
     await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
     await toggleOptions(page);
     await expect(goals.getByRole('progressbar')).toHaveAttribute('value', '4', { timeout: 20000 });
-    await expect(goals.getByText('Objectif atteint', { exact: true })).toBeVisible();
+    await expect(goals.getByText(/Objectif atteint ·/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
     await page.getByRole('button',{name:/^Mes fiches/}).click();
     await page.emulateMedia({ reducedMotion: 'reduce' });

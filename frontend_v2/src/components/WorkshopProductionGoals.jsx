@@ -12,9 +12,10 @@ const displayDate = value => value.split('-').reverse().join('/');
 const control = 'block w-full min-h-11 rounded-lg border border-slate-300 bg-white p-2';
 const errorText = error => typeof error?.response?.data?.detail === 'string' ? error.response.data.detail : 'Enregistrement non confirmé. Réessayez.';
 
-export default function WorkshopProductionGoals({ bureau = false, orders = [], compact = false, workstation = false }) {
+export default function WorkshopProductionGoals({ bureau = false, orders = [], compact = false, workstation = false, operatorSummary = false }) {
     const { user } = useAuth();
     const client = useQueryClient();
+    const goalDialog = useRef(null);
     const [open, setOpen] = useState(false);
     const [view, setView] = useState('current');
     const [notice, setNotice] = useState('');
@@ -47,7 +48,7 @@ export default function WorkshopProductionGoals({ bureau = false, orders = [], c
             <div className="mmg-goals-empty-content">{periodControls}{notice&&<p role="status">{notice}</p>}<p>{view==='history'?'Aucun objectif dans l’historique.':'Aucun objectif défini au bureau pour cette période.'}</p></div>
         </details>
     </section>;
-    return <section aria-label="Objectifs de production" data-operator-empty={!bureau && !query.isPending && !query.isError && !visible.length ? "true" : undefined} className="mmg-production-goals space-y-4 rounded-xl border border-slate-300 bg-white p-4 md:p-5">
+    const fullGoals = <section aria-label="Objectifs de production" data-operator-empty={!bureau && !query.isPending && !query.isError && !visible.length ? "true" : undefined} className="mmg-production-goals space-y-4 rounded-xl border border-slate-300 bg-white p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="flex items-center gap-2 text-xl font-bold"><Target size={22} />{bureau ? 'Objectifs définis au bureau' : 'Objectifs de production'}</h2>
                 <p className="mt-1 text-sm text-slate-600">Pièces bonnes déclarées au poste · Tous types d’ouvrages · Rebuts exclus</p></div>
@@ -75,6 +76,9 @@ export default function WorkshopProductionGoals({ bureau = false, orders = [], c
             </article>;
         })}</div>
     </section>;
+    if (!operatorSummary) return fullGoals;
+    const currentGoal=rows.find(goal=>!goal.archived && goal.starts_on<=today && goal.ends_on>=today) || rows.find(goal=>!goal.archived && goal.starts_on>today);
+    return <><section aria-label="Objectifs de production" className="operator-goal-summary"><div><h3><Target size={20} aria-hidden="true"/>Objectifs de production</h3><p>{query.isPending?'Chargement des objectifs…':query.isError?'Objectifs indisponibles · réessayez dans le détail':currentGoal?`${currentGoal.state==='complete'?'Objectif atteint · ':currentGoal.starts_on>today?'À venir · ':''}${currentGoal.label}`:'Aucun objectif défini au bureau pour cette période.'}</p></div>{currentGoal && <strong>{currentGoal.completed_quantity} / {currentGoal.target_quantity} · {currentGoal.percent} %</strong>}<Button variant="secondary" onClick={()=>goalDialog.current?.showModal()}>Voir les objectifs</Button>{currentGoal && <progress aria-label={currentGoal.label} value={Math.min(currentGoal.completed_quantity,currentGoal.target_quantity)} max={currentGoal.target_quantity}/>}</section><dialog ref={goalDialog} className="operator-goals-dialog" aria-label="Détail des objectifs"><Button onClick={()=>goalDialog.current?.close()}>Fermer les objectifs</Button>{fullGoals}</dialog></>;
 }
 
 

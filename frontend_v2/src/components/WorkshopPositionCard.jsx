@@ -33,7 +33,7 @@ function OperationDisclosure({operation,position,compact,children}) {
     </details>;
 }
 
-export default function WorkshopPositionCard({ position, order, day, children, renderOperation, beforeOperations, showOperations = true, prominent = false, compactOperations = false }) {
+export default function WorkshopPositionCard({ position, order, day, children, renderOperation, beforeOperations, showOperations = true, prominent = false, compactOperations = false, visualOnly = false }) {
     const dialog = useRef(null);
     const titleId = useId();
     const [zoom, setZoom] = useState(1);
@@ -65,13 +65,13 @@ export default function WorkshopPositionCard({ position, order, day, children, r
     }, [source, retry]);
     const current = visual.source === source ? visual : {};
     return (
-        <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white" aria-label={`Position ${position.reference || position.id}`}>
+        <article className={`overflow-hidden rounded-2xl border border-slate-200 bg-white ${visualOnly ? 'operator-position-visual' : ''}`} aria-label={`Position ${position.reference || position.id}`}>
             <div className={prominent ? "grid gap-5 p-5 xl:grid-cols-[minmax(300px,1.5fr)_1fr]" : "grid gap-5 p-5 sm:grid-cols-[180px_1fr]"}>
                 <div className="flex min-h-32 items-center justify-center rounded-xl bg-slate-50 p-2 text-center text-sm text-slate-500">
                     {!source ? 'Aucun plan approuvé pour l’atelier' : current.failed ? <div>Visuel indisponible<button type="button" className="block w-full underline" onClick={() => setRetry(v => v + 1)}>Réessayer le visuel</button></div> : current.url ?
                         <div><img className={prominent ? "max-h-[52vh] min-h-56 w-full object-contain" : "max-h-56 max-w-full object-contain"} src={current.url} alt={`Plan de la position ${position.reference || position.id}`} onError={() => setVisual(v => ({ ...v, failed: true }))} /><button type="button" className="mt-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800" onClick={() => dialog.current.showModal()}>Agrandir le schéma</button></div> : <span role="status">Chargement du visuel…</span>}
                 </div>
-                <div className="min-w-0 space-y-3">
+                {!visualOnly && <div className="min-w-0 space-y-3">
                     <h3 className="font-bold text-slate-900">{position.reference || `Position ${position.id}`}</h3>
                     <dl className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-3">
                         <div><dt className="text-slate-500">Quantité</dt><dd className="font-semibold">{position.quantity ?? 'Non renseignée'}</dd></div>
@@ -79,7 +79,7 @@ export default function WorkshopPositionCard({ position, order, day, children, r
                         {[[position.material, 'Matière'], [position.color, 'Couleur'], [position.system_type, 'Système']].map(([value, label]) => value != null && value !== '' && <div key={label}><dt className="text-slate-500">{label}</dt><dd>{value}</dd></div>)}
                     </dl>
                     {position.bureau_spec && <dl className="space-y-2 text-sm">{Object.entries({ opening: 'Ouverture / point de vue', accessory_preparation: 'Préparation accessoire', instructions: 'Consignes de fabrication' }).map(([key, label]) => position.bureau_spec[key] ? <div key={key}><dt className="font-bold">{label}</dt><dd className="whitespace-pre-wrap">{position.bureau_spec[key]}</dd></div> : null)}</dl>}
-                </div>
+                </div>}
             </div>
             {beforeOperations}
             {showOperations && <div className="space-y-3 border-t border-slate-100 p-5">

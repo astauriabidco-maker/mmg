@@ -28,8 +28,8 @@ test('sélection du nom puis PIN lié, accès aux tâches et retour sans mutatio
  const calls=await mock(page);await page.goto('/atelier');
  await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);await choose(page);
  await expect(page.getByRole('heading',{name:'Alice Martin',exact:true})).toBeVisible();await enter(page);
- await expect(page.getByRole('heading',{name:'Mes tâches opérateur',exact:true})).toBeVisible();
- const summary=page.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('1Restantes à faire');
+ await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();
+ const summary=page.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('Restantes à faire1');
  await expect(page.getByRole('button',{name:'Reprendre',exact:true})).toBeVisible();
  expect(calls.filter(c=>c.path.endsWith('/token'))).toHaveLength(1);
  expect(JSON.parse(calls.find(c=>c.path.endsWith('/token')).body)).toEqual({operator_id:11,pin:'1111'});
