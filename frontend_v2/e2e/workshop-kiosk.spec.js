@@ -57,67 +57,22 @@ test('borne : accueil tactile 2560 pleine largeur sans débordement',async({page
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect((await page.locator('.mmg-kiosk-home').boundingBox()).width).toBe(2560);await page.screenshot({path:info.outputPath('kiosk-home-2560.png'),fullPage:true});
 });
 
-for(const width of [1920,2560]) {
- test(`borne alignée ${width} : tâches, fiche et objectifs sans action métier`,async({page},info)=>{
-  const calls=await mock(page);await page.setViewportSize({width,height:1080});
-  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
-  await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:701,label:'Fenêtres PVC — objectif du jour',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:today,ends_on:today,completed_quantity:6,target_quantity:10,percent:60,remaining_quantity:4,state:'current',archived:false}])}));
-  await page.goto('/atelier');await enter(page);
-  const list=page.getByRole('region',{name:'Mes opérations'}),detail=page.getByRole('region',{name:'Opération sélectionnée'}),goals=page.getByRole('complementary',{name:'Mes objectifs de production'});
-  await expect(goals.getByRole('progressbar')).toHaveAttribute('value','6');
-  const a=await list.boundingBox(),b=await detail.boundingBox(),c=await goals.boundingBox();expect(a.x).toBeLessThan(b.x);expect(b.x).toBeLessThan(c.x);expect(Math.abs(a.y-b.y)).toBeLessThan(2);expect(Math.abs(c.y-b.y)).toBeLessThan(2);
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  await expect(goals).toContainText('60 %');await expect(goals).toContainText('Reste 4');
-  const action=await detail.getByRole('button',{name:'Déclarer une quantité terminée',exact:true}).boundingBox();expect(action.y+action.height).toBeLessThan(1080);
-  const header=page.locator('.operator-page-header'),support=page.locator('.operator-support-grid');
-  expect((await header.getByRole('button',{name:'Actualiser',exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(48);
-  expect((await header.getByRole('button',{name:'Terminé sur cet écran',exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(64);
-  const guidance=await detail.getByRole('region',{name:'Consignes du bureau'}).boundingBox(),times=await detail.getByRole('region',{name:'Temps de l’opération'}).boundingBox();
-  expect(Math.abs(guidance.y-times.y)).toBeLessThan(2);expect(times.x).toBeGreaterThan(guidance.x);
-  await detail.getByText('Affectation et priorité du poste',{exact:true}).click();await expect(detail.getByText(/Affecté à : operator-a/)).toBeVisible();await detail.getByText('Affectation et priorité du poste',{exact:true}).click();
-  expect(mutations(calls)).toEqual([]);
-  await header.screenshot({path:info.outputPath(`operator-header-${width}.png`)});await support.screenshot({path:info.outputPath(`operator-support-${width}.png`)});
-  await page.screenshot({path:info.outputPath(`operator-aligned-goals-${width}.png`),fullPage:true});
-  expect(await page.getByRole('button',{name:/^KIOSK-TEST \/ POSITION-A/}).evaluate(el=>{el.classList.add('border-red-400');return getComputedStyle(el).backgroundColor;})).toBe('rgb(255, 241, 242)');
 
- });
-}
-
-for(const width of [1920,2560]) {
- test(`objectifs vides ${width} : bandeau compact et historique conservé`,async({page},info)=>{
-  const calls=await mock(page);await page.setViewportSize({width,height:1080});
-  await page.route('**/api/v2/workshop/tasks?*',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([1,2,3].map(n=>({id:100+n,order_id:10,order_reference:'KIOSK-TEST',position_id:20+n,position_reference:`POSITION-${n}`,station:'PVC_DEBIT',station_name:'Débit PVC',material:'PVC',assigned_to:'operator-a',status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,active_seconds:35,priority:25})))}));
-  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
-  await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:701,label:'Objectif synthétique archivé',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:today,ends_on:today,completed_quantity:6,target_quantity:10,percent:60,remaining_quantity:4,state:'complete',archived:true}])}));
-  await page.goto('/atelier');await enter(page);
-  const detail=page.getByRole('region',{name:'Opération sélectionnée'}),goals=page.getByRole('complementary',{name:'Mes objectifs de production'}),panel=goals.getByRole('region',{name:'Objectifs de production',exact:true});
-  await expect(panel).toHaveAttribute('data-operator-empty','true');await expect(goals).toContainText('Aucun objectif défini');
-  await expect(page.getByRole('region',{name:'Mes opérations'}).locator('.operator-task-choice')).toHaveCount(3);await expect(detail.getByRole('button',{name:'Reprendre',exact:true})).toBeVisible();await expect(detail.getByText('En pause',{exact:true})).toBeVisible();
-  const a=await detail.boundingBox(),b=await goals.boundingBox();expect(a.width).toBeGreaterThan(1100);expect(Math.abs(a.x-b.x)).toBeLessThan(2);expect(Math.abs(a.width-b.width)).toBeLessThan(2);expect(b.y).toBeGreaterThanOrEqual(a.y+a.height);expect(b.y-a.y-a.height).toBeLessThan(24);expect(b.height).toBeLessThan(160);
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath(`operator-empty-goals-${width}.png`),fullPage:true});
-  await goals.getByRole('button',{name:'Historique',exact:true}).click();await expect(goals.getByRole('progressbar')).toHaveAttribute('value','6');await expect(panel).not.toHaveAttribute('data-operator-empty','true');expect((await goals.boundingBox()).x).toBeGreaterThan((await detail.boundingBox()).x);
-  await goals.getByRole('button',{name:'En cours et à venir',exact:true}).click();await expect(panel).toHaveAttribute('data-operator-empty','true');expect(mutations(calls)).toEqual([]);
- });
-}
+for(const width of [1920,2560])test(`borne poste validé ${width} : objectifs, fiches et historique sans mutation`,async({page},info)=>{
+ const calls=await mock(page);await page.setViewportSize({width,height:1440});const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
+ let history=false;await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:701,label:'Portes et ensembles fictifs',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:today,ends_on:today,completed_quantity:6,target_quantity:10,percent:60,remaining_quantity:4,state:'current',archived:history}])}));
+ await page.goto('/atelier');await enter(page);const detail=page.getByRole('region',{name:'Opération sélectionnée'}),goals=page.getByRole('complementary',{name:'Mes objectifs de production'});
+ await expect(goals.getByRole('progressbar')).toHaveAttribute('value','6');await expect(goals).toContainText('Reste 4');
+ await expect(detail.getByRole('button',{name:'Déclarer une quantité terminée',exact:true})).toBeVisible();await page.locator('.operator-time-followup>summary').click();await expect(detail.getByLabel('Temps actif',{exact:true})).toBeVisible();await page.locator('.operator-time-followup>summary').click();
+ await page.getByRole('button',{name:/^Mes fiches/}).click();await expect(page.getByRole('dialog',{name:'Mes fiches'})).toBeVisible();const task=page.getByRole('button',{name:/^KIOSK-TEST \/ POSITION-A/});expect(await task.evaluate(el=>{el.classList.add('border-red-400');return getComputedStyle(el).backgroundColor})).toBe('rgb(255, 241, 242)');await page.getByRole('button',{name:'Fermer les fiches',exact:true}).click();
+ history=true;await page.locator('.operator-options>summary').click();await page.getByRole('button',{name:'Actualiser',exact:true}).click();await page.locator('.operator-options>summary').click();await expect(goals.getByRole('region',{name:'Objectifs de production',exact:true})).toHaveAttribute('data-operator-empty','true');
+ await goals.locator('.operator-goal-period>summary').click();await goals.getByRole('button',{name:'Historique',exact:true}).click();await expect(goals.getByRole('progressbar')).toHaveAttribute('value','6');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(mutations(calls)).toEqual([]);await page.screenshot({path:info.outputPath(`kiosk-workstation-${width}.png`),fullPage:true});
+});
 test('objectifs indisponibles : erreur et réessai conservés sans faux état vide',async({page})=>{
  const calls=await mock(page);await page.setViewportSize({width:1920,height:1080});await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({status:503,contentType:'application/json',body:'{}'}));await page.goto('/atelier');await enter(page);
  const goals=page.getByRole('complementary',{name:'Mes objectifs de production'});await expect(goals.getByText(/Objectifs indisponibles/)).toBeVisible();await expect(goals.getByRole('button',{name:'Réessayer les objectifs',exact:true})).toBeVisible();await expect(goals.getByRole('region',{name:'Objectifs de production',exact:true})).not.toHaveAttribute('data-operator-empty','true');expect(mutations(calls)).toEqual([]);
 });
-
-for(const [width,height] of [[1512,893],[1920,1080],[2560,1440]]) {
- test(`essentiel tactile ${width}x${height} : croquis, quantités et Reprendre visibles sans défilement`,async({page},info)=>{
-  const calls=await mock(page);await page.setViewportSize({width,height});
-  await page.route('**/api/v2/workshop/tasks?*',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:101,order_id:10,order_reference:'KIOSK-TEST',position_id:20,position_reference:'POSITION-A',station:'PVC_PACKAGING',station_name:'Emballage PVC',material:'PVC',assigned_to:'operator-a',status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,active_seconds:35,priority:25,width:480,height:700,visual_url:'/api/v2/workshop/positions/20/visual',bureau_spec:{opening:'Ouvrant à droite',instructions:'Contrôler la protection avant emballage.'}}])}));
-  await page.goto('/atelier');
-  const visual=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=480;c.height=700;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,480,700);x.strokeStyle='#253f36';x.lineWidth=8;x.strokeRect(40,40,400,620);x.beginPath();x.moveTo(40,40);x.lineTo(440,660);x.lineTo(40,660);x.stroke();return c.toDataURL('image/png').split(',')[1];});
-  await page.route('**/api/v2/workshop/positions/20/visual',route=>route.fulfill({contentType:'image/png',body:Buffer.from(visual,'base64')}));await enter(page);
-  const detail=page.getByRole('region',{name:'Opération sélectionnée'}),summary=detail.getByRole('region',{name:'Bilan de production'}),resume=detail.getByRole('button',{name:'Reprendre',exact:true}),plan=detail.getByRole('img',{name:'Plan de la position POSITION-A',exact:true});
-  await expect(plan).toBeVisible();await expect(summary).toContainText('1Pièces faites');await expect(summary).toContainText('1Restantes à faire');await expect(detail.getByText('En pause',{exact:true})).toBeVisible();await expect(detail.getByLabel('Temps actif',{exact:true})).toHaveText('00:00:35');
-  for(const item of [summary,resume,plan,detail.getByRole('button',{name:'Agrandir le schéma',exact:true})]){const r=await item.boundingBox();expect(r.y).toBeGreaterThanOrEqual(0);expect(r.y+r.height).toBeLessThan(height);}
-  const a=await detail.getByRole('region',{name:'Prochaine action'}).boundingBox(),b=await detail.getByRole('region',{name:'Fiche technique de la position'}).boundingBox();expect(b.x).toBeGreaterThan(a.x);expect(Math.abs(a.y-b.y)).toBeLessThan(2);expect((await resume.boundingBox()).height).toBeGreaterThanOrEqual(72);expect((await plan.boundingBox()).height).toBeGreaterThanOrEqual(160);expect(await page.evaluate(()=>scrollY)).toBe(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  await page.screenshot({path:info.outputPath(`operator-essential-${width}.png`),fullPage:true});expect(mutations(calls)).toEqual([]);
- });
-}
 
 for (const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,800],[1920,1080],[2560,1440],[3840,2160]]) {
  test(`borne pleine page ${width}x${height} : PIN puis fiche partielle sans mutation`,async({page},info)=>{
@@ -131,13 +86,13 @@ for (const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,8
   if(width===1080) await page.screenshot({path:info.outputPath('pin-portrait-synthetic.png'),fullPage:true});
   await enter(page);
   const main=page.locator('main.mmg-operator-kiosk'),detail=page.getByRole('region',{name:'Opération sélectionnée'}),summary=detail.getByRole('region',{name:'Bilan de production'}),resume=detail.getByRole('button',{name:'Reprendre',exact:true});
-  await expect(summary).toContainText('1Pièces faites');await expect(summary).toContainText('1Restantes à faire');await expect(resume).toBeVisible();
+  await expect(summary).toContainText('1Pièces bonnes');await expect(summary).toContainText('1Restantes à faire');await expect(resume).toBeVisible();
   await expect(detail.getByRole('img',{name:'Plan de la position POSITION-A',exact:true})).toBeVisible();
   const box=await main.boundingBox();expect(box.x).toBe(0);expect(box.width).toBe(width);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const end=await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).boundingBox();expect(end.height).toBeGreaterThanOrEqual(64);
   if(width>=768) { const b=await resume.boundingBox();expect(b.y+b.height).toBeLessThan(height); }
-  if(width===1080) { const a=await detail.boundingBox(),b=await page.getByRole('region',{name:'Mes opérations'}).boundingBox();expect(a.y).toBeLessThan(b.y);expect(a.width).toBeGreaterThan(width-100); }
+  if(width===1080) { expect((await detail.boundingBox()).width).toBeGreaterThan(width-100); }
   await page.screenshot({path:info.outputPath(`operator-fluid-${width}x${height}-synthetic.png`),fullPage:true});
   if(width===1920) {
    await page.setViewportSize({width:1080,height:1920});await expect(summary).toContainText('1Restantes à faire');
@@ -148,3 +103,15 @@ for (const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,8
   await expect(detail.getByLabel('Temps actif',{exact:true})).toHaveText('00:00:35');
  });
 }
+
+for(const size of [{width:1920,height:1080},{width:768,height:1024}])for(const mode of ['ready','running','blocked'])test(`borne trois états ${size.width} : ${mode}`,async({page},info)=>{
+ const calls=await mock(page);await page.setViewportSize(size);const good=mode==='ready'?0:2;
+ await page.route('**/api/v2/workshop/tasks?*',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:101,order_id:10,order_reference:'KIOSK-TEST',position_id:20,position_reference:'POSITION-A',station:'PVC_DEBIT',station_name:'Débit PVC',material:'PVC',assigned_to:'operator-a',active_operator:mode==='running'?'operator-a':null,status:mode==='blocked'?'ISSUE':mode==='running'?'IN_PROGRESS':'PENDING',quantity:5,completed_quantity:good,available_quantity:5-good,scrap_quantity:mode==='blocked'?1:0,issue_notes:mode==='blocked'?'Défaut qualité fictif, contrôle chef requis.':null,active_seconds:35,priority:25,visual_url:'/api/v2/workshop/positions/20/visual',bureau_spec:{instructions:'Consigne de démonstration : contrôler la finition.'}}])}));
+ const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=500;c.height=500;const x=c.getContext('2d');x.fillStyle='#fffefb';x.fillRect(0,0,500,500);x.strokeStyle='#285d50';x.lineWidth=6;x.strokeRect(80,40,340,400);x.strokeRect(100,60,140,360);x.strokeRect(260,60,140,360);x.fillStyle='#285d50';x.font='16px sans-serif';x.fillText('Croquis entièrement fictif',150,480);return c.toDataURL('image/png').split(',')[1]});
+ await page.route('**/api/v2/workshop/positions/20/visual',route=>route.fulfill({contentType:'image/png',body:Buffer.from(png,'base64')}));
+ await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:701,label:'Portes fictives',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:'2026-01-01',ends_on:'2099-12-31',completed_quantity:10+good,target_quantity:20,percent:(10+good)*5,remaining_quantity:10-good,state:'active',archived:false}])}));
+ await page.goto('/atelier');await enter(page);await expect(page.locator('main.mmg-operator-kiosk')).toBeVisible();const detail=page.getByRole('region',{name:'Opération sélectionnée'}),summary=detail.getByRole('region',{name:'Bilan de production'});
+ await expect(detail.getByRole('img',{name:'Plan de la position POSITION-A',exact:true})).toBeVisible();await expect(summary.locator('.operator-good strong')).toHaveText(String(good));await expect(summary.locator('.operator-scrap strong')).toHaveText(mode==='blocked'?'1':'0');
+ const mainButton=detail.getByRole('button',{name:mode==='blocked'?'En attente du contrôle du chef':mode==='running'?'Déclarer une quantité terminée':'Démarrer',exact:true});await expect(mainButton).toBeVisible();if(mode==='blocked')await expect(mainButton).toBeDisabled();else await expect(mainButton).toBeEnabled();const box=await mainButton.boundingBox();expect(box.y+box.height).toBeLessThan(size.height);expect(box.height).toBeGreaterThanOrEqual(64);
+ await expect(page.getByRole('complementary',{name:'Mes objectifs de production'}).getByRole('progressbar')).toHaveAttribute('value',String(10+good));expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(mutations(calls)).toEqual([]);await page.screenshot({path:info.outputPath(`kiosk-integrated-${size.width}-${mode}-synthetic.png`),fullPage:true});
+});

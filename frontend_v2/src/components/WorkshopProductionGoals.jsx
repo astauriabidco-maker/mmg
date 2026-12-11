@@ -12,7 +12,7 @@ const displayDate = value => value.split('-').reverse().join('/');
 const control = 'block w-full min-h-11 rounded-lg border border-slate-300 bg-white p-2';
 const errorText = error => typeof error?.response?.data?.detail === 'string' ? error.response.data.detail : 'Enregistrement non confirmé. Réessayez.';
 
-export default function WorkshopProductionGoals({ bureau = false, orders = [], compact = false }) {
+export default function WorkshopProductionGoals({ bureau = false, orders = [], compact = false, workstation = false }) {
     const { user } = useAuth();
     const client = useQueryClient();
     const [open, setOpen] = useState(false);
@@ -53,7 +53,7 @@ export default function WorkshopProductionGoals({ bureau = false, orders = [], c
                 <p className="mt-1 text-sm text-slate-600">Pièces bonnes déclarées au poste · Tous types d’ouvrages · Rebuts exclus</p></div>
             {bureau && <Button onClick={() => { setOpen(!open); setNotice(''); }}>{open ? 'Fermer le formulaire' : 'Définir un objectif'}</Button>}
         </div>
-        {periodControls}
+        {workstation ? <details className="operator-goal-period"><summary>Période et historique</summary>{periodControls}</details> : periodControls}
         {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
         {open && bureau && <GoalForm resources={resources} orders={orders} onSaved={async () => { setOpen(false); setNotice('Objectif enregistré et partagé avec l’atelier.'); await client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }} />}
         {query.isPending && <p role="status">Chargement des objectifs…</p>}

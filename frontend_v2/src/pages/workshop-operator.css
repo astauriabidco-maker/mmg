@@ -1,228 +1,79 @@
-/* Scoped operator workspace: preserve the industrial theme and shared components. */
-html #root main.mmg-operator-simple { padding:20px; color:var(--ink,#182b26); }
-html #root .mmg-operator-simple header { margin-bottom:12px; }
-html #root .mmg-operator-simple header h1 { font-size:26px; font-weight:650; }
-html #root .mmg-operator-simple .operator-sync { margin-bottom:12px; font-size:14px; }
-html #root .mmg-operator-simple .operator-filters { gap:12px; margin-bottom:16px; }
-html #root .mmg-operator-simple select { border:1px solid #718079; background:#fff; color:#182b26; min-height:48px; max-width:100%; }
-html #root .mmg-operator-simple .mmg-operation-workspace { grid-template-columns:minmax(260px,320px) minmax(0,1fr); gap:20px; align-items:start; }
-html #root .mmg-operator-simple [aria-label="Mes opérations"] { min-width:0; }
-html #root .mmg-operator-simple .operator-task-views { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
-html #root .mmg-operator-simple .operator-task-views button { min-height:48px; padding:8px; border:1px solid #718079; border-radius:8px; color:#182b26; background:#fff; font-size:15px; }
-html #root .mmg-operator-simple .operator-task-views button[aria-pressed="true"] { background:#234f43!important; color:#fff!important; border-color:#234f43!important; }
-html #root .mmg-operator-simple .operator-order-group { margin-block:16px; }
-html #root .mmg-operator-simple .operator-order-group h3 { font-size:16px; font-weight:650; margin-bottom:8px; overflow-wrap:anywhere; }
-html #root .mmg-operator-simple .operator-task-choice { display:flex; flex-direction:column; gap:4px; width:100%; min-height:64px; text-align:left; padding:12px; margin-bottom:8px; border:1px solid #8a9690; border-radius:10px; background:#fff; color:#182b26; overflow-wrap:anywhere; }
-html #root .mmg-operator-simple .operator-task-choice[aria-pressed="true"] { background:#e4efe8; border:2px solid #234f43; padding:11px; }
-html #root .mmg-operator-simple .operator-task-choice strong { font-size:19px; font-weight:650; }
-html #root .mmg-operator-simple .operator-task-choice span { font-size:15px; }
-html #root .mmg-operator-simple .operator-available { font-weight:650; }
-html #root .mmg-operator-simple [aria-label="Opération sélectionnée"] { min-width:0; padding:20px; }
-html #root .mmg-operator-simple .operator-station { font-size:26px; font-weight:650; margin:0 0 4px; }
-html #root .mmg-operator-simple .operator-task-heading h2 { font-size:18px; font-weight:500; overflow-wrap:anywhere; }
-html #root .mmg-operator-simple .operator-task-heading a { display:inline-block; padding-block:8px; text-decoration:underline; font-size:16px; }
-html #root .mmg-operator-simple .mmg-execution-zone { display:flex; flex-direction:column; gap:12px; margin-block:12px; }
-html #root .mmg-operator-simple .mmg-execution-zone [aria-label="Prochaine action"] { padding:16px; margin:0; border:1px solid #718079; border-radius:10px; background:#e4efe8; }
-html #root .mmg-operator-simple .mmg-execution-zone [aria-label="Prochaine action"] p { font-size:18px; font-weight:500; margin:0 0 12px; }
-html #root .mmg-operator-simple .mmg-execution-zone [aria-label="Prochaine action"] button { min-height:64px!important; font-size:24px!important; font-weight:650; }
-html #root .mmg-operator-simple .operator-secondary-actions { display:flex; flex-wrap:wrap; gap:10px; }
-html #root .mmg-operator-simple .operator-secondary-actions button { min-height:52px; flex:1 1 190px; font-size:17px; }
-html #root .mmg-operator-simple .operator-secondary-actions button:disabled { display:none; }
-html #root .mmg-operator-simple .operator-action-form { margin:0; padding:16px; background:#fff; border:2px solid #234f43; border-radius:10px; }
-html #root .mmg-operator-simple .operator-reason-select { width:100%; min-height:56px; padding:12px; font-size:18px; border-radius:8px; }
-html #root .mmg-operator-simple .operator-reason-help { font-size:16px; margin-top:10px; }
-html #root .mmg-operator-simple .operator-followup summary { cursor:pointer; padding:12px 0; min-height:48px; font-size:16px; }
-html #root .mmg-operator-simple [aria-label="Fiche technique de la position"] { margin:0; }
-html #root .mmg-operator-simple [aria-label="Relais vers le poste suivant"] { margin:0; }
-html #root .mmg-operator-simple button:focus-visible, html #root .mmg-operator-simple select:focus-visible, html #root .mmg-operator-simple summary:focus-visible, html #root .mmg-operator-simple a:focus-visible { outline:3px solid #235c9d; outline-offset:3px; }
-html #root .mmg-operator-simple { padding-bottom:88px; }
-@media (max-width:1023px) {
- html #root .mmg-operator-simple .mmg-operation-workspace { grid-template-columns:minmax(0,1fr); }
- html #root .mmg-operator-simple [aria-label="Opération sélectionnée"] { grid-row:1; }
-}
-@media (max-width:600px) {
- html #root main.mmg-operator-simple { padding:12px 12px 88px; }
- html #root .mmg-operator-simple [aria-label="Opération sélectionnée"] { padding:12px; }
- html #root .mmg-operator-simple .operator-station { font-size:24px; }
- html #root .mmg-operator-simple .operator-secondary-actions button { flex-basis:100%; }
- html #root .mmg-operator-simple .operator-filters label { flex:1 1 130px; min-width:0; }
- html #root .mmg-operator-simple .operator-filters select { width:100%; }
-}
+/* Operator workstation. Theme tokens match MMG; state and permission logic stay in React. */
+html[data-mmg-theme] #root main.operator-workstation{width:100%;max-width:none;min-height:100dvh;margin:0;padding:24px 40px 32px;background:var(--canvas,#f0efea);color:var(--ink,#29352f);font-size:17px}
+html[data-mmg-theme] #root .operator-workstation :is(button,input,select,summary){touch-action:manipulation}
+html[data-mmg-theme] #root .operator-workstation :is(button,input,select,summary,a):focus-visible{outline:3px solid var(--focus,#1b6751);outline-offset:3px}
+html[data-mmg-theme] #root .operator-workstation .operator-page-header{display:flex;align-items:center;justify-content:space-between;gap:24px;padding-bottom:20px;margin-bottom:24px;border-bottom:1px solid var(--line,#c3c8bd)}
+html[data-mmg-theme] #root .operator-workstation .operator-identity{flex:1;min-width:0}.operator-identity h1{margin:0}.operator-identity p{margin:5px 0 0}
+html[data-mmg-theme] #root .operator-workstation .operator-identity h1{font-size:25px}html[data-mmg-theme] #root .operator-workstation .operator-identity p{font-size:15px;color:var(--muted)}
+.operator-workstation-tools{display:flex;align-items:center;gap:12px}.operator-options{position:relative}.operator-options>summary{cursor:pointer;min-height:56px;padding:14px 18px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:16px;list-style:none}.operator-options>summary::-webkit-details-marker{display:none}
+html[data-mmg-theme] #root .operator-workstation .operator-sync{position:absolute;z-index:30;right:0;top:calc(100% + 8px);display:flex;flex-direction:column;align-items:start;gap:12px;width:340px;max-width:calc(100vw - 32px);padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 6px 18px #28382f14;font-size:15px}
+.operator-session-controls{text-align:right;max-width:340px}.operator-session-controls p{font-size:12px;margin:6px 0 0;color:var(--muted)}
+html[data-mmg-theme] #root .operator-workstation.mmg-operator-kiosk .operator-session-controls>button{min-height:64px}
+html[data-mmg-theme] #root .operator-workstation .mmg-operation-workspace{display:block}.operator-workstation .operator-detail-column{display:block}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Opération sélectionnée"]{padding:0;border:0;border-radius:0;background:transparent;min-width:0}
+.operator-task-heading{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap;margin-bottom:12px}.operator-task-heading .operator-station{font-size:20px;color:var(--muted);margin:0}.operator-task-heading h2{order:-1;font-size:32px!important;margin:0!important}.operator-task-heading a{margin-left:auto;font-size:15px;min-height:44px;padding:10px 0}
+html[data-mmg-theme] #root .operator-workstation .mmg-execution-zone{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:56px;margin:24px 0;align-items:start}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]{grid-column:1;grid-row:1;margin:0;min-width:0}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>h3{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article{background:transparent;border:0;border-radius:0;overflow:visible}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article>div:first-child{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;padding:0}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article>div:first-child>div:first-child{min-height:350px;background:var(--surface);border:1px solid var(--line);padding:20px;border-radius:12px}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article>div:first-child img{height:350px;min-height:0;max-height:42vh;width:100%;object-fit:contain;max-width:100%}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"] button{min-height:48px;font-size:15px}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"] dl{display:flex;flex-wrap:wrap;gap:16px 30px;margin:0;font-size:16px}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"] dt{color:var(--muted);font-size:14px}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"] dd{margin:4px 0 0}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"] h3{display:none}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"] dl.space-y-2{display:grid;gap:14px}
+.operator-production-pane{grid-column:2;grid-row:1;min-width:0}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]{display:block;background:transparent;border:0;padding:0;margin:0}
+html[data-mmg-theme] #root .operator-workstation .operator-production-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 28px;margin:0 0 18px;max-width:none;text-align:left}
+html[data-mmg-theme] #root .operator-workstation .operator-production-summary>div{background:transparent;color:var(--ink);border:0;border-radius:0;padding:0}
+html[data-mmg-theme] #root .operator-workstation .operator-production-summary .operator-good{grid-column:1;grid-row:1/3}
+html[data-mmg-theme] #root .operator-workstation .operator-production-summary .operator-good strong{font-size:70px;line-height:1;color:var(--accent);font-variant-numeric:tabular-nums}
+html[data-mmg-theme] #root .operator-workstation .operator-production-summary .operator-remaining,html[data-mmg-theme] #root .operator-workstation .operator-production-summary .operator-scrap{display:flex;align-items:baseline;gap:10px;grid-column:2;font-size:16px}
+html[data-mmg-theme] #root .operator-workstation .operator-production-summary .operator-scrap strong,html[data-mmg-theme] #root .operator-workstation .operator-production-summary .operator-remaining strong{font-size:26px}
+html[data-mmg-theme] #root .operator-workstation .operator-production-summary span{font-size:16px}
+.operator-operation-progress{display:flex;gap:16px;align-items:center;margin-bottom:24px;font-size:15px;color:var(--muted);font-variant-numeric:tabular-nums}.operator-operation-progress span{white-space:nowrap}.operator-operation-progress progress{flex:1;width:100%;min-width:0;height:8px;accent-color:var(--accent);border:0;border-radius:3px;overflow:hidden}.operator-operation-progress progress::-webkit-progress-bar{background:var(--subtle)}.operator-operation-progress progress::-webkit-progress-value{background:var(--accent)}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]>p{font-size:18px;font-weight:400;line-height:1.55;margin:0 0 20px}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]>button{width:100%;min-height:88px;font-size:26px;background:var(--accent);color:white;margin:0;border-radius:10px}
+html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]>.operator-blocked-action{background:var(--subtle);color:var(--muted);border:1px solid var(--line);font-size:22px;opacity:1}
+html[data-mmg-theme] #root .operator-workstation .operator-secondary-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px}
+html[data-mmg-theme] #root .operator-workstation .operator-secondary-actions button{flex:1 1 200px;min-height:56px;font-size:16px;background:var(--surface)!important;color:var(--ink)!important;border:1px solid var(--line)}
+html[data-mmg-theme] #root .operator-workstation .operator-secondary-actions button:disabled{display:none}
+.operator-time-followup{margin-top:24px}.operator-time-followup>summary{cursor:pointer;min-height:48px;padding:12px 0;border-bottom:1px solid var(--line);font-size:16px;color:var(--muted)}
+.operator-time-summary{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:20px 0}.operator-time-summary .operator-time-title{grid-column:1/-1;font-size:18px;margin:0}.operator-time-summary h3{font-size:15px;margin:0 0 5px}.operator-time-summary p{margin:0}.operator-time-summary [aria-label]{font-size:22px;font-variant-numeric:tabular-nums}.operator-time-help{font-size:13px;color:var(--muted)}.operator-estimate,.operator-progress-meta{font-size:15px}.operator-time-followup [aria-label="Relais vers le poste suivant"]{padding:16px 0;border:0;border-top:1px solid var(--line);background:transparent}.operator-time-followup h3{font-size:17px}.operator-time-followup p{margin:6px 0}
+.operator-action-form{margin:18px 0;padding:20px;background:var(--surface);border:2px solid var(--accent);border-radius:12px}.operator-reason-select{width:100%;min-height:56px;font-size:17px;padding:12px;background:var(--surface);border:1px solid var(--line)}.operator-reason-help{font-size:15px}.operator-block-state{margin-bottom:20px}.operator-issue-notes{color:#8d2027;background:#fff1f2;border:1px solid #d88d94;padding:14px;border-radius:8px;white-space:pre-wrap}
+.operator-support-grid{margin:16px 0}.operator-guidance{display:flex;flex-wrap:wrap;gap:12px 30px;align-items:baseline}.operator-guidance>h3{font-size:17px}.operator-followup>summary{cursor:pointer;min-height:48px;padding:12px 0;font-size:15px}.operator-guidance [role=alert]{flex-basis:100%}
+html[data-mmg-theme] #root .operator-workstation .operator-goals-slot{display:block;margin-top:24px;border-top:1px solid var(--line);padding-top:20px}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goals{border:0;border-radius:0;background:transparent;padding:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 24px}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goals>*{margin:0}.operator-workstation .mmg-production-goals>div:first-child h2{font-size:20px}.operator-workstation .mmg-production-goals>div:first-child p{font-size:13px}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goals>div:last-child{grid-column:1/-1}.operator-workstation .mmg-production-goal{padding:14px 0}.operator-workstation .mmg-production-goal h3{font-size:18px}.operator-workstation .mmg-production-goal p{font-size:14px}.operator-workstation .mmg-production-goal p.text-2xl{font-size:24px}.operator-goal-period>summary{cursor:pointer;min-height:48px;padding:12px 0;font-size:15px;color:var(--accent)}.operator-goal-period[open]>div{padding:12px 0;display:flex;gap:8px}
+html[data-mmg-theme] #root .operator-workstation .operator-task-dialog{position:fixed;inset:0 auto 0 0;margin:0;padding:24px;width:min(680px,100vw);height:100dvh;max-height:100dvh;border:0;border-right:1px solid var(--line);background:var(--surface);color:var(--ink);overflow:auto}
+.operator-task-dialog::backdrop{background:#29352f80}.operator-close-tasks{margin-bottom:16px}.operator-task-panel{min-width:0}.operator-task-panel h2{font-size:24px}.operator-filters{display:grid;grid-template-columns:1fr 1fr;gap:12px}.operator-filters select{width:100%;min-width:0}.operator-task-views{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.operator-task-views button{min-height:48px;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:10px;font-size:15px}.operator-task-views [aria-pressed=true]{background:var(--accent);color:white}.operator-order-group h3{font-size:17px;margin:18px 0 10px}.operator-task-choice{display:block;text-align:left;width:100%;padding:16px!important;margin:10px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.operator-task-choice strong,.operator-task-choice span{display:block}.operator-task-choice[aria-pressed=true]{border:2px solid var(--accent)}.operator-task-choice.border-red-400{background:#fff1f2!important;border-color:#b91c1c!important}.operator-task-choice.border-orange-300{background:#fff7ed!important;border-color:#c2410c!important}
+@media(min-width:2200px){html[data-mmg-theme] #root main.operator-workstation{padding:32px 64px;font-size:20px}.operator-task-heading h2{font-size:40px!important}.operator-task-heading .operator-station{font-size:24px}html[data-mmg-theme] #root .operator-workstation .mmg-execution-zone{gap:80px}html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article>div:first-child img{height:480px}html[data-mmg-theme] #root .operator-workstation .operator-production-summary .operator-good strong{font-size:96px}html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]>button{min-height:110px;font-size:32px}}
+@media(max-width:1100px){html[data-mmg-theme] #root main.operator-workstation{padding:20px}.operator-page-header{flex-wrap:wrap}.operator-session-controls{max-width:300px}html[data-mmg-theme] #root .operator-workstation .mmg-execution-zone{gap:28px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article>div:first-child img{height:260px}html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article>div:first-child>div:first-child{min-height:260px}html[data-mmg-theme] #root .operator-workstation .operator-production-summary .operator-good strong{font-size:52px}html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]>button{font-size:22px;min-height:72px}}
+@media(max-width:850px){html[data-mmg-theme] #root .operator-workstation .operator-page-header{gap:12px;flex-wrap:wrap}html[data-mmg-theme] #root .operator-workstation .operator-identity{flex-basis:45%}html[data-mmg-theme] #root .operator-workstation .operator-identity h1{font-size:22px}.operator-session-controls{flex:1;max-width:none}.operator-session-controls p{font-size:11px}.operator-task-heading{gap:4px 14px}.operator-task-heading h2{font-size:25px!important}.operator-task-heading .operator-station{font-size:17px}.operator-task-heading a{font-size:14px}html[data-mmg-theme] #root .operator-workstation .mmg-execution-zone{grid-template-columns:minmax(0,1fr);gap:24px}.operator-production-pane{grid-column:1;grid-row:1}html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]{grid-column:1;grid-row:2}.operator-production-summary{max-width:none}html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]>button{min-height:76px}html[data-mmg-theme] #root .operator-workstation .mmg-production-goals{grid-template-columns:minmax(0,1fr)}.operator-goal-period{grid-column:1}.operator-options .operator-sync{right:0}.operator-workstation-tools{gap:8px}}
+@media(max-width:520px){html[data-mmg-theme] #root main.operator-workstation{padding:12px}.operator-workstation-tools{width:100%;justify-content:space-between}.operator-session-controls{text-align:left}.operator-session-controls p{text-align:left}.operator-task-heading a{margin-left:0}.operator-filters{grid-template-columns:1fr}.operator-production-summary{gap:10px}.operator-task-heading h2{font-size:22px!important}.operator-time-summary{gap:12px}.operator-task-dialog{padding:16px!important}}
 
-/* Keep production progress beside the action and the sketch enlargeable. */
-html #root .mmg-operator-simple .operator-production-summary { display:grid; grid-template-columns:1fr 1fr; gap:8px 24px; width:100%; max-width:340px; margin:0 0 12px; }
-html #root .mmg-operator-simple .operator-production-summary > div { background:transparent; color:#182b26; text-align:left; padding:0; }
-html #root .mmg-operator-simple .operator-production-summary strong { font-size:32px; font-variant-numeric:tabular-nums; line-height:1.15; }
-html #root .mmg-operator-simple .operator-production-summary span { font-size:16px; font-weight:600; }
-html #root .mmg-operator-simple .operator-production-summary .operator-scrap { grid-column:1 / -1; display:flex; align-items:baseline; gap:8px; }
-html #root .mmg-operator-simple .operator-production-summary .operator-scrap strong { font-size:16px; }
-html #root .mmg-operator-simple [aria-label="Fiche technique de la position"] > article > div:first-child { padding:12px; gap:16px; }
-html #root .mmg-operator-simple [aria-label="Fiche technique de la position"] > article > div:first-child img { max-height:180px; min-height:0; width:auto; max-width:100%; object-fit:contain; }
+html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]>button{min-height:88px!important}
+html[data-mmg-theme] #root .operator-workstation.mmg-operator-kiosk .operator-session-controls>button{min-height:64px!important}
+html[data-mmg-theme] #root .operator-workstation .operator-goals-slot{grid-column:1/-1;grid-row:2;margin-top:0}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goal{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.8fr);gap:4px 24px;padding:12px 0}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goal>div:first-child{display:contents}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goal>div:first-child>div:first-child{grid-column:1;grid-row:1/4}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goal>div:first-child>div:last-child{grid-column:2;grid-row:1;display:flex;gap:14px;align-items:baseline;justify-content:space-between;margin:0;text-align:left}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goal progress{grid-column:2;grid-row:2;margin:0;height:8px}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goal>div:last-child{grid-column:2;grid-row:3;font-size:13px;margin:0}
+html[data-mmg-theme] #root .operator-workstation .operator-identity .operator-live-state{font-size:12px}
+@media(min-width:2200px){html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]>button{min-height:110px!important}}
+@media(max-width:850px){html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]{grid-row:3}html[data-mmg-theme] #root .operator-workstation .mmg-production-goal{grid-template-columns:1fr}html[data-mmg-theme] #root .operator-workstation .mmg-production-goal>div:first-child>div:first-child{grid-row:1;grid-column:1}html[data-mmg-theme] #root .operator-workstation .mmg-production-goal>div:first-child>div:last-child{grid-row:2;grid-column:1}html[data-mmg-theme] #root .operator-workstation .mmg-production-goal progress{grid-row:3;grid-column:1}html[data-mmg-theme] #root .operator-workstation .mmg-production-goal>div:last-child{grid-row:4;grid-column:1}}
 
-/* Compact supporting information without hiding instructions or timer values. */
-html #root .mmg-operator-simple .operator-guidance { display:flex; flex-wrap:wrap; align-items:start; gap:0 24px; margin:8px 0; padding:10px 12px; border:1px solid #8a9690; border-radius:10px; background:transparent!important; }
-html #root .mmg-operator-simple .operator-guidance > * { margin:0!important; min-width:0; }
-html #root .mmg-operator-simple .operator-guidance h3 { flex-basis:100%; font-size:16px; font-weight:650; }
-html #root .mmg-operator-simple .operator-guidance .operator-followup { max-width:100%; }
-html #root .mmg-operator-simple .operator-guidance .operator-followup[open] { flex-basis:100%; }
-html #root .mmg-operator-simple .operator-guidance .operator-followup summary { padding:8px 0; min-height:44px; font-size:15px; }
-html #root .mmg-operator-simple .operator-guidance [role="alert"] { flex-basis:100%; }
-html #root .mmg-operator-simple .operator-progress-meta { display:flex; flex-wrap:wrap; gap:4px 20px; margin:8px 0; font-size:14px; }
-html #root .mmg-operator-simple .operator-progress-meta p { margin:0; }
-html #root .mmg-operator-simple .operator-time-summary { display:grid; grid-template-columns:repeat(2,minmax(0,200px)); gap:16px; padding:10px 0; margin:0; border-top:1px solid #8a9690; }
-html #root .mmg-operator-simple .operator-time-summary h3 { font-size:14px; font-weight:600; margin:0 0 2px; }
-html #root .mmg-operator-simple .operator-time-summary p { margin:0; }
-html #root .mmg-operator-simple .operator-time-summary [aria-label] { font-family:ui-monospace,monospace; font-size:22px; line-height:1.2; font-variant-numeric:tabular-nums; }
-html #root .mmg-operator-simple .operator-time-summary .operator-time-help { font-size:13px; line-height:1.4; margin-top:4px; }
+html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"] dl.space-y-2{grid-template-columns:repeat(auto-fit,minmax(240px,1fr));align-items:start}
+html[data-mmg-theme] #root .operator-workstation .mmg-goal-progress::-webkit-progress-value{background:var(--accent)}
+html[data-mmg-theme] #root .operator-workstation .mmg-goal-progress::-moz-progress-bar{background:var(--accent)}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goal--critical .mmg-goal-progress::-webkit-progress-value{background:#b91c1c}
+html[data-mmg-theme] #root .operator-workstation .mmg-production-goal--warning .mmg-goal-progress::-webkit-progress-value{background:#c2410c}
+html[data-mmg-theme] #root:has(.operator-workstation) button[aria-label="Ouvrir Aya"]{position:relative;inset:auto;margin:12px 24px 12px auto;width:48px;height:48px}
 
-html #root main.mmg-operator-kiosk { width:100%; max-width:none; margin:0; padding:24px; }
-html #root .mmg-operator-kiosk header > div:last-child { max-width:560px; }
-html #root .mmg-operator-kiosk header button { min-height:64px!important; font-size:20px; }
-html #root .mmg-operator-kiosk .operator-task-choice { min-height:100px!important; padding:16px!important; }
-html #root .mmg-operator-kiosk .operator-task-choice strong { font-size:22px; }
-html #root .mmg-operator-kiosk .operator-secondary-actions button { min-height:64px!important; font-size:20px; }
-@media (max-width:600px) { html #root main.mmg-operator-kiosk { padding:12px 12px 40px; } }
-
-/* One aligned workspace: task navigation, execution, then personal objectives. */
-html #root main.mmg-operator-simple { width:100%; min-width:0; max-width:none; margin:0; min-height:100dvh; }
-html #root .mmg-operator-simple .operator-page-header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:24px; margin-bottom:16px; }
-html #root .mmg-operator-simple .operator-page-header h1 { margin:0; }
-html #root .mmg-operator-simple .operator-session-controls { display:flex; flex-direction:column; align-items:flex-end; gap:6px; max-width:420px; }
-html #root .mmg-operator-simple .operator-session-controls p { font-size:13px; text-align:right; margin:0; }
-html #root .mmg-operator-simple .operator-sync { margin:4px 0 0; gap:8px; font-size:13px; }
-html #root .mmg-operator-simple .operator-sync button { min-height:44px!important; padding:8px 12px; font-size:15px; }
-html #root .mmg-operator-simple .operator-task-panel { padding:16px; border:1px solid #8a9690; border-radius:12px; background:#fff; max-height:calc(100dvh - 180px)!important; overflow-y:auto; scrollbar-gutter:auto; }
-html #root .mmg-operator-simple .operator-task-panel > h2 { font-size:22px; font-weight:650; line-height:1.3; margin:0 0 12px; }
-html #root .mmg-operator-simple .operator-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 12px; }
-html #root .mmg-operator-simple .operator-filters label { min-width:0; font-size:14px; }
-html #root .mmg-operator-simple .operator-filters select { width:100%; min-width:0; padding:8px; font-size:15px; }
-html #root .mmg-operator-simple .operator-task-views { gap:8px; margin:0 0 12px; }
-html #root .mmg-operator-simple .operator-task-views button { min-height:48px!important; padding:8px!important; font-size:14px; }
-html #root .mmg-operator-simple [aria-label="Opération sélectionnée"] { padding:16px; border:1px solid #8a9690; border-radius:12px; }
-html #root .mmg-operator-simple .operator-goals-slot { grid-column:1 / -1; min-width:0; }
-html #root .mmg-operator-simple .operator-goals-slot > section { margin:0; padding:16px; border:1px solid #8a9690; border-radius:12px; }
-html #root .mmg-operator-simple .operator-goals-slot h2 { font-size:22px; font-weight:650; line-height:1.3; }
-html #root .mmg-operator-simple .operator-goals-slot h3 { font-size:18px; }
-html #root .mmg-operator-simple .operator-goals-slot button { min-height:48px; font-size:15px; padding:8px 12px; }
-html #root .mmg-operator-simple .operator-goals-slot progress { max-width:100%; }
-@media (min-width:1560px) {
- html #root .mmg-operator-simple .mmg-operation-workspace { grid-template-columns:minmax(280px,320px) minmax(0,1fr) minmax(280px,300px); gap:20px; }
- html #root .mmg-operator-simple .operator-goals-slot { grid-column:3; grid-row:1; }
-}
-@media (max-width:1023px) {
- html #root .mmg-operator-simple .operator-task-panel { grid-row:3; max-height:none!important; overflow:visible; }
- html #root .mmg-operator-simple .operator-goals-slot { grid-row:2; }
-}
-@media (max-width:600px) {
- html #root .mmg-operator-simple .operator-page-header { grid-template-columns:minmax(0,1fr); gap:8px; }
- html #root .mmg-operator-simple .operator-session-controls { align-items:flex-start; max-width:100%; }
- html #root .mmg-operator-simple .operator-session-controls p { text-align:left; }
- html #root .mmg-operator-simple .operator-sync span:nth-child(2) { flex-basis:100%; }
-}
-
-html #root .mmg-operator-simple .operator-goals-slot [aria-label="Période des objectifs"] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-html #root .mmg-operator-simple .operator-goals-slot [aria-label="Période des objectifs"] button { min-width:0; font-size:14px; padding:8px; }
-
-/* Clear session band and balanced supporting information on shared touch screens. */
-html #root .mmg-operator-simple .operator-page-header { grid-template-columns:minmax(0,1fr) minmax(280px,auto) minmax(240px,320px); align-items:center; gap:24px; padding:16px 20px; border:1px solid #a1aaa5; border-radius:12px; background:#fff; }
-html #root .mmg-operator-simple .operator-identity { min-width:0; }
-html #root .mmg-operator-simple .operator-identity h1 { font-size:26px; line-height:1.2; }
-html #root .mmg-operator-simple .operator-identity p { margin:6px 0 0; font-size:16px; }
-html #root .mmg-operator-simple .operator-sync { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:16px; row-gap:2px; margin:0; padding-inline:24px; border-inline:1px solid #c9cfcb; font-size:14px; }
-html #root .mmg-operator-simple .operator-sync span:nth-child(2) { grid-column:1; font-variant-numeric:tabular-nums; }
-html #root .mmg-operator-simple .operator-connection { font-size:16px; font-weight:600; }
-html #root .mmg-operator-simple .operator-sync button { grid-column:2; grid-row:1 / 3; min-height:48px!important; padding:10px 12px; border:1px solid #718079; border-radius:8px; text-decoration:none; font-size:16px; }
-html #root .mmg-operator-simple .operator-session-controls { align-items:stretch; max-width:none; gap:6px; }
-html #root .mmg-operator-simple .operator-session-controls button { min-height:64px!important; width:100%; font-size:19px; }
-html #root .mmg-operator-simple .operator-session-controls p { font-size:14px; line-height:1.35; text-align:left; }
-html #root .mmg-operator-simple .operator-support-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:12px; margin-top:12px; }
-html #root .mmg-operator-simple .operator-guidance { display:block; margin:0; padding:12px; border-color:#a1aaa5; background:#f7f8f6!important; }
-html #root .mmg-operator-simple .operator-guidance h3 { margin:0 0 4px!important; line-height:1.4; }
-html #root .mmg-operator-simple .operator-guidance .operator-followup { width:100%; }
-html #root .mmg-operator-simple .operator-guidance .operator-followup + .operator-followup { border-top:1px solid #c9cfcb; }
-html #root .mmg-operator-simple .operator-guidance .operator-followup summary { min-height:44px; padding:10px 0; line-height:1.4; font-size:15px; }
-html #root .mmg-operator-simple .operator-guidance .operator-followup[open] { padding-bottom:8px; }
-html #root .mmg-operator-simple .operator-time-summary { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; padding:12px; border:1px solid #a1aaa5; border-radius:10px; background:#f7f8f6!important; }
-html #root .mmg-operator-simple .operator-time-summary .operator-time-title { grid-column:1 / -1; margin:0; font-size:16px; font-weight:650; }
-html #root .mmg-operator-simple .operator-time-summary h3 { font-size:14px; line-height:1.4; }
-html #root .mmg-operator-simple .operator-time-summary [aria-label] { font-size:24px; letter-spacing:0; line-height:1.25; white-space:nowrap; }
-html #root .mmg-operator-simple .operator-time-summary .operator-time-help { font-size:14px; line-height:1.35; margin-top:2px; }
-html #root .mmg-operator-simple .operator-progress-meta { border-top:1px solid #c9cfcb; padding-top:8px; margin:12px 0 0; font-size:14px; }
-@media (max-width:1199px) {
- html #root .mmg-operator-simple .operator-support-grid { grid-template-columns:minmax(0,1fr); }
-}
-@media (max-width:1279px) {
- html #root .mmg-operator-simple .operator-page-header { grid-template-columns:minmax(0,1fr) minmax(220px,280px); gap:12px 20px; }
- html #root .mmg-operator-simple .operator-sync { grid-row:2; grid-column:1; border:0; padding:0; }
- html #root .mmg-operator-simple .operator-session-controls { grid-column:2; grid-row:1 / 3; }
-}
-@media (max-width:600px) {
- html #root .mmg-operator-simple .operator-page-header { grid-template-columns:minmax(0,1fr); padding:12px; gap:12px; }
- html #root .mmg-operator-simple .operator-identity h1 { font-size:24px; }
- html #root .mmg-operator-simple .operator-sync, html #root .mmg-operator-simple .operator-session-controls { grid-column:1; grid-row:auto; }
- html #root .mmg-operator-simple .operator-sync { column-gap:8px; }
- html #root .mmg-operator-simple .operator-sync span:nth-child(2) { font-size:13px; }
- html #root .mmg-operator-simple .operator-session-controls button { min-height:64px!important; }
-}
-
-/* On a shared desktop screen, keep production counts beside the touch action. */
-@media (min-width:1200px) {
- html #root .mmg-operator-simple .mmg-execution-zone [aria-label="Prochaine action"] { display:grid; grid-template-columns:minmax(0,1fr) minmax(240px,1fr); gap:8px 24px; padding:12px 16px; align-items:center; width:100%; max-width:none; }
- html #root .mmg-operator-simple .mmg-execution-zone [aria-label="Prochaine action"] > .operator-production-summary { grid-column:1; grid-row:1; margin:0; max-width:340px; justify-self:center; gap:4px 20px; }
- html #root .mmg-operator-simple .mmg-execution-zone [aria-label="Prochaine action"] > p { grid-column:1; grid-row:2; margin:0; width:100%; max-width:340px; justify-self:center; font-size:16px; line-height:1.35; }
- html #root .mmg-operator-simple .mmg-execution-zone [aria-label="Prochaine action"] > button { grid-column:2; grid-row:1 / 3; min-height:72px!important; margin:0; align-self:center; padding:12px 16px; }
-}
-
-/* A confirmed empty goals view is a compact footer, never a reserved column. */
-html #root .mmg-operator-simple .operator-detail-column { display:contents; }
-html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] { padding:12px 16px; }
-html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] > * { margin-top:8px; }
-html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] > :first-child { margin-top:0; }
-html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] > p { padding:0; font-size:14px; }
-html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] > div:last-child:empty { display:none; }
-@media (min-width:1024px) {
- html #root .mmg-operator-simple .mmg-operation-workspace:has(.operator-goals-slot > [data-operator-empty="true"]) { grid-template-columns:minmax(280px,320px) minmax(0,1fr); }
- html #root .mmg-operator-simple .operator-detail-column:has(.operator-goals-slot > [data-operator-empty="true"]) { display:flex; flex-direction:column; gap:20px; min-width:0; grid-column:2; grid-row:1; }
- html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 20px; align-items:center; }
- html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] > :first-child { grid-column:1; grid-row:1; }
- html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] > [aria-label="Période des objectifs"] { grid-column:2; grid-row:1 / 3; margin:0; }
- html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] > p { grid-column:1; grid-row:2; margin:0; }
- html #root .mmg-operator-simple .operator-goals-slot > [data-operator-empty="true"] h2 { font-size:18px; }
-}
-
-/* Touch workstation: action and drawing share the first viewport; expanded forms may scroll. */
-@media (min-width:1200px) and (min-height:700px) {
- html #root main.mmg-operator-simple.mmg-operator-kiosk { padding:16px; }
- html #root .mmg-operator-kiosk .operator-page-header { padding:12px 16px; gap:16px; margin-bottom:12px; }
- html #root .mmg-operator-kiosk .operator-identity h1 { font-size:24px; }
- html #root .mmg-operator-kiosk .operator-task-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 12px; align-items:center; }
- html #root .mmg-operator-kiosk .operator-task-heading .operator-station { grid-column:1; grid-row:1; margin:0; }
- html #root .mmg-operator-kiosk .operator-task-heading h2 { grid-column:1; grid-row:2; margin:0; }
- html #root .mmg-operator-kiosk .operator-task-heading a { grid-column:2; grid-row:1 / 3; min-height:48px; display:flex; align-items:center; padding:8px; }
- html #root .mmg-operator-simple.mmg-operator-kiosk .mmg-execution-zone { display:grid; grid-template-columns:minmax(320px,.85fr) minmax(0,1.15fr); gap:12px; margin:8px 0; align-items:start; }
- html #root .mmg-operator-simple.mmg-operator-kiosk .mmg-execution-zone [aria-label="Prochaine action"] { grid-column:1; grid-row:1; grid-template-columns:minmax(0,1fr); gap:8px; padding:12px; }
- html #root .mmg-operator-simple.mmg-operator-kiosk .mmg-execution-zone [aria-label="Prochaine action"] > .operator-production-summary { grid-column:1; grid-row:1; justify-self:start; max-width:340px; }
- html #root .mmg-operator-simple.mmg-operator-kiosk .mmg-execution-zone [aria-label="Prochaine action"] > p { grid-column:1; grid-row:2; max-width:none; justify-self:start; }
- html #root .mmg-operator-simple.mmg-operator-kiosk .mmg-execution-zone [aria-label="Prochaine action"] > button { grid-column:1; grid-row:3; min-height:72px!important; }
- html #root .mmg-operator-kiosk .mmg-execution-zone > [aria-label="Fiche technique de la position"] { grid-column:2; grid-row:1; min-width:0; margin:0; }
- html #root .mmg-operator-kiosk .mmg-execution-zone > .operator-secondary-actions { grid-column:1 / -1; grid-row:2; }
- html #root .mmg-operator-kiosk .operator-secondary-actions:not(:has(button:not(:disabled))) { display:none; }
- html #root .mmg-operator-kiosk .mmg-execution-zone > .operator-action-form,
- html #root .mmg-operator-kiosk .mmg-execution-zone > [aria-label="Relais vers le poste suivant"] { grid-column:1 / -1; margin:0; }
- html #root .mmg-operator-simple.mmg-operator-kiosk [aria-label="Fiche technique de la position"] > article > div:first-child { grid-template-columns:minmax(140px,180px) minmax(0,1fr); gap:12px; padding:8px; }
- html #root .mmg-operator-simple.mmg-operator-kiosk [aria-label="Fiche technique de la position"] > article > div:first-child img { max-height:220px; }
- html #root .mmg-operator-kiosk [aria-label="Fiche technique de la position"] dl { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
- html #root .mmg-operator-kiosk [aria-label="Fiche technique de la position"] button { min-height:48px; font-size:15px; }
- html #root .mmg-operator-kiosk .operator-support-grid { margin-top:8px; }
-}
-
-/* A rotated touch terminal uses the whole page, with the selected task first. */
-@media (orientation:portrait) and (min-width:768px) and (max-width:1199px) {
- html #root .mmg-operator-kiosk .mmg-operation-workspace,
- html #root .mmg-operator-kiosk .mmg-operation-workspace:has(.operator-goals-slot > [data-operator-empty="true"]) { grid-template-columns:minmax(0,1fr); }
- html #root .mmg-operator-kiosk .operator-detail-column:has(.operator-goals-slot > [data-operator-empty="true"]) { grid-column:1; grid-row:1; }
- html #root .mmg-operator-kiosk [aria-label="Opération sélectionnée"] { grid-row:1; }
- html #root .mmg-operator-kiosk .operator-goals-slot { grid-column:1; grid-row:2; }
- html #root .mmg-operator-kiosk .operator-task-panel { grid-row:3; max-height:none!important; overflow:visible; }
- html #root .mmg-operator-kiosk .operator-support-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-}
+html[data-mmg-theme] #root .operator-workstation.mmg-operator-kiosk .operator-secondary-actions button{min-height:64px!important}

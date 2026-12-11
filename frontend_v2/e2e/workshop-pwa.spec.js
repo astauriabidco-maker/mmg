@@ -28,7 +28,7 @@ test.describe('parcours PWA avec services synthétiques uniquement',()=>{
    return route.fulfill({contentType:'application/json',body:'[]'});
   });
   await page.goto(entry);await page.getByLabel('PIN personnel',{exact:true}).fill('1234');await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();await expect(page.getByRole('heading',{name:'Mes tâches opérateur',exact:true})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');
-  await page.reload();await expect(page.getByRole('heading',{name:'Mes tâches opérateur',exact:true})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');await expect(page.getByRole('region',{name:'Bilan de production'})).toContainText('1Pièces faites');await expect(page.getByRole('region',{name:'Bilan de production'})).toContainText('1Restantes à faire');
+  await page.reload();await expect(page.getByRole('heading',{name:'Mes tâches opérateur',exact:true})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');await expect(page.getByRole('region',{name:'Bilan de production'})).toContainText('1Pièces bonnes');await expect(page.getByRole('region',{name:'Bilan de production'})).toContainText('1Restantes à faire');
   await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).click();await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();expect(writes).toEqual([]);
  });
 });

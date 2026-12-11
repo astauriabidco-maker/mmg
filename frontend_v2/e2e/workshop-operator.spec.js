@@ -102,9 +102,12 @@ async function mockWorkshop(page, tasks, options = {}) {
 }
 
 const selected = page => page.getByRole('region', { name: 'Opération sélectionnée' });
+const openTasks=async page=>{if(!await page.locator('.operator-task-dialog').evaluate(el=>el.open))await page.getByRole('button',{name:/^Mes fiches/}).click();};
 const choose = async (page, reference) => {
+    if(!await page.locator('.operator-task-dialog').evaluate(el=>el.open))await page.getByRole('button',{name:/^Mes fiches/}).click();
     await page.getByRole('button', { name: /Toutes les tâches/ }).click();
     await page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', { name: new RegExp(reference) }).click();
+    if((await page.locator('.operator-time-followup').getAttribute('open'))===null)await page.locator('.operator-time-followup>summary').click();
 };
 
 test('cycle autonome : temps séparés, autre commande possible et contrôle humain avant quantité', async ({ page }) => {
@@ -297,7 +300,7 @@ test('une requête en attente désactive les actions et empêche un second envoi
         await expect(start).toBeDisabled();
         await start.evaluate(button => { button.click(); button.click(); });
         expect(state.commands).toHaveLength(1);
-        await expect(page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', {name: /ATELIER-TEST \/ /})).toBeDisabled();
+        await expect(page.locator('.operator-task-choice')).toBeDisabled();
     } finally { release(); }
     await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
     expect(state.commands).toHaveLength(1);
@@ -338,6 +341,7 @@ test('motif obligatoire, erreur Pydantic lisible, hors ligne et permissions exis
     await expect(page.getByText('Hors ligne — actions indisponibles')).toBeVisible();
     await expect(selected(page).getByRole('button', { name: 'Signaler un blocage', includeHidden: true })).toBeDisabled();
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.locator('.operator-options>summary').click();
     await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toBeEnabled();
 });
 
@@ -398,6 +402,7 @@ test('PROD_VIEW seul permet la consultation sans actions et garde les filtres et
     await session(page, 'operator-a', ['PROD_VIEW']);
     await mockWorkshop(page, [makeTask(), makeTask({ id: 102, position_reference: 'POS-TEST-B', station: 'ASSEMBLY', station_name: 'Assemblage', team: 'Équipe B' })]);
     await page.goto('/workshop/tasks');
+    await openTasks(page);
     await page.getByRole('combobox', { name: 'Poste', exact: true }).selectOption('ASSEMBLY');
     await expect(page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', {name: /ATELIER-TEST \/ /})).toHaveCount(1);
     await choose(page, 'POS-TEST-B');
@@ -459,6 +464,7 @@ test('alerte chronomètre persistante hors filtre sans arrêt ni quantité autom
     await page.goto('/workshop/tasks');
     await choose(page, 'POS-TEST-A');
     await expect(page.getByRole('alert').filter({ hasText: 'Chronomètre à vérifier' })).toContainText('operator-a');
+    await openTasks(page);
     await page.getByRole('combobox', { name: 'Poste', exact: true }).selectOption('ASSEMBLY');
     await expect(page.getByRole('alert').filter({ hasText: 'Chronomètre à vérifier' })).toBeVisible();
     await page.reload();
@@ -525,7 +531,7 @@ test('clôture qualité : bonnes, rebut motivé et reste séparés sans double d
     expect(state.commands[0].body).toMatchObject({ quantity: 2, scrap_quantity: 1, scrap_reason: 'Défaut fictif de soudure' });
     await page.reload();
     await choose(page, 'POS-TEST-A');
-    await expect(selected(page).getByLabel('Bilan de production')).toContainText('Pièces faites');
+    await expect(selected(page).getByLabel('Bilan de production')).toContainText('Pièces bonnes');
     expect(state.tasks[0].completed_quantity).toBe(2);
     expect(state.tasks[0].scrap_quantity).toBe(1);
     await expect(selected(page).getByRole('region', { name: 'Prochaine action', exact: true })).toContainText('Attendre le contrôle du chef');
@@ -557,6 +563,7 @@ test('un opérateur polyvalent peut ouvrir le poste suivant sur sa position sans
         next_operation: { id: next.id, station_name: next.station_name, assigned_to: next.assigned_to, available_quantity: 5, status: 'PENDING' },
     }), next]);
     await page.goto('/workshop/tasks');
+    await openTasks(page);
     const list = page.getByRole('region', { name: 'Mes opérations' });
     await expect(list.getByRole('button', {name: /ATELIER-TEST \/ /}).first()).toContainText('Soudure PVC');
     await page.getByLabel('Poste', { exact: true }).selectOption('PVC_DEBIT');
@@ -597,6 +604,7 @@ test('accueil simplifié : travail prêt, groupes commande et historique sans mu
     await page.goto('/workshop/tasks');
     await expect(selected(page).getByRole('heading',{name:'ATELIER-TEST / POS-TEST-A',exact:true})).toBeVisible();
     await expect(selected(page).getByRole('button',{name:'Démarrer',exact:true})).toBeVisible();
+    await openTasks(page);
     await expect(page.getByRole('heading',{name:'Commande ATELIER-TEST',exact:true})).toBeVisible();
     await expect(page.getByRole('region',{name:'Mes opérations'}).getByRole('button',{name:/POS-FINI/})).toHaveCount(0);
     await page.getByRole('button',{name:/Terminées/}).click();
@@ -635,26 +643,25 @@ for(const width of [320,390,768,1024,1280,1440]) {
     });
 }
 
-for (const width of [390,1440,1920,2560]) {
- test(`fiche partielle compacte ${width} : quantités près de Reprendre et croquis agrandissable`,async({page},testInfo)=>{
-  await page.setViewportSize({width,height:900});await session(page);
-  const state=await mockWorkshop(page,[makeTask({status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,visual_url:'/api/v2/workshop/positions/20/visual'})]);
-  const visual=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=480;c.height=700;const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,480,700);ctx.strokeRect(30,30,420,640);return c.toDataURL('image/png').split(',')[1];});
-  await page.route('**/api/v2/workshop/positions/20/visual',route=>route.fulfill({contentType:'image/png',body:Buffer.from(visual,'base64')}));
-  await page.goto('/workshop/tasks');
-  const action=selected(page).getByRole('region',{name:'Prochaine action'});const resume=action.getByRole('button',{name:'Reprendre',exact:true});await expect(resume).toBeVisible();
-  const summary=action.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('1Pièces faites');await expect(summary).toContainText('1Restantes à faire');
-  const a=await summary.boundingBox(),b=await resume.boundingBox();
-  if(width>=1200){const box=await action.boundingBox(),panel=await selected(page).boundingBox();expect(panel.width-box.width).toBeLessThan(40);expect(box.x+box.width-b.x-b.width).toBeLessThan(20);expect(b.width/box.width).toBeGreaterThan(0.42);expect(b.width/box.width).toBeLessThan(0.52);expect(b.x).toBeGreaterThan(a.x+a.width);expect(b.x-a.x-a.width).toBeLessThan(box.width*0.2);expect(Math.abs(b.y-a.y)).toBeLessThan(48);expect((await action.boundingBox()).height).toBeLessThan(180);expect(b.height).toBeGreaterThanOrEqual(64);}else{expect(a.y+a.height).toBeLessThan(b.y);expect(b.y-a.y-a.height).toBeLessThan(160);}
-  const made=await summary.locator('.operator-good').boundingBox(),left=await summary.locator('.operator-remaining').boundingBox();expect(left.x-made.x).toBeLessThan(190);
-  expect((await selected(page).getByRole('region',{name:'Consignes du bureau'}).boundingBox()).height).toBeLessThan(180);
-  expect((await selected(page).getByRole('region',{name:'Temps de l’opération'}).boundingBox()).height).toBeLessThan(140);
-  await expect(selected(page).getByLabel('Temps actif',{exact:true})).toHaveText('00:00:00');
-  await expect(selected(page).getByLabel('Temps machine autonome',{exact:true})).toHaveText('00:00:00');
 
-  const plan=page.getByRole('img',{name:'Plan de la position POS-TEST-A',exact:true});await expect(plan).toBeVisible();expect((await plan.boundingBox()).height).toBeLessThanOrEqual(181);
-  await page.getByRole('button',{name:'Agrandir le schéma',exact:true}).click();await expect(page.getByRole('img',{name:'Schéma agrandi de la position POS-TEST-A',exact:true})).toBeVisible();
-  expect(state.commands).toEqual([]);expect(state.tasks[0].completed_quantity).toBe(1);expect(state.tasks[0].assigned_to).toBe('operator-a');
-  await page.keyboard.press('Escape');await action.screenshot({path:testInfo.outputPath(`operator-action-${width}.png`)});await page.screenshot({path:testInfo.outputPath(`operator-density-${width}.png`),fullPage:true});
+for(const size of [{width:1920,height:1080},{width:2560,height:1440},{width:768,height:1024},{width:1024,height:768}])for(const mode of ['ready','running','blocked']){
+ test(`poste 27 pouces et tablette ${size.width}x${size.height} : ${mode}`,async({page},info)=>{
+  await page.setViewportSize(size);await session(page);
+  const blocked=mode==='blocked',good=mode==='ready'?0:2;
+  const state=await mockWorkshop(page,[makeTask({status:blocked?'ISSUE':mode==='running'?'IN_PROGRESS':'PENDING',active_operator:mode==='running'?'operator-a':null,completed_quantity:good,available_quantity:5-good,scrap_quantity:blocked?1:0,issue_notes:blocked?'Défaut qualité synthétique : contrôle chef requis.':null,quantity:5,visual_url:'/api/v2/workshop/positions/20/visual',due_date:'2099-12-31',bureau_spec:{opening:'Ouvrant droit fictif',instructions:'Contrôler la finition avant fabrication.'},next_operation:{id:102,station_name:'Soudure PVC',assigned_to:'operator-b',available_quantity:good,status:'PENDING'}})]);
+  const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=600;c.height=500;const x=c.getContext('2d');x.fillStyle='#fffefb';x.fillRect(0,0,600,500);x.strokeStyle='#285d50';x.lineWidth=5;x.strokeRect(120,40,360,400);x.strokeRect(140,60,160,360);x.strokeRect(320,60,140,360);x.font='18px sans-serif';x.fillStyle='#285d50';x.fillText('Croquis entièrement fictif',190,480);return c.toDataURL('image/png').split(',')[1]});
+  await page.route('**/api/v2/workshop/positions/20/visual',route=>route.fulfill({contentType:'image/png',body:Buffer.from(png,'base64')}));
+  await page.route('**/api/v2/workshop/production-goals',route=>json(route,[{id:701,label:'Portes et ensembles fictifs',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:'2026-01-01',ends_on:'2099-12-31',completed_quantity:10+good,target_quantity:20,percent:(10+good)*5,remaining_quantity:10-good,state:'active',archived:false}]));
+  await page.goto('/workshop/tasks');const detail=selected(page);await expect(detail.getByRole('img',{name:'Plan de la position POS-TEST-A',exact:true})).toBeVisible();
+  const summary=detail.getByRole('region',{name:'Bilan de production'});await expect(summary.locator('.operator-good strong')).toHaveText(String(good));await expect(summary.locator('.operator-remaining strong')).toHaveText(String(5-good));await expect(summary.locator('.operator-scrap strong')).toHaveText(blocked?'1':'0');
+  await expect(detail.getByRole('progressbar',{name:'Avancement de l’opération'})).toHaveAttribute('value',String(good));
+  const button=detail.getByRole('button',{name:blocked?'En attente du contrôle du chef':mode==='running'?'Déclarer une quantité terminée':'Démarrer',exact:true});await expect(button).toBeVisible();if(blocked)await expect(button).toBeDisabled();else await expect(button).toBeEnabled();
+  const b=await button.boundingBox();expect(b.height).toBeGreaterThanOrEqual(64);expect(b.y+b.height).toBeLessThan(size.height);
+  const drawing=await detail.getByRole('region',{name:'Fiche technique de la position'}).boundingBox(),action=await detail.getByRole('region',{name:'Prochaine action'}).boundingBox();if(size.width>=1024)expect(drawing.x+drawing.width).toBeLessThan(action.x);else expect(action.y).toBeLessThan(drawing.y);
+  await expect(page.getByRole('complementary',{name:'Mes objectifs de production'}).getByRole('progressbar')).toHaveAttribute('value',String(10+good));
+  await expect(page.locator('.operator-time-followup')).not.toHaveAttribute('open','');await page.locator('.operator-time-followup>summary').click();await expect(detail.getByLabel('Temps actif',{exact:true})).toBeVisible();await expect(detail.getByRole('region',{name:'Relais vers le poste suivant'})).toContainText('operator-b');await page.locator('.operator-time-followup>summary').click();
+  await page.getByRole('button',{name:/^Mes fiches/}).click();await expect(page.getByRole('dialog',{name:'Mes fiches'})).toBeVisible();await expect(page.getByRole('button',{name:/Toutes les tâches/})).toBeVisible();await page.getByRole('button',{name:'Fermer les fiches',exact:true}).click();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(state.commands).toEqual([]);
+  await page.screenshot({path:info.outputPath(`operator-integrated-${size.width}-${mode}-synthetic.png`),fullPage:true});
  });
 }
