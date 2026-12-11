@@ -85,3 +85,109 @@ def test_shared_pin_remains_ambiguous_with_debit_secondary_role(setup):
     with sessions() as db:
         extra=models.Role(name="DEBIT_OPERATOR");db.add(extra);user=db.query(models.User).filter(models.User.username=="operator-b").one();user.secondary_roles.append(extra);db.commit()
     assert client.post("/workshop-kiosk/token",json={"pin":"1234"}).status_code==401
+
+def operator_id(sessions, name="operator-a"):
+    with sessions() as db:
+        return db.query(models.User).filter(models.User.username == name).one().id
+
+
+def test_directory_is_minimal_active_and_not_cached(setup):
+    client, sessions = setup
+    add(sessions, first_name="Alice", last_name="Martin", email="private@example.invalid", phone="secret-test")
+    add(sessions, "operator-b", first_name="Benoît", last_name="Durand")
+    add(sessions, "inactive", is_active=False)
+    add(sessions, "admin-test", role="ADMIN")
+    add(sessions, "email-only", access_mode="EMAIL")
+    add(sessions, "pending-test", invitation_status="PENDING")
+    add(sessions, "no-pin", pin_hash=None)
+    response = client.get("/workshop-kiosk/operators")
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert [row["display_name"] for row in response.json()] == ["Alice Martin", "Benoît Durand"]
+    assert all(set(row) == {"id", "display_name"} for row in response.json())
+    assert not any(word in response.text for word in ["pin_hash", "email", "permissions", "phone", "private@example", "admin-test"])
+
+
+def test_directory_homonyms_are_distinguishable_and_fallback_uses_username(setup):
+    client, sessions = setup
+    add(sessions); add(sessions, "operator-b")
+    add(sessions, "operator-c", first_name=None, last_name=None)
+    labels = [row["display_name"] for row in client.get("/workshop-kiosk/operators").json()]
+    assert len(set(labels)) == 3
+    assert "Opérateur test (operator-a)" in labels and "Opérateur test (operator-b)" in labels
+    assert "operator-c" in labels
+
+
+def test_directory_excludes_privileged_secondary_role_and_missing_grant(setup):
+    client, sessions = setup; add(sessions)
+    with sessions() as db:
+        role = models.Role(name="ADMIN"); db.add(role)
+        user = db.query(models.User).one(); user.secondary_roles.append(role); db.commit()
+    assert client.get("/workshop-kiosk/operators").json() == []
+    with sessions() as db:
+        user = db.query(models.User).one(); user.secondary_roles.clear()
+        role = db.query(models.Role).filter(models.Role.name == "OPERATOR").one(); role.permissions.clear(); db.commit()
+    assert client.get("/workshop-kiosk/operators").json() == []
+
+
+def test_selected_account_uses_its_own_pin_only(setup):
+    client, sessions = setup
+    add(sessions); add(sessions, "operator-b", pin="5678")
+    a, b = operator_id(sessions), operator_id(sessions, "operator-b")
+    assert client.post("/workshop-kiosk/token", json={"operator_id": b, "pin": "1234"}).status_code == 401
+    assert client.post("/workshop-kiosk/token", json={"operator_id": a, "pin": "5678"}).status_code == 401
+    response = client.post("/workshop-kiosk/token", json={"operator_id": b, "pin": "5678"})
+    assert response.status_code == 200 and response.json()["username"] == "operator-b"
+    with sessions() as db:
+        claims = security.authenticate_token(response.json()["access_token"], db)
+        assert claims["sub"] == "operator-b" and claims["kiosk"] is True
+
+
+def test_selected_account_disambiguates_shared_pin_but_legacy_remains_closed(setup):
+    client, sessions = setup; add(sessions); add(sessions, "operator-b")
+    for name in ["operator-a", "operator-b"]:
+        response = client.post("/workshop-kiosk/token", json={"operator_id": operator_id(sessions, name), "pin": "1234"})
+        assert response.status_code == 200 and response.json()["username"] == name
+    assert client.post("/workshop-kiosk/token", json={"pin": "1234"}).status_code == 401
+
+
+@pytest.mark.parametrize("options", [{"is_active": False}, {"role": "ADMIN"}, {"access_mode": "EMAIL"}, {"invitation_status": "PENDING"}])
+def test_selection_does_not_bypass_ineligibility(setup, options):
+    client, sessions = setup; add(sessions, **options)
+    assert client.post("/workshop-kiosk/token", json={"operator_id": operator_id(sessions), "pin": "1234"}).status_code == 401
+
+
+def test_changing_selection_does_not_reset_attempt_budget(setup):
+    client, sessions = setup; add(sessions); add(sessions, "operator-b", pin="5678")
+    for n in range(5):
+        identifier = operator_id(sessions, "operator-a" if n % 2 else "operator-b")
+        assert client.post("/workshop-kiosk/token", json={"operator_id": identifier, "pin": "9876"}).status_code == 401
+    response = client.post("/workshop-kiosk/token", json={"operator_id": operator_id(sessions), "pin": "1234"})
+    assert response.status_code == 429 and "Retry-After" in response.headers
+
+
+@pytest.mark.parametrize("identifier", [0, -1, "1", True, {}])
+def test_operator_selector_requires_positive_integer(setup, identifier):
+    client, _ = setup
+    assert client.post("/workshop-kiosk/token", json={"operator_id": identifier, "pin": "1234"}).status_code == 422
+
+
+def test_unknown_selected_id_is_denied_without_identity_leak(setup):
+    client, sessions = setup; add(sessions)
+    response = client.post("/workshop-kiosk/token", json={"operator_id": 999999, "pin": "1234"})
+    assert response.status_code == 401 and "operator-a" not in response.text
+
+
+def test_directory_and_login_execute_no_database_writes(setup):
+    from sqlalchemy import event
+    client, sessions = setup; add(sessions)
+    engine = sessions.kw["bind"]; writes = []
+    def record(conn, cursor, statement, params, context, many):
+        if statement.strip().split()[0].upper() in {"INSERT", "UPDATE", "DELETE"}:
+            writes.append(statement)
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        row = client.get("/workshop-kiosk/operators").json()[0]
+        assert client.post("/workshop-kiosk/token", json={"operator_id": row["id"], "pin": "1234"}).status_code == 200
+        assert writes == []
+    finally:
+        event.remove(engine, "before_cursor_execute", record)

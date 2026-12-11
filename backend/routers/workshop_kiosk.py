@@ -1,6 +1,6 @@
 """PIN-only operator access. No assignments, task sessions or production writes."""
 from datetime import timedelta
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from .. import database, models
@@ -11,7 +11,34 @@ router = APIRouter(prefix="/workshop-kiosk", tags=["Workshop kiosk"])
 kiosk_rate_limiter = LoginRateLimiter(max_failures=5, window_seconds=60, block_seconds=600)
 
 class KioskCredentials(BaseModel):
+    operator_id: int | None = Field(default=None, gt=0, strict=True)
     pin: str = Field(min_length=4, max_length=4, pattern=r"^[0-9]{4}$", repr=False)
+
+def eligible_operator(user):
+    return (user.role == "OPERATOR" and user.is_active
+            and set(user.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"})
+            and user.access_mode in ("PIN", "HYBRID")
+            and user.invitation_status == "ACTIVE" and bool(user.pin_hash))
+
+
+def operator_permissions(db, user):
+    permissions = security.get_permissions_for_roles(db, user.role_names)
+    return permissions if "PROD_VIEW" in permissions and "*" not in permissions else None
+
+
+@router.get("/operators")
+def kiosk_operators(response: Response, db: Session = Depends(database.get_db)):
+    # Shared welcome exposes names only, never hashes, contact details or grants.
+    response.headers["Cache-Control"] = "no-store"
+    users = db.query(models.User).filter(models.User.role == "OPERATOR", models.User.is_active.is_(True)).all()
+    users = [user for user in users if eligible_operator(user) and operator_permissions(db, user)]
+    labels = {user.id: " ".join(part.strip() for part in (user.first_name, user.last_name) if part and part.strip()) or user.username for user in users}
+    counts = {}
+    for label in labels.values():
+        counts[label.casefold()] = counts.get(label.casefold(), 0) + 1
+    result = [{"id": user.id, "display_name": labels[user.id] if counts[labels[user.id].casefold()] == 1 else f"{labels[user.id]} ({user.username})"} for user in users]
+    return sorted(result, key=lambda item: (item["display_name"].casefold(), item["id"]))
+
 
 @router.post("/token")
 def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = Depends(database.get_db)):
@@ -20,10 +47,14 @@ def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = D
     remaining = kiosk_rate_limiter.check_blocked(key)
     if remaining:
         raise HTTPException(429, "Trop de tentatives. Réessayez plus tard.", headers={"Retry-After": str(remaining)})
-    candidates = db.query(models.User).filter(models.User.role == "OPERATOR", models.User.is_active.is_(True)).all()
+    query = db.query(models.User).filter(models.User.role == "OPERATOR", models.User.is_active.is_(True))
+    if credentials.operator_id is not None:
+        query = query.filter(models.User.id == credentials.operator_id)
+    # Compatibility for terminals not yet refreshed during rollout; ambiguous PINs stay denied.
+    candidates = query.all()
     matches = []
     for user in candidates:
-        if not set(user.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"}) or user.access_mode not in ("PIN", "HYBRID") or user.invitation_status != "ACTIVE":
+        if not eligible_operator(user):
             continue
         try:
             matched = bool(user.pin_hash) and security.verify_password(credentials.pin, user.pin_hash)
@@ -36,8 +67,8 @@ def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = D
         kiosk_rate_limiter.record_failure(key)
         raise HTTPException(401, "Accès impossible avec ce PIN. Vérifiez-le ou contactez le responsable.")
     user = matches[0]
-    permissions = security.get_permissions_for_roles(db, user.role_names)
-    if "PROD_VIEW" not in permissions or "*" in permissions:
+    permissions = operator_permissions(db, user)
+    if permissions is None:
         kiosk_rate_limiter.record_failure(key)
         raise HTTPException(401, "Accès impossible avec ce PIN. Vérifiez-le ou contactez le responsable.")
     kiosk_rate_limiter.reset(key)

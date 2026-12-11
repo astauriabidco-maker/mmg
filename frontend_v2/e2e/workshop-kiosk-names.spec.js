@@ -1,0 +1,85 @@
+import {test,expect} from '@playwright/test';
+// Entirely synthetic operators, PINs and production responses. Never a real backend.
+const people=[{id:11,display_name:'Alice Martin'},{id:12,display_name:'Benoît Durand'}];
+async function mock(page,options={}) {
+ const calls=[];
+ await page.routeWebSocket(/\/ws\//,()=>{});
+ await page.route('**/api/**',async route=>{
+  const r=route.request(),path=new URL(r.url()).pathname;calls.push({path,method:r.method(),body:r.postData()});
+  const reply=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+  if(path==='/api/workshop-kiosk/operators')return reply(options.people||people,options.directoryError?503:200);
+  if(path==='/api/workshop-kiosk/token'){
+   const body=r.postDataJSON();expect(Object.keys(body).sort()).toEqual(['operator_id','pin']);
+   if(options.hold)await options.hold;
+   if(options.tokenError)return reply({detail:'Indisponible'},options.tokenError);
+   if(!((body.operator_id===11&&body.pin==='1111')||(body.operator_id===12&&body.pin==='2222')))return reply({detail:'Accès impossible'},401);
+   return reply({access_token:'synthetic-names-'+body.operator_id,username:body.operator_id===11?'operator-a':'operator-b',display_name:body.operator_id===11?'Alice Martin':'Benoît Durand',role:'OPERATOR',roles:['OPERATOR'],stations:['PVC_PACKAGING'],permissions:['PROD_VIEW','planning:start','planning:stop','planning:pause','planning:report_issue']});
+  }
+  if(r.method()!=='GET')throw Error('Unexpected business mutation '+path);
+  if(path==='/api/v2/workshop/tasks')return reply([{id:101,order_id:10,order_reference:'KIOSK-TEST',position_id:20,position_reference:'POSITION-A',station:'PVC_PACKAGING',station_name:'Emballage PVC',material:'PVC',assigned_to:r.headers().authorization?.includes('12')?'operator-b':'operator-a',active_operator:null,status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,active_seconds:35,priority:25}]);
+  return reply([]);
+ });return calls;
+}
+const writes=calls=>calls.filter(c=>c.method!=='GET'&&c.path!=='/api/workshop-kiosk/token');
+async function choose(page,name='Alice Martin'){await page.getByRole('button',{name,exact:true}).click();await expect(page.getByLabel('PIN personnel',{exact:true})).toBeFocused();}
+async function enter(page,pin='1111'){await page.getByLabel('PIN personnel',{exact:true}).fill(pin);await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();}
+
+test('sélection du nom puis PIN lié, accès aux tâches et retour sans mutation',async({page},info)=>{
+ const calls=await mock(page);await page.goto('/atelier');
+ await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);await choose(page);
+ await expect(page.getByRole('heading',{name:'Alice Martin',exact:true})).toBeVisible();await enter(page);
+ await expect(page.getByRole('heading',{name:'Mes tâches opérateur',exact:true})).toBeVisible();
+ const summary=page.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('1Restantes à faire');
+ await expect(page.getByRole('button',{name:'Reprendre',exact:true})).toBeVisible();
+ expect(calls.filter(c=>c.path.endsWith('/token'))).toHaveLength(1);
+ expect(JSON.parse(calls.find(c=>c.path.endsWith('/token')).body)).toEqual({operator_id:11,pin:'1111'});
+ await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
+ expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
+});
+
+test('PIN d’un autre opérateur refusé puis changement avec effacement des chiffres',async({page})=>{
+ const calls=await mock(page);await page.goto('/atelier');await choose(page);await enter(page,'2222');
+ await expect(page.getByRole('alert')).toContainText('PIN non reconnu pour cet opérateur');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');
+ await page.getByLabel('PIN personnel',{exact:true}).fill('12');await page.getByRole('button',{name:'Changer d’opérateur',exact:true}).click();await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeFocused();
+ await choose(page,'Benoît Durand');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');await enter(page,'2222');await expect(page.getByText('Benoît Durand · Mon espace atelier',{exact:true})).toBeVisible();expect(writes(calls)).toEqual([]);
+});
+
+test('annuler pendant la connexion ne laisse aucune session tardive',async({page})=>{
+ let release;const hold=new Promise(resolve=>{release=resolve;});const calls=await mock(page,{hold});
+ await page.goto('/atelier');await choose(page);await enter(page);await expect.poll(()=>calls.filter(c=>c.path.endsWith('/token')).length).toBe(1);
+ await page.getByRole('button',{name:'Changer d’opérateur',exact:true}).click();release();
+ await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
+ expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
+});
+
+test('liste indisponible : réessai, aucun accès PIN sans sélection',async({page})=>{
+ await mock(page,{directoryError:true});await page.goto('/atelier');
+ await expect(page.getByRole('alert')).toContainText('liste des opérateurs est indisponible');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
+ await page.route('**/api/workshop-kiosk/operators',route=>route.fulfill({contentType:'application/json',body:JSON.stringify(people)}));await page.getByRole('button',{name:'Réessayer la liste',exact:true}).click();await choose(page);
+});
+test('liste vide : demande au responsable sans faux compte ni formulaire PIN',async({page})=>{
+ await mock(page,{people:[]});await page.goto('/atelier');await expect(page.getByText('Aucun opérateur disponible sur cette borne. Contactez le responsable de l’atelier.',{exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
+});
+test('compte devenu indisponible et limitation : aucune connexion de substitution',async({page})=>{
+ const calls=await mock(page,{tokenError:429});await page.goto('/atelier');await choose(page);await enter(page);
+ await expect(page.getByRole('alert')).toContainText('Trop de tentatives');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
+});
+
+for(const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,800],[1920,1080],[2560,1440]]){
+ test('noms et pavé tactile responsive '+width+'x'+height,async({page},info)=>{
+  const many=[...people,...Array.from({length:10},(_,i)=>({id:30+i,display_name:'Opérateur synthétique '+(i+1)}))];
+  const calls=await mock(page,{people:many});await page.setViewportSize({width,height});await page.goto('/atelier');
+  const person=page.getByRole('button',{name:'Alice Martin',exact:true});await expect(person).toBeVisible();expect((await person.boundingBox()).height).toBeGreaterThanOrEqual(64);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if([1080,1920].includes(width))await page.screenshot({path:info.outputPath('operator-names-'+width+'-synthetic.png'),fullPage:true});
+  await page.getByRole('searchbox',{name:'Chercher mon nom',exact:true}).fill('Alice');await expect(page.locator('.mmg-kiosk-person')).toHaveCount(1);
+  await choose(page);await expect(page.getByRole('button',{name:'Accéder à mes tâches',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'1',exact:true}).click();await page.getByRole('button',{name:'2',exact:true}).click();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('12');
+  await page.getByRole('button',{name:'Effacer le dernier chiffre',exact:true}).click();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('1');
+  expect((await page.getByRole('button',{name:'1',exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(64);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if([1080,1920].includes(width))await page.screenshot({path:info.outputPath('operator-selected-'+width+'-synthetic.png'),fullPage:true});
+  expect(calls.filter(c=>c.path.endsWith('/token'))).toEqual([]);expect(writes(calls)).toEqual([]);
+ });
+}

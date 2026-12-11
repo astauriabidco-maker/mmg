@@ -67,8 +67,8 @@ export const AuthProvider = ({ children }) => {
         return false;
     };
 
-    const loginKiosk = async (pin, signal) => {
-        const { data } = await api.post('/workshop-kiosk/token', { pin }, { signal });
+    const loginKiosk = async (pin, signal, operatorId) => {
+        const { data } = await api.post('/workshop-kiosk/token', { pin, operator_id: operatorId }, { signal });
         if (signal?.aborted) throw new Error('Connexion annulée');
         const loggedInUser = { username: data.username, display_name: data.display_name, role: data.role, roles: data.roles, stations: data.stations, permissions: data.permissions, kiosk: true };
         await queryClient.cancelQueries();
