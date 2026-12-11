@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+async function toggleOptions(page){if(await page.locator('.operator-options-dialog').getAttribute('open')===null)await page.getByRole('button',{name:'Options',exact:true}).click();else await page.getByRole('button',{name:'Fermer les options',exact:true}).click();}
 
 // Entirely synthetic workshop data. No client PDF or live backend is used.
 const permissions = ['PROD_VIEW', 'planning:start', 'planning:pause', 'planning:stop', 'planning:report_issue'];
@@ -101,13 +102,13 @@ async function mockWorkshop(page, tasks, options = {}) {
     return state;
 }
 
-const selected = page => page.getByRole('region', { name: 'Opération sélectionnée' });
+const selected = page => page.locator('[aria-label="Opération sélectionnée"]');
 const openTasks=async page=>{if(!await page.locator('.operator-task-dialog').evaluate(el=>el.open))await page.getByRole('button',{name:/^Mes fiches/}).click();};
 const choose = async (page, reference) => {
     if(!await page.locator('.operator-task-dialog').evaluate(el=>el.open))await page.getByRole('button',{name:/^Mes fiches/}).click();
     await page.getByRole('button', { name: /Toutes les tâches/ }).click();
     await page.getByRole('region', { name: 'Mes opérations' }).getByRole('button', { name: new RegExp(reference) }).click();
-    if((await page.locator('.operator-time-followup').getAttribute('open'))===null)await page.locator('.operator-time-followup>summary').click();
+    
 };
 
 test('cycle autonome : temps séparés, autre commande possible et contrôle humain avant quantité', async ({ page }) => {
@@ -341,7 +342,7 @@ test('motif obligatoire, erreur Pydantic lisible, hors ligne et permissions exis
     await expect(page.getByText('Hors ligne — actions indisponibles')).toBeVisible();
     await expect(selected(page).getByRole('button', { name: 'Signaler un blocage', includeHidden: true })).toBeDisabled();
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await page.locator('.operator-options>summary').click();
+    await toggleOptions(page);
     await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toBeEnabled();
 });
 
@@ -408,7 +409,7 @@ test('PROD_VIEW seul permet la consultation sans actions et garde les filtres et
     await choose(page, 'POS-TEST-B');
     await expect(selected(page).getByRole('button', { name: 'Démarrer', exact: true, includeHidden: true })).toBeDisabled();
     await expect(selected(page).getByRole('button', { name: 'Signaler un blocage', includeHidden: true })).toBeDisabled();
-    await expect(page.getByRole('link', { name: 'Postes atelier' })).toHaveAttribute('href', '/dashboard/PVC_DEBIT');
+    await expect(page.getByRole('button', { name: 'Postes atelier',exact:true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Déconnexion' })).toBeVisible();
 });
 
@@ -657,9 +658,9 @@ for(const size of [{width:1920,height:1080},{width:2560,height:1440},{width:768,
   await expect(detail.getByRole('progressbar',{name:'Avancement de l’opération'})).toHaveAttribute('value',String(good));
   const button=detail.getByRole('button',{name:blocked?'En attente du contrôle du chef':mode==='running'?'Déclarer une quantité terminée':'Démarrer',exact:true});await expect(button).toBeVisible();if(blocked)await expect(button).toBeDisabled();else await expect(button).toBeEnabled();
   const b=await button.boundingBox();expect(b.height).toBeGreaterThanOrEqual(64);expect(b.y+b.height).toBeLessThan(size.height);
-  const drawing=await detail.getByRole('region',{name:'Fiche technique de la position'}).boundingBox(),action=await detail.getByRole('region',{name:'Prochaine action'}).boundingBox();if(size.width>=1024)expect(drawing.x+drawing.width).toBeLessThan(action.x);else expect(action.y).toBeLessThan(drawing.y);
+  const drawing=await detail.getByRole('region',{name:'Fiche technique de la position'}).boundingBox(),action=await detail.getByRole('region',{name:'Prochaine action'}).boundingBox();if(size.width>700)expect(drawing.x+drawing.width).toBeLessThan(action.x);else expect(action.y).toBeLessThan(drawing.y);
   await expect(page.getByRole('complementary',{name:'Mes objectifs de production'}).getByRole('progressbar')).toHaveAttribute('value',String(10+good));
-  await expect(page.locator('.operator-time-followup')).not.toHaveAttribute('open','');await page.locator('.operator-time-followup>summary').click();await expect(detail.getByLabel('Temps actif',{exact:true})).toBeVisible();await expect(detail.getByRole('region',{name:'Relais vers le poste suivant'})).toContainText('operator-b');await page.locator('.operator-time-followup>summary').click();
+  await expect(page.locator('.operator-time-followup')).toBeVisible();await expect(detail.getByLabel('Temps actif',{exact:true})).toBeVisible();await expect(detail.getByRole('region',{name:'Relais vers le poste suivant'})).toContainText('operator-b');
   await page.getByRole('button',{name:/^Mes fiches/}).click();await expect(page.getByRole('dialog',{name:'Mes fiches'})).toBeVisible();await expect(page.getByRole('button',{name:/Toutes les tâches/})).toBeVisible();await page.getByRole('button',{name:'Fermer les fiches',exact:true}).click();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(state.commands).toEqual([]);
   await page.screenshot({path:info.outputPath(`operator-integrated-${size.width}-${mode}-synthetic.png`),fullPage:true});

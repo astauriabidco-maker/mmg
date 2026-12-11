@@ -113,3 +113,82 @@ html[data-mmg-theme] #root .operator-workstation [aria-label="Prochaine action"]
  html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article>div:first-child img{height:220px}
  html[data-mmg-theme] #root .operator-workstation [aria-label="Fiche technique de la position"]>article>div:first-child>div:first-child{min-height:220px}
 }
+
+/* Simultaneous operator board, prioritised for a 27-inch workstation. */
+html[data-mmg-theme] #root main.operator-fullboard{height:100dvh;min-height:0;padding:16px 24px;display:flex;flex-direction:column;overflow:hidden;font-size:15px}
+html[data-mmg-theme] #root .operator-fullboard .operator-page-header{flex:none;padding:0 52px 10px 0;margin:0 0 8px;gap:14px}
+html[data-mmg-theme] #root .operator-fullboard .operator-identity h1{font-size:23px}
+html[data-mmg-theme] #root .operator-fullboard .operator-identity p{font-size:13px;margin:2px 0}
+html[data-mmg-theme] #root .operator-fullboard .operator-workstation-tools{gap:8px}
+html[data-mmg-theme] #root .operator-fullboard .operator-session-controls p{font-size:11px;margin:3px 0 0}
+html[data-mmg-theme] #root .operator-fullboard .mmg-operation-workspace{flex:1;min-height:0}
+html[data-mmg-theme] #root .operator-fullboard .operator-detail-column{height:100%;min-height:0}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Opération sélectionnée"]{height:100%;display:flex;flex-direction:column;min-height:0}
+html[data-mmg-theme] #root .operator-fullboard .operator-task-heading{gap:8px 14px;margin:0 0 6px;flex:none}
+html[data-mmg-theme] #root .operator-fullboard .operator-task-heading h2{font-size:27px!important}
+html[data-mmg-theme] #root .operator-fullboard .operator-task-heading .operator-station{font-size:17px}
+html[data-mmg-theme] #root .operator-fullboard .operator-change-task{margin-left:auto}
+html[data-mmg-theme] #root .operator-fullboard .mmg-execution-zone{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr) minmax(0,.82fr);gap:24px;margin:12px 0 0;align-items:start}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Fiche technique de la position"]{grid-row:1;grid-column:1}
+html[data-mmg-theme] #root .operator-fullboard .operator-production-pane{grid-row:1;grid-column:2;min-width:0}
+html[data-mmg-theme] #root .operator-fullboard .operator-goals-slot{grid-row:1;grid-column:3;margin:0;min-width:0;display:grid;gap:12px;align-content:start}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Fiche technique de la position"]>article>div:first-child>div:first-child{min-height:0;padding:12px}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Fiche technique de la position"]>article>div:first-child img{height:clamp(170px,29vh,380px);max-height:29vh}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Fiche technique de la position"]>article>div:first-child{gap:12px}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Fiche technique de la position"] dl{gap:10px 20px;font-size:14px}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Fiche technique de la position"] dl.space-y-2{grid-template-columns:1fr}
+html[data-mmg-theme] #root .operator-fullboard .operator-block-state{padding:10px 12px;margin:0 0 10px;font-size:15px}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Prochaine action"]>p{font-size:16px;line-height:1.4;margin-bottom:12px}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Prochaine action"]>.operator-issue-notes{padding:10px 12px}
+html[data-mmg-theme] #root .operator-fullboard .operator-production-summary{gap:6px 16px;margin-bottom:12px}
+html[data-mmg-theme] #root .operator-fullboard .operator-production-summary .operator-good strong{font-size:64px}
+html[data-mmg-theme] #root .operator-fullboard .operator-operation-progress{margin-bottom:14px}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Prochaine action"]>button{min-height:72px!important;font-size:23px}
+html[data-mmg-theme] #root .operator-fullboard .operator-secondary-actions{gap:10px;margin-top:10px}
+html[data-mmg-theme] #root .operator-fullboard .operator-secondary-actions button{min-height:56px!important;flex-basis:160px}
+html[data-mmg-theme] #root .operator-fullboard .operator-time-followup{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
+html[data-mmg-theme] #root .operator-fullboard .operator-time-followup>h3{font-size:17px;font-weight:700;margin:0 0 8px}
+html[data-mmg-theme] #root .operator-fullboard .operator-time-summary{padding:0;gap:12px;font-size:14px}
+html[data-mmg-theme] #root .operator-fullboard .operator-time-summary p{margin:2px 0}
+html[data-mmg-theme] #root .operator-fullboard .operator-progress-meta{font-size:13px;margin-top:8px}
+html[data-mmg-theme] #root .operator-fullboard .operator-estimate{font-size:13px;margin:6px 0}
+html[data-mmg-theme] #root .operator-fullboard .mmg-production-goals{display:block;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0 0 12px;background:transparent}
+html[data-mmg-theme] #root .operator-fullboard .mmg-production-goals h2{font-size:18px}
+html[data-mmg-theme] #root .operator-fullboard .operator-goal-period{margin:10px 0}
+html[data-mmg-theme] #root .operator-fullboard .mmg-production-goal{display:block;padding:8px 0}
+html[data-mmg-theme] #root .operator-fullboard .mmg-production-goal>div:first-child{display:block}
+html[data-mmg-theme] #root .operator-fullboard .mmg-production-goal h3{font-size:15px}
+html[data-mmg-theme] #root .operator-fullboard .mmg-production-goal p{font-size:12px;margin:3px 0}
+html[data-mmg-theme] #root .operator-fullboard .mmg-production-goal>div:first-child>div:last-child{display:flex;margin-top:8px;font-size:18px}
+html[data-mmg-theme] #root .operator-fullboard .operator-guidance h3{font-size:17px;margin:0 0 8px}
+html[data-mmg-theme] #root .operator-fullboard .operator-followup{margin:8px 0;font-size:13px}
+html[data-mmg-theme] #root .operator-fullboard .operator-followup h4{font-weight:700;margin:0 0 3px}
+html[data-mmg-theme] #root .operator-fullboard .operator-followup dl{gap:12px;font-size:13px}
+html[data-mmg-theme] #root .operator-fullboard .operator-followup dd{font-size:15px}
+html[data-mmg-theme] #root .operator-fullboard .operator-goals-slot>p{font-size:13px;margin:0}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Relais vers le poste suivant"]{padding:10px 12px;margin:0;font-size:13px}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Vigilance chronomètres"] [role="alert"]{padding:8px 12px;margin:4px 0 8px}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Vigilance chronomètres"] p{font-size:13px;line-height:1.35;margin:0}
+html[data-mmg-theme] #root .operator-fullboard [aria-label="Vigilance chronomètres"] p:not(:first-child){display:inline;margin-right:6px}
+html[data-mmg-theme] #root .operator-fullboard button:not(:disabled){text-decoration:none;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:white;min-height:48px;font-weight:700;padding:10px 14px}
+html[data-mmg-theme] #root .operator-fullboard .operator-secondary-actions button:not(:disabled){background:var(--accent)!important;color:white!important}
+html[data-mmg-theme] #root .operator-fullboard .operator-secondary-actions button:not(:disabled):nth-child(2){background:#a65a10!important;border-color:#a65a10}
+html[data-mmg-theme] #root .operator-fullboard .operator-secondary-actions button:not(:disabled):last-child{background:#a32d35!important;border-color:#a32d35}
+html[data-mmg-theme] #root .operator-fullboard [aria-pressed="false"]{background:#e2efe9!important;color:#214e42!important}
+html[data-mmg-theme] #root .operator-fullboard .operator-task-choice.border-red-400{background:#a32d35!important;color:white!important}
+html[data-mmg-theme] #root .operator-fullboard .operator-task-choice.border-orange-300{background:#a65a10!important;color:white!important}
+html[data-mmg-theme] #root .operator-fullboard button:disabled{opacity:1;background:#e4e6df!important;color:#566055!important;border:1px solid #bac1b3}
+html[data-mmg-theme] #root .operator-fullboard :is(.operator-options-dialog,.operator-action-dialog){position:fixed;inset:0;margin:auto;width:min(760px,calc(100vw - 32px));max-height:calc(100dvh - 32px);border:1px solid var(--line);border-radius:12px;padding:24px;background:var(--surface);color:var(--ink)}
+html[data-mmg-theme] #root .operator-fullboard :is(.operator-options-dialog,.operator-action-dialog)::backdrop{background:#29352f99}
+html[data-mmg-theme] #root .operator-fullboard .operator-options-dialog h2{font-size:22px;margin-bottom:16px}
+html[data-mmg-theme] #root .operator-fullboard .operator-sync{position:static;width:auto;max-width:none;padding:0;border:0;box-shadow:none;background:transparent;margin-bottom:20px}
+html[data-mmg-theme] #root .operator-fullboard .operator-action-form{margin:0;padding:0;border:0}
+html[data-mmg-theme] #root:has(.operator-fullboard) button[aria-label="Ouvrir Aya"]{position:fixed;top:14px;right:12px;bottom:auto;margin:0;width:40px;height:40px;z-index:20}
+@media(min-width:2200px){html[data-mmg-theme] #root main.operator-fullboard{padding:24px 36px;font-size:18px}html[data-mmg-theme] #root .operator-fullboard .operator-task-heading h2{font-size:34px!important}html[data-mmg-theme] #root .operator-fullboard .mmg-execution-zone{gap:36px}html[data-mmg-theme] #root .operator-fullboard .operator-production-summary .operator-good strong{font-size:80px}}
+@media(max-width:1399px){html[data-mmg-theme] #root main.operator-fullboard{height:auto;min-height:100dvh;overflow:visible;padding:12px 16px}html[data-mmg-theme] #root .operator-fullboard .mmg-execution-zone{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}html[data-mmg-theme] #root .operator-fullboard .operator-goals-slot{grid-column:1/-1;grid-row:2;grid-template-columns:1fr 1fr;gap:16px}html[data-mmg-theme] #root .operator-fullboard [aria-label="Opération sélectionnée"]{height:auto}html[data-mmg-theme] #root .operator-fullboard .operator-task-heading h2{font-size:24px!important}}
+@media(max-width:700px){html[data-mmg-theme] #root .operator-fullboard .operator-page-header{display:flex;flex-wrap:wrap;padding-right:42px}html[data-mmg-theme] #root .operator-fullboard .operator-identity{flex:1 1 100%}html[data-mmg-theme] #root .operator-fullboard .operator-session-controls{grid-column:auto;grid-row:auto;width:auto;text-align:left}html[data-mmg-theme] #root .operator-fullboard .operator-task-heading{align-items:flex-start}html[data-mmg-theme] #root .operator-fullboard .operator-change-task{margin-left:0}html[data-mmg-theme] #root .operator-fullboard .mmg-execution-zone{display:flex;flex-direction:column}html[data-mmg-theme] #root .operator-fullboard .operator-production-pane{order:-1;width:100%}html[data-mmg-theme] #root .operator-fullboard .operator-goals-slot{display:block;width:100%}}
+
+/* Compact simultaneous dossier metadata. */
+html[data-mmg-theme] #root .operator-fullboard .operator-support-grid{margin:0}html[data-mmg-theme] #root .operator-fullboard .operator-guidance{display:block}html[data-mmg-theme] #root .operator-fullboard .operator-followup{margin:6px 0}html[data-mmg-theme] #root .operator-fullboard .operator-goals-slot{gap:10px}
+
+html[data-mmg-theme] #root .operator-fullboard .operator-action-dialog-header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}html[data-mmg-theme] #root .operator-fullboard .operator-action-dialog-header h2{font-size:22px;font-weight:700}html[data-mmg-theme] #root .operator-fullboard .operator-action-dialog-header button{min-height:64px!important}

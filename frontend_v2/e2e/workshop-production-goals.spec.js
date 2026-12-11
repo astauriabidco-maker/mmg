@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+async function toggleOptions(page){if(await page.locator('.operator-options-dialog').getAttribute('open')===null)await page.getByRole('button',{name:'Options',exact:true}).click();else await page.getByRole('button',{name:'Fermer les options',exact:true}).click();}
 const station = { code: 'PVC_DEBIT', display_name: 'Débit PVC' };
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date());
 const json = (route, data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
@@ -71,14 +72,14 @@ for (const width of [1440, 390]) test(`objectifs bureau, chef et opérateur · $
     await page.getByRole('button',{name:/^Mes fiches/}).click();
     const task = page.getByRole('button', { name: /AT-FICTIF \/ PORTE-1/ });
     await expect(task).toHaveClass(/border-red-400/);
-    await expect(task).toHaveCSS('background-color', 'rgb(255, 241, 242)');
+    await expect(task).toHaveCSS('background-color', 'rgb(163, 45, 53)');
     await expect(task.getByText(/Risque de retard/)).toBeVisible();
     await page.screenshot({ path: `${(process.env.BUILD_PROOFS_DIR || test.info().outputDir)}/goals-progress-${width}.png`, fullPage: true });
     state.goals[0] = { ...state.goals[0], completed_quantity: 4, remaining_quantity: 0, percent: 100, state: 'complete' };
     await page.getByRole('button',{name:'Fermer les fiches',exact:true}).click();
-    await page.locator('.operator-options>summary').click();
+    await toggleOptions(page);
     await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
-    await page.locator('.operator-options>summary').click();
+    await toggleOptions(page);
     await expect(goals.getByRole('progressbar')).toHaveAttribute('value', '4', { timeout: 20000 });
     await expect(goals.getByText('Objectif atteint', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
