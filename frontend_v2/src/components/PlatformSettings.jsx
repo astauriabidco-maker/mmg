@@ -9,6 +9,7 @@ import RBACMatrix from './RBACMatrix';
 import BusinessRulesManager from './BusinessRulesManager';
 import ConfigDashboard from '../pages/ConfigDashboard';
 import api from '../services/api';
+import mmgLogo from '../assets/mmg-make-metal.webp';
 
 export default function PlatformSettings() {
     const [activeTab, setActiveTab] = useState('users');
@@ -172,22 +173,21 @@ export default function PlatformSettings() {
                         {/* 1. GENERAL SETTINGS */}
                         {activeTab === 'general' && (
                             <div className="space-y-8 animate-fade-in">
-                                <section>
-                                    <h3 className="text-sm font-black text-slate-400 uppercase tracking-widest mb-4">Identité Visuelle & Informations</h3>
-                                    <div className="flex gap-8 mb-6">
-                                        <div className="shrink-0 flex flex-col items-center gap-3">
-                                            <div className="w-32 h-32 bg-slate-50 border-2 border-dashed border-slate-200 rounded-2xl flex items-center justify-center relative overflow-hidden group cursor-pointer hover:border-indigo-400 hover:bg-indigo-50/30 transition-all">
-                                                <div className="text-center group-hover:scale-105 transition-transform">
-                                                    <Box className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">Logo MMG</span>
-                                                </div>
-                                                <input type="file" accept="image/*" className="absolute inset-0 opacity-0 cursor-pointer" />
-                                            </div>
-                                            <span className="text-xs font-bold text-slate-500">Format: PNG, JPG</span>
-                                        </div>
-
-                                        <div className="flex-1 grid grid-cols-2 gap-6">
-                                            <div className="col-span-2">
+                                <section aria-labelledby="visual-identity-title">
+                                    <h3 id="visual-identity-title" className="mb-4 text-base font-bold text-[var(--ink)]">Identité visuelle & informations</h3>
+                                    <div className="mb-6 grid items-start gap-5 xl:grid-cols-[14rem_minmax(0,1fr)]">
+                                        <figure className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-4 py-3 text-center">
+                                            <img
+                                                src={mmgLogo}
+                                                alt="MMG Make Metal"
+                                                width="528"
+                                                height="180"
+                                                className="mx-auto block h-auto w-44 max-w-full mix-blend-multiply brightness-[1.02]"
+                                            />
+                                            <figcaption className="mt-1 text-xs font-semibold text-[var(--muted)]">Logo de la plateforme</figcaption>
+                                        </figure>
+                                        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6">
+                                            <div className="sm:col-span-2">
                                                 <label className="block text-xs font-bold text-slate-500 mb-2">Nom de l'Entreprise</label>
                                                 <input type="text" defaultValue="MMG - Menuiserie Métallique" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
                                             </div>
@@ -207,7 +207,7 @@ export default function PlatformSettings() {
                                                 <label className="block text-xs font-bold text-slate-500 mb-2">Téléphone</label>
                                                 <input type="tel" defaultValue="+33 1 23 45 67 89" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
                                             </div>
-                                            <div className="col-span-2">
+                                            <div className="sm:col-span-2">
                                                 <label className="block text-xs font-bold text-slate-500 mb-2">Adresse du Siège Social / Facturation</label>
                                                 <input type="text" defaultValue="Zone Industrielle Ouest, 75000 Paris, France" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
                                             </div>
@@ -219,7 +219,7 @@ export default function PlatformSettings() {
 
                                 <section>
                                     <h3 className="text-sm font-black text-slate-400 uppercase tracking-widest mb-4">Préférences Financières</h3>
-                                    <div className="grid grid-cols-2 gap-6">
+                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6">
                                         <div>
                                             <label className="block text-xs font-bold text-slate-500 mb-2">Devise par défaut</label>
                                             <select className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500">
