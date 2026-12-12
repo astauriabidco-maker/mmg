@@ -53,6 +53,9 @@ class User(Base):
     invite_token = Column(String, nullable=True, unique=True, index=True)
     invited_at = Column(DateTime, nullable=True)
     pin_must_change = Column(Boolean, default=False)
+    password_reset_digest = Column(String(64), nullable=True)
+    password_reset_expires_at = Column(DateTime, nullable=True)
+    password_reset_at = Column(DateTime, nullable=True)
     last_login_at = Column(DateTime, nullable=True)
     pin_hash = Column(String) # Hashed 4-digit PIN
     role = Column(String, default="OPERATOR") # Link to roles.name

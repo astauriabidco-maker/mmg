@@ -232,8 +232,9 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 # Include Routers
 app.include_router(api.router)
 app.include_router(v2_planning.router)
-from .routers import workshop_kiosk
+from .routers import password_recovery, workshop_kiosk
 app.include_router(workshop_kiosk.router)
+app.include_router(password_recovery.router)
 app.include_router(v2_workshop.router)
 app.include_router(v2_workshop_imports.router)
 app.include_router(v2_schedule.router)
@@ -363,7 +364,8 @@ async def login_for_access_token(request: Request, form_data: OAuth2PasswordRequ
             "roles": role_names,
             "stations": [s.code for s in user.stations],
             "permissions": permissions,
-        }
+        },
+        credential_hash=user.pin_hash,
     )
     return {
         "access_token": access_token, 

@@ -100,5 +100,5 @@ def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = D
         raise HTTPException(401, "Accès impossible avec ce PIN. Vérifiez-le ou contactez le responsable.")
     kiosk_rate_limiter.reset(key)
     stations = [station.code for station in user.stations]
-    token = security.create_access_token({"sub": user.username, "role": user.role, "roles": user.role_names, "stations": stations, "permissions": permissions, "kiosk": True}, expires_delta=timedelta(minutes=30))
+    token = security.create_access_token({"sub": user.username, "role": user.role, "roles": user.role_names, "stations": stations, "permissions": permissions, "kiosk": True}, expires_delta=timedelta(minutes=30), credential_hash=user.pin_hash)
     return {"access_token": token, "token_type": "bearer", "username": user.username, "display_name": user.first_name or user.username, "role": user.role, "roles": user.role_names, "stations": stations, "permissions": permissions}

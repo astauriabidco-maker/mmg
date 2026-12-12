@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta
 from typing import Optional
+import hashlib
+import hmac
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
@@ -22,8 +24,13 @@ def verify_password(plain_password, hashed_password):
 def get_password_hash(password):
     return pwd_context.hash(password)
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
+def _credential_version(credential_hash: str) -> str:
+    return hmac.new(SECRET_KEY.encode(), f"access-credential:{credential_hash}".encode(), hashlib.sha256).hexdigest()
+
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None, *, credential_hash: Optional[str] = None):
     to_encode = data.copy()
+    if credential_hash:
+        to_encode["cv"] = _credential_version(credential_hash)
     if expires_delta:
         expire = utcnow() + expires_delta
     else:
@@ -52,6 +59,10 @@ def authenticate_token(token: str, db: Session) -> dict:
     user = db.query(models.User).filter(models.User.username == username).first()
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User not found or inactive")
+    if user.password_reset_at is not None and not hmac.compare_digest(
+        str(payload.get("cv", "")), _credential_version(user.pin_hash)
+    ):
+        raise HTTPException(status_code=401, detail="Session expirée après réinitialisation")
     return payload
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
