@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Upload, Trash2, FileCheck, AlertTriangle } from 'lucide-react';
 import api from '../services/api';
+import { workshopMaterials } from '../utils/workshopCoordination';
 import WorkshopPrivateDocument from './WorkshopPrivateDocument';
 
+const materialOptions = [...workshopMaterials].sort((a, b) => a.label.localeCompare(b.label, 'fr'));
 const inputClass = 'w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-900';
 const nullable = value => value === '' || value == null ? null : value;
 const errorMessage = error => {
@@ -166,7 +168,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                                 <label>Type<select className={inputClass} value={position.position_type} onChange={e => editPosition(index, 'position_type', e.target.value)}>
                                     <option value="FABRICATION">Ouvrage à fabriquer</option><option value="ACCESSORY">Accessoire à préparer</option></select></label>
                                 <label>Matériau<select required className={inputClass} value={position.material || ''} onChange={e => editPosition(index, 'material', e.target.value)}>
-                                    <option value="">À préciser</option><option value="ALU">Aluminium</option><option value="PVC">PVC</option></select></label>
+                                    <option value="">À préciser</option>{materialOptions.map(({code,label})=><option key={code} value={code}>{label}</option>)}</select></label>
                                 <label>Largeur (mm)<input required={position.position_type !== 'ACCESSORY' || !!position.height} type="number" min="0.01" max="1000000" step="any" className={inputClass} value={position.width ?? ''} onChange={e => editPosition(index, 'width', e.target.value)} /></label>
                                 <label>Hauteur (mm)<input required={position.position_type !== 'ACCESSORY' || !!position.width} type="number" min="0.01" max="1000000" step="any" className={inputClass} value={position.height ?? ''} onChange={e => editPosition(index, 'height', e.target.value)} /></label>
                                 <label>Couleur<input maxLength={500} className={inputClass} value={position.color || ''} onChange={e => editPosition(index, 'color', e.target.value)} /></label>

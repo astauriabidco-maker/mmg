@@ -8,7 +8,7 @@ export default function StationManager() {
     const [ranges, setRanges] = useState([]);
     const [loadError, setLoadError] = useState(false);
     const [loading, setLoading] = useState(true);
-    const [newStation, setNewStation] = useState({ code: '', display_name: '', material: 'PVC', order_index: 0 });
+    const [newStation, setNewStation] = useState({ code: '', display_name: '', material: 'PVC' });
     const [editingStation, setEditingStation] = useState(null);
 
     const fetchStations = async () => {
@@ -35,8 +35,10 @@ export default function StationManager() {
     const handleCreate = async () => {
         if (!newStation.code || !newStation.display_name) return alert("Remplissez tous les champs");
         try {
-            await api.post('/v2/config/stations', newStation);
-            setNewStation({ code: '', display_name: '', material: 'PVC', order_index: 0 });
+            const indexes = stations.filter(station => station.material === newStation.material).map(station => station.order_index);
+            const order_index = Math.max(0, ...indexes) + 10;
+            await api.post('/v2/config/stations', { ...newStation, order_index });
+            setNewStation({ code: '', display_name: '', material: 'PVC' });
             fetchStations();
         } catch (err) {
             alert(err.response?.data?.detail || "Erreur de création");

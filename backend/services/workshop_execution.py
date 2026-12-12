@@ -21,6 +21,7 @@ from .. import models as m
 from ..core.security import roles_have_permission
 from ..core.time import utcnow
 from .workshop_bureau import assess_exceptions, bureau_blockers, completed_exception_review, technical_snapshot
+from .workshop_materials import WORKSHOP_MATERIALS
 
 
 def fail(detail, status=409):
@@ -545,8 +546,8 @@ def create_workshop_order(db, payload, current_user):
         if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= 1000000:
             fail("Quantité entière strictement positive requise", 422)
         material = p.get("material")
-        if material not in ("PVC", "ALU"):
-            fail("Matériau explicite PVC ou ALU requis", 422)
+        if material not in WORKSHOP_MATERIALS:
+            fail("Matériau explicite PVC, ALU ou ACIER requis", 422)
         w, h = p.get("width"), p.get("height")
         position_type = p.get("position_type", "FABRICATION")
         if position_type not in ("FABRICATION", "ACCESSORY"):
@@ -706,8 +707,8 @@ def assign_position(db, position_id, username, expected_revision, current_user):
 def order_assignment_plan(db, batch_id, username, expected_revision, material, current_user, lock=False):
     user = actor(db, current_user)
     require(db, user, "planning:assign", "PROD_EDIT")
-    if material not in ("ALL", "PVC", "ALU"):
-        fail("Atelier invalide : choisissez Tous, PVC ou ALU", 422)
+    if material != "ALL" and material not in WORKSHOP_MATERIALS:
+        fail("Atelier invalide : choisissez Tous, PVC, ALU ou ACIER", 422)
     batch = batch_by_id(db, batch_id, lock=lock)
     if batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS"):
         fail("Le dossier doit être diffusé et ouvert")

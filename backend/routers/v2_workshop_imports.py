@@ -14,6 +14,7 @@ from ..core.security import get_current_user, roles_have_permission
 from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..database import get_db
 from ..services.workshop_pdf_import import MAX_POSITIONS, bureau_source_facts, create_preview, render_atelier_crop, render_technical_crop, resolve_preview
+from ..services.workshop_materials import WorkshopMaterial
 from .v2_workshop import AtelierCrop, BureauReview
 
 router = APIRouter(prefix="/v2/workshop-imports", tags=["Workshop imports"])
@@ -45,7 +46,7 @@ class ImportPosition(BaseModel):
     quantity: int = Field(ge=1, le=1000000)
     width: float | None = Field(default=None, gt=0, le=1000000, allow_inf_nan=False)
     height: float | None = Field(default=None, gt=0, le=1000000, allow_inf_nan=False)
-    material: Literal["PVC", "ALU"]
+    material: WorkshopMaterial
     color: str | None = Field(default=None, max_length=500)
     system_type: str | None = Field(default=None, max_length=500)
     position_type: Literal["FABRICATION", "ACCESSORY"] = "FABRICATION"

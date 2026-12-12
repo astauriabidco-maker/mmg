@@ -480,7 +480,8 @@ class OrderBase(BaseModel):
     system_type: Optional[str] = None
 
 class OrderCreate(OrderBase):
-    pass
+    # This schema is used by the legacy order intake, outside the controlled Bureau import.
+    material: Literal[MaterialType.PVC, MaterialType.ALU, MaterialType.UNKNOWN]
 
 class Order(OrderBase):
     id: int

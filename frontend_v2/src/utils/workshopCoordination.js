@@ -67,16 +67,22 @@ export function sortCoordinationOrders(orders) {
 export function assignmentAction(tasks) {
  if(tasks.length!==1)return 'Affecter les postes libres';
  const label=stationLabel(tasks[0])||'poste';
- const stage=label.replace(/\s+(PVC|ALU|ALUMINIUM)$/i,'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+ const stage=label.replace(/\s+(PVC|ALU|ALUMINIUM|ACIER)$/i,'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
  const names={ASSEMBLAGE:'l’assemblage',DEBIT:'le débit',SOUDURE:'la soudure',VITRAGE:'le vitrage',CONTROLE:'le contrôle',EMBALLAGE:'l’emballage'};
  return names[stage]?'Attribuer '+names[stage]:'Attribuer le poste : '+label;
 }
+
+export const workshopMaterials = [
+    { code: 'PVC', label: 'PVC' },
+    { code: 'ALU', label: 'Aluminium' },
+    { code: 'ACIER', label: 'Acier' },
+];
 
 export function positionsForWorkshop(order,material='ALL') {
  return (order.positions||[]).filter(position=>material==='ALL'||position.material===material);
 }
 export function materialsForOrder(order) {
- return ['PVC','ALU'].filter(material=>(order.positions||[]).some(position=>position.material===material));
+ return workshopMaterials.map(({ code }) => code).filter(material=>(order.positions||[]).some(position=>position.material===material));
 }
 export function ordersForWorkshop(orders,material='ALL') {
  return orders.filter(order=>material==='ALL'||positionsForWorkshop(order,material).length>0);

@@ -1142,3 +1142,53 @@ for(const scope of ['position','chantier']){
   await page.screenshot({path:info.outputPath('station-assignment-'+scope+'-synthetic.png'),fullPage:true});
  });
 }
+
+test('pilote ACIER : filtre acier et répartition ciblée côté chef', async ({page}) => {
+    const orders = makeOrders();
+    orders[0].positions[0].material = 'ACIER';
+    orders[0].positions[1].material = 'ALU';
+    const state = await mockWorkshop(page, { coordination: true, orders, permissions: chiefPermissions });
+    const filters = page.getByRole('group', { name: 'Atelier de destination' });
+    await filters.getByRole('button', { name: /Atelier ACIER/ }).click();
+    const card = page.getByRole('article', { name: 'Dossier reçu AT-SYN-901' });
+    await expect(card).toContainText('1 / 2 positions du dossier');
+    await expect(card).toContainText('ACIER');
+    await openCoordinationPosition(page);
+    await page.getByText('Confier cette commande à un opérateur', { exact: true }).click();
+    const form = page.getByRole('form', { name: 'Affectation de la commande entière' });
+    await form.getByLabel('Périmètre d’affectation').selectOption('ACIER');
+    await form.getByLabel('Opérateur de la commande').selectOption('synthetic-cut');
+    await form.getByRole('button', { name: 'Vérifier la répartition' }).click();
+    await expect(form.getByRole('region', { name: 'Aperçu de la commande entière' })).toContainText('ACIER');
+    expect(state.previews.at(-1).material).toBe('ACIER');
+    expect(state.writes).toEqual([]);
+});
+
+test('pilote ACIER : le Bureau peut confirmer le matériau dans le PDF', async ({page}) => {
+    await mockWorkshop(page, { roles: ['TECHNICO_COMMERCIAL'], permissions: ['SALES_EDIT'] });
+    const source = 'c'.repeat(64);
+    let confirmed;
+    await page.route('**/v2/workshop-imports/**', route => {
+        if (route.request().url().endsWith('/preview')) return route.fulfill({ json: {
+            source_id: source, reference: 'DEV-SYN-ACIER', client_name: 'CLIENT FICTIF', warnings: [],
+            positions: [{ quantity: 2, width: 900, height: 1100, material: null,
+                color: 'RAL 7016', system_type: 'SYN', reference: 'A1', description: 'Cadre de recette', source_page: 1 }],
+        } });
+        if (route.request().url().endsWith('/confirm')) {
+            confirmed = route.request().postDataJSON();
+            return route.fulfill({ status: 201, json: { ...makeOrders()[1], reference: 'DEV-SYN-ACIER' } });
+        }
+        return route.abort();
+    });
+    await page.getByRole('button', { name: 'Importer un PDF', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Importer un dossier atelier' });
+    await dialog.getByLabel('PDF de commande (10 Mo maximum)').setInputFiles({
+        name: 'pilote-acier.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4'),
+    });
+    await dialog.getByRole('button', { name: 'Extraire et prévisualiser' }).click();
+    const material = dialog.getByRole('combobox', { name: 'Matériau', exact: true });
+    await material.selectOption({ label: 'Acier' });
+    await expect(material).toHaveValue('ACIER');
+    await dialog.getByRole('button', { name: 'Enregistrer le brouillon', exact: true }).click();
+    await expect.poll(() => confirmed?.positions[0]?.material).toBe('ACIER');
+});

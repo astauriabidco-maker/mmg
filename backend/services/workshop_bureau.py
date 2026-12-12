@@ -2,6 +2,8 @@
 import hashlib
 import json
 
+from .workshop_materials import WORKSHOP_MATERIALS
+
 DOCUMENT_CHECKS = ('authorized', 'version_checked', 'counts_checked')
 POSITION_CHECKS = ('quantity', 'dimensions', 'configuration', 'visual', 'opening')
 
@@ -39,7 +41,7 @@ def bureau_blockers(reference, client, positions, envelope):
         def missing(message): errors.append(ref + ' : ' + message)
         if not isinstance(p.get('quantity'), int) or p['quantity'] <= 0:
             missing('quantité entière positive requise')
-        if p.get('material') not in ('PVC', 'ALU'):
+        if p.get('material') not in WORKSHOP_MATERIALS:
             missing('matière à confirmer')
         accessory = p.get('position_type') == 'ACCESSORY'
         required = ('quantity', 'configuration', 'accessories') if accessory else POSITION_CHECKS
@@ -87,7 +89,7 @@ def assess_exceptions(order, facts, review):
         if source_uncertain or changed:
             if not row.get("resolution", "").strip():
                 issues.append("Écart avec le PDF ou repère non rapproché. Justifier la valeur retenue.")
-        if not isinstance(position["quantity"], int) or position["quantity"] < 1 or position["material"] not in ("PVC", "ALU"):
+        if not isinstance(position["quantity"], int) or position["quantity"] < 1 or position["material"] not in WORKSHOP_MATERIALS:
             issues.append("Compléter la quantité et la matière.")
         opening = row.get("opening", "").strip() or source.get("opening") or ""
         crop = source.get("crop") if source.get("source_page") == position.get("source_page") else None

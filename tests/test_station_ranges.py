@@ -47,8 +47,8 @@ def test_station_settings_support_empty_ranges_and_later_post_creation(isolated_
         with sessions() as db:
             station = db.get(models.Station, result.json()["id"])
             assert station_workshop(station) == Workshop(code)
-    assert all(code not in schemas.OrderCreate.model_json_schema()["$defs"]["MaterialType"]["enum"]
-               for code in ("ACIER", "VOLET_ROULANT", "AUTRES"))
+    legacy_materials = schemas.OrderCreate.model_json_schema()["properties"]["material"]["enum"]
+    assert legacy_materials == ["PVC", "ALU", "UNKNOWN"]
 
 
 def test_migration_separates_station_ranges_from_order_material_in_postgres():

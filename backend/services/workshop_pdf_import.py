@@ -154,13 +154,21 @@ def _dimensions(text):
     return None, None
 
 
-def _material(text):
+def _material_candidates(text):
     folded = _fold(text)
+    candidates = []
+    # The word « acier » alone may describe hardware or reinforcements on a PVC/ALU position.
+    if re.search(r"(?m)^[ \t]*(?:matiere|materiau)[ \t]*:[ \t]*acier\b", folded):
+        candidates.append("ACIER")
     if re.search(r"\b(pvc|kommerling|komerling|veka|salamander)\b", folded):
-        return "PVC"
+        candidates.append("PVC")
     if re.search(r"\b(alu|aluminium|aluminum|cortizo|sepalumic)\b", folded):
-        return "ALU"
-    return None
+        candidates.append("ALU")
+    return candidates
+
+
+def _material(text):
+    return next(iter(_material_candidates(text)), None)
 
 
 def _ignored_page(text):
@@ -489,9 +497,9 @@ def parse_workshop_pdf(content: bytes) -> dict:
             client = company.group(0).strip() if company else ""
         if _bank_line(client):
             client = ""
-        default_material = _material(all_text)
-        if re.search(r"\b(?:pvc|kommerling|veka|salamander)\b", _fold(all_text)) and re.search(r"\b(?:alu|aluminium|aluminum|cortizo)\b", _fold(all_text)):
-            default_material = None  # A mixed quote cannot set every unknown to PVC.
+        materials = _material_candidates(all_text)
+        # Steel must be identified on the position or explicitly confirmed by the Bureau.
+        default_material = materials[0] if len(materials) == 1 and materials[0] != "ACIER" else None
         positions, crops, warnings = [], [], []
         seen = {}
         for page_index, (text, offsets) in enumerate(pages):

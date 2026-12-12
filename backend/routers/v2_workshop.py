@@ -19,6 +19,7 @@ from .. import models
 from ..services import workshop_goals as goals
 from ..services import workshop_execution as service
 from ..services import workshop_technical_documents as documents
+from ..services.workshop_materials import WorkshopMaterial
 
 router = APIRouter(prefix="/v2/workshop", tags=["workshop"])
 logger = logging.getLogger(__name__)
@@ -144,7 +145,7 @@ class PositionAssignment(Request):
 
 
 class OrderAssignment(PositionAssignment):
-    material: Literal["ALL", "PVC", "ALU"] = "ALL"
+    material: Literal["ALL"] | WorkshopMaterial = "ALL"
 
 
 class Assignment(Request):
