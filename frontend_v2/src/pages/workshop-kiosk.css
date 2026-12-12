@@ -50,6 +50,24 @@ html #root .mmg-kiosk-home {
 html #root .mmg-kiosk-welcome h1 {
  margin:0; font-size:clamp(30px,5vw,56px); font-weight:750; line-height:1.12; letter-spacing:-.03em;
 }
+
+html #root .mmg-kiosk-welcome .mmg-kiosk-brand {
+ display:grid; justify-items:center; gap:clamp(8px,1.3vh,16px);
+ color:var(--mmg-brand-red); font-size:clamp(22px,3vw,38px); letter-spacing:-.02em;
+}
+.mmg-kiosk-brand>span {
+ display:inline-flex; align-items:center; gap:.65em;
+}
+.mmg-kiosk-brand>span::before,
+.mmg-kiosk-brand>span::after {
+ content:""; display:block; inline-size:clamp(14px,2.4vw,34px); block-size:3px;
+ border-radius:1px; background:currentColor; transform:skewX(-32deg);
+}
+.mmg-kiosk-brand>img {
+ display:block; width:clamp(210px,min(44vw,44vh),480px); max-width:100%; height:auto;
+ border-radius:12px; background:var(--surface);
+}
+
 html #root .mmg-kiosk-operators { width:min(100%,1160px); }
 html #root .mmg-kiosk-operators h2 { font-size:clamp(22px,3vw,30px); }
 html #root .mmg-kiosk-name-grid:not(.mmg-kiosk-workshop-grid) {
@@ -120,4 +138,12 @@ html #root .mmg-atelier-install-float a { display:inline-block; padding:10px 0; 
  html #root .mmg-kiosk-pin input,
  html #root .mmg-kiosk-keypad button { min-height:64px; }
  html #root .mmg-kiosk-pin > button { min-height:64px; }
+}
+
+@media (max-height:560px) and (min-width:601px) {
+ html #root .mmg-kiosk-home:has(.mmg-kiosk-brand) { gap:12px; padding-block:12px; }
+ html #root .mmg-kiosk-home:has(.mmg-kiosk-brand):has(.mmg-atelier-install-float) { padding-bottom:128px; }
+ html #root .mmg-kiosk-operators:has(.mmg-kiosk-workshop-grid) h2 { margin-bottom:12px; }
+ html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
+ html #root .mmg-kiosk-workshop-grid>.mmg-kiosk-workshop { grid-column:auto; min-height:54px; padding:8px; font-size:17px; }
 }

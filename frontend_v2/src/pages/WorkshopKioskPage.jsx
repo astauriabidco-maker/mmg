@@ -6,6 +6,7 @@ import api from '../services/api';
 import Button from '../components/ui/Button';
 import Alert from '../components/ui/Alert';
 import AtelierInstall from '../components/AtelierInstall';
+import mmgLogo from '../assets/mmg-make-metal.webp';
 import './workshop-kiosk.css';
 
 const workshops = [
@@ -108,7 +109,10 @@ export default function WorkshopKioskPage() {
     const visible = operators.filter(operator => operator.display_name.toLocaleLowerCase('fr').includes(query));
     return <main className="mmg-kiosk-home">
         <header className="mmg-kiosk-welcome">
-            <h1>Bienvenue à l’atelier</h1>
+            {workshop ? <h1>Bienvenue à l’atelier</h1> : <h1 className="mmg-kiosk-brand">
+                <span>Bienvenue chez</span>{' '}
+                <img src={mmgLogo} alt="MMG" width="528" height="179" />
+            </h1>}
         </header>
         {!workshop ? <section className="mmg-kiosk-operators" aria-label="Choix de l’atelier">
             <h2 tabIndex={-1} ref={pickerTitle}>Dans quel atelier travaillez-vous ?</h2>

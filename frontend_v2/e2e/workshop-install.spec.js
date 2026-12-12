@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-async function home(page){await page.route('**/api/**',route=>new URL(route.request().url()).pathname==='/api/workshop-kiosk/operators'?route.fulfill({contentType:'application/json',body:JSON.stringify([{id:1,display_name:'Opérateur synthétique'}])}):route.abort());await page.goto('/atelier?source=pwa');await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();}
+async function home(page){await page.route('**/api/**',route=>new URL(route.request().url()).pathname==='/api/workshop-kiosk/operators'?route.fulfill({contentType:'application/json',body:JSON.stringify([{id:1,display_name:'Opérateur synthétique'}])}):route.abort());await page.goto('/atelier?source=pwa');await expect(page.getByRole('heading',{name:'Bienvenue chez MMG'})).toBeVisible();}
 async function openPin(page){await page.getByRole('button',{name:'PVC',exact:true}).click();await page.getByRole('button',{name:'Opérateur synthétique',exact:true}).click();}
 const invitation = page => page.getByRole('region',{name:'Installation de MMG Atelier'});
 async function offer(page,outcome='dismissed',fail=false){await page.evaluate(({outcome,fail})=>{window.installCalls=0;const event=new Event('beforeinstallprompt',{cancelable:true});event.prompt=async()=>{window.installCalls++;if(fail)throw Error('Synthetic install failure');};event.userChoice=Promise.resolve({outcome});window.dispatchEvent(event);},{outcome,fail});}
@@ -40,7 +40,7 @@ test('une invitation vue ne revient pas au prochain accueil', async ({page}) => 
  await expect(invitation(page)).toHaveCount(0);
 });
 
-for (const size of [{width:1920,height:1080},{width:1024,height:768},{width:390,height:844}]) {
+for (const size of [{width:1920,height:1080},{width:1024,height:768},{width:390,height:844},{width:844,height:390}]) {
  test(`accueil centré et invitation dégagée à ${size.width}px`, async ({page},info) => {
     await page.setViewportSize(size);
     await home(page);

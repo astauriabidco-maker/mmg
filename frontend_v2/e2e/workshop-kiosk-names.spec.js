@@ -66,11 +66,28 @@ test('compte devenu indisponible et limitation : aucune connexion de substitutio
  await expect(page.getByRole('alert')).toContainText('Trop de tentatives');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
 });
 
-test('les choix d’atelier utilisent le bleu MMG sur 27 pouces et tablette', async ({ page }, info) => {
-    for (const viewport of [{ width: 2560, height: 1440 }, { width: 1024, height: 768 }]) {
+test('l’accueil présente le logo MMG puis les cinq ateliers', async ({ page }, info) => {
+    for (const viewport of [
+        { width: 2560, height: 1440 }, { width: 1024, height: 768 },
+        { width: 390, height: 844 }, { width: 844, height: 390 },
+    ]) {
         await page.setViewportSize(viewport);
         await page.goto('/atelier');
-        const pvc = page.getByRole('button', { name: 'PVC', exact: true });
+        const welcome = page.getByRole('heading', { name: 'Bienvenue chez MMG', exact: true });
+        const logo = welcome.getByRole('img', { name: 'MMG', exact: true });
+        await expect(logo).toBeVisible();
+        await logo.evaluate(image => image.decode());
+        await expect(welcome.locator('span')).toHaveCSS('color', 'rgb(149, 40, 38)');
+        const question = page.getByRole('heading', { name: 'Dans quel atelier travaillez-vous ?', exact: true });
+        const imageBox = await logo.boundingBox();
+        const questionBox = await question.boundingBox();
+        expect(imageBox.y + imageBox.height).toBeLessThan(questionBox.y);
+        const choices = page.getByRole('region', { name: 'Choix de l’atelier' });
+        await expect(choices.getByRole('button')).toHaveText(['ALU','PVC','ACIER','VOLET ROULANT','AUTRES']);
+        const lastChoice = await choices.getByRole('button', { name: 'AUTRES', exact: true }).boundingBox();
+        expect(lastChoice.y + lastChoice.height).toBeLessThanOrEqual(viewport.height);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+        const pvc = choices.getByRole('button', { name: 'PVC', exact: true });
         await expect(pvc).toHaveCSS('background-color', 'rgb(6, 107, 159)');
         await expect(pvc).toHaveCSS('color', 'rgb(255, 255, 255)');
         await page.screenshot({ path: info.outputPath('accueil-' + viewport.width + '.png'), fullPage: true });

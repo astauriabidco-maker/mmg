@@ -4,6 +4,10 @@ import { atelierPwa } from './build/atelierPwa.js'
 
 export default defineConfig({
     plugins: [atelierPwa()],
+    build: {
+        // Keep the welcome logo available with the cached kiosk bundle offline.
+        assetsInlineLimit: file => file.endsWith('/mmg-make-metal.webp') ? true : undefined,
+    },
     server: {
         port: 5000,
         proxy: {

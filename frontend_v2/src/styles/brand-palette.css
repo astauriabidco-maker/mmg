@@ -32,7 +32,8 @@ html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([dat
     --mmg-warning-ink: #85400D;
     --mmg-warning-bg: #FFF2E5;
     --mmg-warning-line: #DCAF89;
-    --mmg-error-ink: #952826;
+    --mmg-brand-red: #952826;
+    --mmg-error-ink: var(--mmg-brand-red);
     --mmg-error-bg: #FCEBEA;
     --mmg-error-line: #D9A09C;
     --mmg-info-line: #AACDDD;
