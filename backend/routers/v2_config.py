@@ -20,6 +20,13 @@ router = APIRouter(
 PIN_ROLES = {"OPERATOR", "DEBIT_OPERATOR", "QUALITY_CONTROLLER", "WORKSHOP_LEAD", "MAGASINIER"}
 ACCESS_MODES = {"PIN", "EMAIL", "HYBRID"}
 
+def _config_user(db, current_user, roles, denial):
+    user = db.query(models.User).filter_by(username=current_user["sub"]).one_or_none()
+    if not user or not user.is_active or not set(user.role_names).intersection(roles):
+        raise HTTPException(403, denial)
+    return user
+
+
 def _load_secondary_roles(db: Session, primary_role: str, additional_roles: List[str]):
     role_names = []
     for role_name in additional_roles or []:
@@ -327,6 +334,31 @@ def resend_user_invitation(
         "message": "Invitation email planifiée.",
     }
 
+@router.patch("/users/{user_id}/operator-access", response_model=schemas.User)
+def set_operator_access(
+    user_id: int,
+    payload: schemas.OperatorAccessUpdate,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(security.get_current_user),
+):
+    _config_user(db, current_user, {"ADMIN", "SUPER_ADMIN"}, "Privilèges insuffisants pour gérer les accès.")
+    operator = db.query(models.User).filter_by(id=user_id).with_for_update().one_or_none()
+    if operator is None:
+        raise HTTPException(404, "Utilisateur introuvable.")
+    if operator.role != "OPERATOR" or not set(operator.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"}):
+        raise HTTPException(403, "Cette action est réservée aux comptes opérateur.")
+    if not payload.is_active and operator.is_active:
+        if (
+            db.query(models.WorkshopSession).filter_by(active_user_id=user_id).first()
+            or db.query(models.WorkshopMachineCycle).filter_by(user_id=user_id, ended_at=None).first()
+        ):
+            raise HTTPException(409, "Clôturez la session ou le cycle atelier avant de désactiver ce compte.")
+    operator.is_active = payload.is_active
+    db.commit()
+    db.refresh(operator)
+    return operator
+
+
 @router.delete("/users/{user_id}")
 def delete_user(user_id: int, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
     db_user = db.query(models.User).filter(models.User.id == user_id).first()
@@ -342,19 +374,12 @@ def delete_user(user_id: int, db: Session = Depends(get_db), role: str = Depends
 # --- ENTREPRISE & DOCUMENTS ---
 
 
-def _company_settings_user(db, current_user, roles):
-    user = db.query(models.User).filter_by(username=current_user["sub"]).one_or_none()
-    if not user or not user.is_active or not set(user.role_names).intersection(roles):
-        raise HTTPException(403, "Privilèges insuffisants pour la fiche entreprise.")
-    return user
-
-
 @router.get("/company-settings", response_model=schemas.CompanySettingsResponse)
 def read_company_settings(
     db: Session = Depends(get_db),
     current_user: dict = Depends(security.get_current_user),
 ):
-    _company_settings_user(db, current_user, {"ADMIN", "SUPER_ADMIN", "MANAGER"})
+    _config_user(db, current_user, {"ADMIN", "SUPER_ADMIN", "MANAGER"}, "Privilèges insuffisants pour la fiche entreprise.")
     return db.get(models.CompanySettings, 1) or schemas.CompanySettingsResponse()
 
 
@@ -364,7 +389,7 @@ def save_company_settings(
     db: Session = Depends(get_db),
     current_user: dict = Depends(security.get_current_user),
 ):
-    user = _company_settings_user(db, current_user, {"ADMIN", "SUPER_ADMIN"})
+    user = _config_user(db, current_user, {"ADMIN", "SUPER_ADMIN"}, "Privilèges insuffisants pour la fiche entreprise.")
     values = payload.model_dump(exclude={"revision"}, exclude_unset=True)
     values.update(revision=payload.revision + 1, updated_at=utcnow(), updated_by=user.username)
     conflict = "Cette fiche a été modifiée. Rechargez-la avant d’enregistrer."

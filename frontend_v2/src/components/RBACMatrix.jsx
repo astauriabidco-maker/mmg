@@ -93,6 +93,8 @@ export default function RBACMatrix() {
     const { user } = useAuth();
     const [pinUser, setPinUser] = useState(null);
     const [pinNotice, setPinNotice] = useState('');
+    const [operatorAccessSaving, setOperatorAccessSaving] = useState(null);
+    const [operatorAccessError, setOperatorAccessError] = useState('');
     const canEditPin = userHasAnyRole(user, ['ADMIN', 'MANAGER']);
     const canManagePermissions = userHasAnyRole(user, ['ADMIN', 'SUPER_ADMIN']);
     const [roles, setRoles] = useState([]);
@@ -149,6 +151,21 @@ export default function RBACMatrix() {
     useEffect(() => {
         fetchData();
     }, []);
+
+    async function setOperatorAccess(operator) {
+        setOperatorAccessSaving(operator.id);
+        setOperatorAccessError('');
+        try {
+            const response = await api.patch('/v2/config/users/' + operator.id + '/operator-access', {
+                is_active: !operator.is_active,
+            });
+            setUsers(current => current.map(account => account.id === operator.id ? response.data : account));
+        } catch (error) {
+            setOperatorAccessError(error.response?.data?.detail || 'Impossible de modifier l’accès de cet opérateur.');
+        } finally {
+            setOperatorAccessSaving(null);
+        }
+    }
 
     const togglePermission = async (roleId, permissionId, currentStatus) => {
         const role = roles.find(r => r.id === roleId);
@@ -346,6 +363,7 @@ export default function RBACMatrix() {
     return (
         <div className="min-w-0 space-y-5 font-sans">
             {pinNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 font-semibold text-emerald-800">{pinNotice}</p>}
+            {operatorAccessError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{operatorAccessError}</p>}
             {pinUser && <UserPinDialog key={pinUser.id} user={pinUser} onClose={() => setPinUser(null)}
                 onSaved={() => { setPinNotice('PIN modifié pour ' + pinUser.username + '.'); setPinUser(null); }} />}
 
@@ -683,13 +701,22 @@ export default function RBACMatrix() {
                                                 }`}>
                                                     {existingUser.invitation_status || 'ACTIVE'}
                                                 </span>
-                                                {canEditPin && ['OPERATOR', 'DEBIT_OPERATOR', 'QUALITY_CONTROLLER', 'WORKSHOP_LEAD', 'MAGASINIER'].includes(existingUser.role) && (
+                                                {existingUser.is_active === false && <span className="whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">Compte désactivé</span>}
+                                                {canManagePermissions && existingUser.role === 'OPERATOR' &&
+                                                    (existingUser.additional_roles || []).every(role => role === 'DEBIT_OPERATOR') && (
+                                                    <button type="button" disabled={operatorAccessSaving !== null}
+                                                        onClick={() => setOperatorAccess(existingUser)}
+                                                        className="whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50">
+                                                        {existingUser.is_active ? 'Désactiver le compte' : 'Réactiver le compte'}
+                                                    </button>
+                                                )}
+                                                {existingUser.is_active && canEditPin && ['OPERATOR', 'DEBIT_OPERATOR', 'QUALITY_CONTROLLER', 'WORKSHOP_LEAD', 'MAGASINIER'].includes(existingUser.role) && (
                                                     <button type="button" onClick={() => { setPinNotice(''); setPinUser(existingUser); }}
                                                         className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
                                                         Modifier le PIN
                                                     </button>
                                                 )}
-                                                {existingUser.email && (
+                                                {existingUser.is_active && existingUser.email && (
                                                     <button
                                                         type="button"
                                                         onClick={() => resendInvite(existingUser.id)}

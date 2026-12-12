@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, field_serializer
 from typing import Any, Dict, List, Literal, Optional
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -43,6 +43,11 @@ class UserUpdate(BaseModel):
     additional_roles: Optional[List[str]] = None
     pin: Optional[str] = None # Optional PIN reset
     station_codes: Optional[List[str]] = None
+
+class OperatorAccessUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    is_active: StrictBool
+
 
 class User(UserBase):
     id: int
