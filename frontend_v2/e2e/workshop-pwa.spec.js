@@ -3,19 +3,71 @@ import path from 'node:path';
 test.skip(process.env.MMG_PWA_TESTS !== '1', 'Run with playwright.pwa.config.js after building the application');
 const entry='/atelier?source=pwa';
 async function workerReady(page){await expect.poll(async()=>{try{return await page.evaluate(()=>Boolean(navigator.serviceWorker.controller));}catch{return false;}},{timeout:10000}).toBe(true);}
-test('PWA atelier : manifeste reconnu par Chrome, icônes et accueil PIN',async({page})=>{
- await page.goto(entry);await expect(page.getByRole('heading',{name:'Bienvenue chez MMG'})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href','/atelier.webmanifest');
- const cdp=await page.context().newCDPSession(page);const result=await cdp.send('Page.getAppManifest');expect(result.errors).toEqual([]);const m=JSON.parse(result.data);expect(m.id).toBe('/atelier');expect(m.related_applications.map(app=>app.id)).toEqual(['https://app.mmg-metal.fr/atelier','https://testbed.app.mmg-metal.fr/atelier']);expect(m.start_url).toBe(entry);expect(m.name).toBe('MMG Atelier');expect(m.display).toBe('standalone');
- for(const icon of m.icons){const response=await page.request.get(icon.src);expect(response.ok()).toBe(true);}
- await workerReady(page);await expect.poll(async()=>{const r=await cdp.send('Page.getInstallabilityErrors');return r.installabilityErrors.filter(error=>error.errorId!=='in-incognito');}).toEqual([]);
+test('PWA atelier : manifeste reconnu par Chrome, icônes et accueil PIN', async ({ page }) => {
+    await page.goto(entry);
+    await expect(page.getByRole('heading', { name: 'Bienvenue chez MMG' })).toBeVisible();
+    await expect(page).toHaveTitle('MMG Atelier');
+    await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', '/atelier.webmanifest');
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/icons/mmg-atelier.svg');
+    await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/icons/mmg-atelier-192.png');
+
+    const cdp = await page.context().newCDPSession(page);
+    const result = await cdp.send('Page.getAppManifest');
+    expect(result.errors).toEqual([]);
+    const manifest = JSON.parse(result.data);
+    expect(manifest.id).toBe('/atelier');
+    expect(manifest.related_applications.map(app => app.id)).toEqual([
+        'https://app.mmg-metal.fr/atelier', 'https://testbed.app.mmg-metal.fr/atelier',
+    ]);
+    expect(manifest.start_url).toBe(entry);
+    expect(manifest.name).toBe('MMG Atelier');
+    expect(manifest.display).toBe('standalone');
+    expect(manifest.icons.map(({ src, purpose }) => [src, purpose])).toEqual([
+        ['/icons/mmg-atelier.svg', 'any'],
+        ['/icons/mmg-atelier-192.png', 'any'],
+        ['/icons/mmg-atelier-512.png', 'any'],
+        ['/icons/mmg-atelier-maskable-512.png', 'maskable'],
+    ]);
+    expect(manifest.shortcuts[0].icons[0].src).toBe('/icons/mmg-atelier-192.png');
+
+    await workerReady(page);
+    for (const { src } of manifest.icons) {
+        expect((await page.request.get(src)).ok()).toBe(true);
+        await expect.poll(() => page.evaluate(async url => Boolean(await caches.match(url)), src).catch(() => false)).toBe(true);
+    }
+    await expect.poll(async () => {
+        const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
+        return installabilityErrors.filter(error => error.errorId !== 'in-incognito');
+    }).toEqual([]);
 });
-test('PWA générale conservée avec son identité et sa page de connexion',async({page})=>{
- await page.goto('/login');await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href','/manifest.webmanifest');const response=await page.request.get('/manifest.webmanifest');const m=await response.json();expect(m.id).toBe('/');expect(m.start_url).toBe('/login?source=pwa');expect(m.name).toBe('MMG Operations');
+
+test('PWA générale conservée avec son identité et sa page de connexion', async ({ page }) => {
+    await page.goto('/login');
+    await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', '/manifest.webmanifest');
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/icons/mmg-icon.svg');
+    await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/icons/mmg-icon-192.png');
+    const manifest = await (await page.request.get('/manifest.webmanifest')).json();
+    expect(manifest.id).toBe('/');
+    expect(manifest.start_url).toBe('/login?source=pwa');
+    expect(manifest.name).toBe('MMG Operations');
+    expect(manifest.icons[0].src).toBe('/icons/mmg-icon.svg');
 });
-test('hors ligne : accueil PIN conservé sans créer de session ni opération',async({page})=>{
- await page.goto(entry);await expect(page.getByRole('heading',{name:'Bienvenue chez MMG'})).toBeVisible();await workerReady(page);
- await expect.poll(()=>page.evaluate(async()=>Boolean(await caches.match('/atelier.html')))).toBe(true);
- await page.context().setOffline(true);await page.reload();await expect(page.getByRole('heading',{name:'Bienvenue chez MMG'})).toBeVisible();await page.getByRole('img',{name:'MMG',exact:true}).evaluate(image=>image.decode());await page.getByRole('button',{name:'PVC',exact:true}).click();await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);await expect(page.getByRole('alert')).toContainText('liste des opérateurs est indisponible');await expect(page).toHaveTitle('MMG Atelier');
+test('hors ligne : accueil PIN conservé sans créer de session ni opération', async ({ page }) => {
+    await page.goto(entry);
+    await expect(page.getByRole('heading', { name: 'Bienvenue chez MMG' })).toBeVisible();
+    await workerReady(page);
+    // Le premier contrôle par le service worker déclenche un rechargement du shell.
+    await expect.poll(() => page.evaluate(async () => Boolean(await caches.match('/atelier.html'))).catch(() => false)).toBe(true);
+    await page.context().setOffline(true);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Bienvenue chez MMG' })).toBeVisible();
+    await page.getByRole('img', { name: 'MMG', exact: true }).evaluate(image => image.decode());
+    expect(await page.evaluate(async () => (await fetch('/icons/mmg-atelier-192.png')).ok)).toBe(true);
+    await page.getByRole('button', { name: 'PVC', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Qui êtes-vous ?', exact: true })).toBeVisible();
+    await expect(page.getByLabel('PIN personnel', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('alert')).toContainText('liste des opérateurs est indisponible');
+    await expect(page).toHaveTitle('MMG Atelier');
 });
 test.describe('parcours PWA avec services synthétiques uniquement',()=>{
  test.use({serviceWorkers:'block'});

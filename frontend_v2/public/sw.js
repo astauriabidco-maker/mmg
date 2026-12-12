@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mmg-pwa-shell-v4';
+const CACHE_NAME = 'mmg-pwa-shell-v5';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
@@ -9,6 +9,10 @@ const STATIC_ASSETS = [
     '/icons/mmg-icon-192.png',
     '/icons/mmg-icon-512.png',
     '/icons/mmg-icon-maskable-512.png',
+    '/icons/mmg-atelier.svg',
+    '/icons/mmg-atelier-192.png',
+    '/icons/mmg-atelier-512.png',
+    '/icons/mmg-atelier-maskable-512.png',
 ];
 
 self.addEventListener('install', (event) => {

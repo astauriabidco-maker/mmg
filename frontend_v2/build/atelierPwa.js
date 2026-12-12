@@ -5,6 +5,8 @@ export const atelierEntry = pathname => ['/atelier', '/atelier/', '/workshop/tas
 export function atelierHtml(html) {
     if (!html.includes('/manifest.webmanifest')) throw new Error('MMG manifest link missing');
     return html.replace('href="/manifest.webmanifest"', 'href="/atelier.webmanifest"')
+        .replace('href="/icons/mmg-icon.svg"', 'href="/icons/mmg-atelier.svg"')
+        .replace('href="/icons/mmg-icon-192.png"', 'href="/icons/mmg-atelier-192.png"')
         .replace('<title>MMG Opérations</title>', '<title>MMG Atelier</title>')
         .replace('name="apple-mobile-web-app-title" content="MMG"', 'name="apple-mobile-web-app-title" content="MMG Atelier"');
 }

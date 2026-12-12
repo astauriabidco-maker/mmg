@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">MMG Atelier</title>
+  <rect width="512" height="512" rx="112" fill="#E9F0F5"/>
+  <path fill="#952826" d="M112 233 256 84 400 233H336L256 150l-80 83zM112 269h64l80 83 80-83h64L256 418z"/>
+  <circle cx="256" cy="256" r="39" fill="#066B9F"/>
+</svg>
