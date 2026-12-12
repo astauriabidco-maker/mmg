@@ -27,7 +27,8 @@ import { isBlocked, operationSignals, stationSignals } from '../utils/workshopSi
 import { canAccessManagerView, getDefaultManagerView } from '../utils/roleNavigation';
 
 const brandedManagementViews = new Set([
-    'atelier-production', 'dashboard', 'orders', 'schedule', 'stock_dashboard', 'stock',
+    'atelier-production', 'workshop-dispatch', 'dashboard', 'live', 'workshop_supervisor',
+    'orders', 'schedule', 'stock_dashboard', 'stock',
     'purchases', 'crm', 'accounting', 'logistics', 'analytics_atelier', 'config',
 ]);
 
@@ -549,8 +550,8 @@ export default function ManagerDashboard() {
                                 <AreaChart data={kpi.chart_data.length > 0 ? kpi.chart_data : [{name:'—',sales:0,prod:0}]}>
                                     <defs>
                                         <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="5%" stopColor="var(--office-ok-ink)" stopOpacity={0.2} />
-                                            <stop offset="95%" stopColor="var(--office-ok-ink)" stopOpacity={0} />
+                                            <stop offset="5%" stopColor="var(--mmg-ok-ink)" stopOpacity={0.2} />
+                                            <stop offset="95%" stopColor="var(--mmg-ok-ink)" stopOpacity={0} />
                                         </linearGradient>
                                         <linearGradient id="colorProd" x1="0" y1="0" x2="0" y2="1">
                                             <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.2} />
@@ -561,7 +562,7 @@ export default function ManagerDashboard() {
                                     <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} dy={10} />
                                     <YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} />
                                     <Tooltip contentStyle={{ borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
-                                    <Area type="monotone" dataKey="sales" name="C.A Encaissé" stroke="var(--office-ok-ink)" strokeWidth={4} fillOpacity={1} fill="url(#colorSales)" />
+                                    <Area type="monotone" dataKey="sales" name="C.A Encaissé" stroke="var(--mmg-ok-ink)" strokeWidth={4} fillOpacity={1} fill="url(#colorSales)" />
                                     <Area type="monotone" dataKey="prod" name="Prod Valorisée" stroke="var(--accent)" strokeWidth={4} fillOpacity={1} fill="url(#colorProd)" />
                                 </AreaChart>
                             </ResponsiveContainer>
@@ -1021,7 +1022,7 @@ export default function ManagerDashboard() {
                                     <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} />
                                     <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} width={100} />
                                     <Tooltip cursor={{fill: 'var(--canvas)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }} />
-                                    <Bar dataKey="tasks" fill="var(--office-ok-ink)" radius={[0, 4, 4, 0]} barSize={20} />
+                                    <Bar dataKey="tasks" fill="var(--mmg-ok-ink)" radius={[0, 4, 4, 0]} barSize={20} />
                                 </BarChart>
                             </ResponsiveContainer>
                         </div>

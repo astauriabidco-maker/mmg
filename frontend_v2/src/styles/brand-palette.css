@@ -5,6 +5,7 @@ html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([dat
     --ink: #172F3E;
     --muted: #4D616D;
     --line: #BBCAD0;
+    --mmg-control-line: #6D8390;
     --accent: #066B9F;
     --accent-ink: #075379;
     --accent-wash: #E4F1F8;
@@ -17,24 +18,24 @@ html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([dat
     --bar-rule: 1px solid var(--line);
     --focus: #066B9F;
     --lift: 0 6px 18px #172f3e0a;
-    --mmg-feedback-error: var(--office-error-ink);
-    --mmg-feedback-error-bg: var(--office-error-bg);
-    --mmg-feedback-warning: var(--office-warning-ink);
-    --mmg-feedback-warning-bg: var(--office-warning-bg);
-    --mmg-feedback-success: var(--office-ok-ink);
-    --mmg-feedback-success-bg: var(--office-ok-bg);
+    --mmg-feedback-error: var(--mmg-error-ink);
+    --mmg-feedback-error-bg: var(--mmg-error-bg);
+    --mmg-feedback-warning: var(--mmg-warning-ink);
+    --mmg-feedback-warning-bg: var(--mmg-warning-bg);
+    --mmg-feedback-success: var(--mmg-ok-ink);
+    --mmg-feedback-success-bg: var(--mmg-ok-bg);
     --deep: var(--nav);
     --deep2: var(--nav-hover);
-    --office-ok-ink: #195B44;
-    --office-ok-bg: #EAF6EE;
-    --office-ok-line: #A7CCB7;
-    --office-warning-ink: #85400D;
-    --office-warning-bg: #FFF2E5;
-    --office-warning-line: #DCAF89;
-    --office-error-ink: #952826;
-    --office-error-bg: #FCEBEA;
-    --office-error-line: #D9A09C;
-    --office-info-line: #AACDDD;
+    --mmg-ok-ink: #195B44;
+    --mmg-ok-bg: #EAF6EE;
+    --mmg-ok-line: #A7CCB7;
+    --mmg-warning-ink: #85400D;
+    --mmg-warning-bg: #FFF2E5;
+    --mmg-warning-line: #DCAF89;
+    --mmg-error-ink: #952826;
+    --mmg-error-bg: #FCEBEA;
+    --mmg-error-line: #D9A09C;
+    --mmg-info-line: #AACDDD;
     --login-stage: var(--subtle);
 }
 
@@ -56,33 +57,38 @@ html:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-bran
     display: none;
 }
 
-html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-alert--error {
-    color: var(--office-error-ink);
-    background-color: var(--office-error-bg);
-    border-color: var(--office-error-line);
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root :is(.mmg-alert--error, [data-workshop-signal-tone="critical"]) {
+    color: var(--mmg-error-ink);
+    background-color: var(--mmg-error-bg);
+    border-color: var(--mmg-error-line);
 }
-html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-alert--warning {
-    color: var(--office-warning-ink);
-    background-color: var(--office-warning-bg);
-    border-color: var(--office-warning-line);
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root :is(.mmg-alert--warning, [data-workshop-signal-tone="warning"], [data-workshop-signal-tone="priority"]) {
+    color: var(--mmg-warning-ink);
+    background-color: var(--mmg-warning-bg);
+    border-color: var(--mmg-warning-line);
 }
-html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-alert--success {
-    color: var(--office-ok-ink);
-    background-color: var(--office-ok-bg);
-    border-color: var(--office-ok-line);
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root :is(.mmg-alert--success, [data-workshop-signal-tone="complete"]) {
+    color: var(--mmg-ok-ink);
+    background-color: var(--mmg-ok-bg);
+    border-color: var(--mmg-ok-line);
 }
-html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-alert--info {
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root :is(.mmg-alert--info, [data-workshop-signal-tone="info"]) {
     color: var(--accent-ink);
     background-color: var(--accent-wash);
-    border-color: var(--office-info-line);
+    border-color: var(--mmg-info-line);
 }
 
 html[data-mmg-brand-route="A14"] #root .bg-orange-500.text-white {
-    background-color: var(--office-warning-ink);
+    background-color: var(--mmg-warning-ink);
 }
 html[data-mmg-brand-route="A14"] #root .bg-orange-500 .text-orange-100 {
-    color: var(--office-warning-bg);
+    color: var(--mmg-warning-bg);
 }
 html[data-mmg-brand-route="A14"] #root .text-violet-600 {
     color: var(--accent-ink);
+}
+
+html:has(#root :is(.mmg-chief-workspace, [data-mmg-brand-view="live"], [data-mmg-brand-view="workshop_supervisor"])) #root .mmg-office-logo {
+    width: auto;
+    height: 40px;
 }

@@ -72,7 +72,7 @@ for (const width of [1440, 390]) test(`objectifs bureau, chef et opérateur · $
     await page.getByRole('button',{name:/^Mes fiches/}).click();
     const task = page.getByRole('button', { name: /AT-FICTIF \/ PORTE-1/ });
     await expect(task).toHaveClass(/border-red-400/);
-    await expect(task).toHaveCSS('background-color', 'rgb(161, 46, 56)');
+    await expect(task).toHaveCSS('background-color', 'rgb(149, 40, 38)');
     await expect(task.getByText(/Risque de retard/)).toBeVisible();
     await page.screenshot({ path: `${(process.env.BUILD_PROOFS_DIR || test.info().outputDir)}/goals-progress-${width}.png`, fullPage: true });
     state.goals[0] = { ...state.goals[0], completed_quantity: 4, remaining_quantity: 0, percent: 100, state: 'complete' };

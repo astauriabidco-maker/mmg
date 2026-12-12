@@ -20,8 +20,8 @@ const managerSurfaces = {
 };
 
 const brandedStandaloneSurfaces = new Set([
-  'A01', 'A02', 'A06', 'A07', 'A08', 'A09', 'A10',
-  'A11', 'A12', 'A13', 'A14', 'A15', 'A16',
+  'A01', 'A02', 'A03', 'A04', 'A06', 'A07', 'A08', 'A09', 'A10',
+  'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17',
 ]);
 
 function resolveSurface(pathname, search) {
@@ -31,7 +31,8 @@ function resolveSurface(pathname, search) {
   if (pathname === '/login') return 'A01';
   if (/^\/portal\/sign\/[^/]+\/?$/.test(pathname)) return 'A02';
   if (/^\/dashboard\/[^/]+\/?$/.test(pathname)) return 'A03';
-  if (pathname === '/workshop/tasks') return 'A04';
+  if (/^\/workshop\/tasks\/?$/.test(pathname)) return 'A04';
+  if (/^\/atelier\/?$/.test(pathname)) return 'A17';
   if (/^\/sales\/[^/]+\/?$/.test(pathname)) return 'A05';
   if (pathname === '/crm') return 'A06';
   if (pathname === '/mmg') return 'A07';

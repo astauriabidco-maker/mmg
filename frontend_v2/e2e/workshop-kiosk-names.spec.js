@@ -66,6 +66,17 @@ test('compte devenu indisponible et limitation : aucune connexion de substitutio
  await expect(page.getByRole('alert')).toContainText('Trop de tentatives');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
 });
 
+test('les choix d’atelier utilisent le bleu MMG sur 27 pouces et tablette', async ({ page }, info) => {
+    for (const viewport of [{ width: 2560, height: 1440 }, { width: 1024, height: 768 }]) {
+        await page.setViewportSize(viewport);
+        await page.goto('/atelier');
+        const pvc = page.getByRole('button', { name: 'PVC', exact: true });
+        await expect(pvc).toHaveCSS('background-color', 'rgb(6, 107, 159)');
+        await expect(pvc).toHaveCSS('color', 'rgb(255, 255, 255)');
+        await page.screenshot({ path: info.outputPath('accueil-' + viewport.width + '.png'), fullPage: true });
+    }
+});
+
 for(const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,800],[1920,1080],[2560,1440]]){
  test('noms et pavé tactile responsive '+width+'x'+height,async({page},info)=>{
   const many=[...people,...Array.from({length:10},(_,i)=>({id:30+i,display_name:'Opérateur synthétique '+(i+1)}))];

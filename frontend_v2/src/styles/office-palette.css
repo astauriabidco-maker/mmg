@@ -24,34 +24,34 @@ html[data-mmg-theme="industrial"] #root [data-mmg-office="sales"] .mmg-office-sa
 ) {
     color: var(--accent-ink);
     background-color: var(--accent-wash);
-    border-color: var(--office-info-line);
+    border-color: var(--mmg-info-line);
 }
 #root :is([data-mmg-office="sales"], [data-mmg-office="dossier"]) :is(
     .bg-emerald-50.border-emerald-100, .bg-emerald-100.border-emerald-200
 ) {
-    color: var(--office-ok-ink);
-    background-color: var(--office-ok-bg);
-    border-color: var(--office-ok-line);
+    color: var(--mmg-ok-ink);
+    background-color: var(--mmg-ok-bg);
+    border-color: var(--mmg-ok-line);
 }
 #root [data-mmg-office] .bg-emerald-50 .text-emerald-500 {
-    color: var(--office-ok-ink);
+    color: var(--mmg-ok-ink);
 }
 #root [data-mmg-office="dossier"] .bg-emerald-500.text-white {
-    background-color: var(--office-ok-ink);
+    background-color: var(--mmg-ok-ink);
 }
 #root :is([data-mmg-office="sales"], [data-mmg-office="dossier"]) :is(
     .bg-amber-50.border-amber-100, .bg-orange-50.border-orange-100
 ) {
-    color: var(--office-warning-ink);
-    background-color: var(--office-warning-bg);
-    border-color: var(--office-warning-line);
+    color: var(--mmg-warning-ink);
+    background-color: var(--mmg-warning-bg);
+    border-color: var(--mmg-warning-line);
 }
 #root :is([data-mmg-office="sales"], [data-mmg-office="dossier"]) :is(
     .bg-red-50.border-red-100, .bg-red-100.border-red-200, .bg-rose-50.border-rose-100
 ) {
-    color: var(--office-error-ink);
-    background-color: var(--office-error-bg);
-    border-color: var(--office-error-line);
+    color: var(--mmg-error-ink);
+    background-color: var(--mmg-error-bg);
+    border-color: var(--mmg-error-line);
 }
 #root [data-mmg-office] :is(.bg-red-50.border-red-100,.bg-orange-50.border-orange-100) :is(.text-slate-900,.text-red-700) {
     color: inherit;
@@ -73,40 +73,15 @@ html[data-mmg-theme="industrial"] #root [data-mmg-office="sales"] .mmg-office-sa
 #root [data-mmg-office="dossier"] .mmg-dossier-context button.bg-amber-50 {
     color: var(--accent-ink);
     background-color: var(--accent-wash);
-    border-color: var(--office-info-line);
+    border-color: var(--mmg-info-line);
 }
 #root [data-mmg-office="sales"] .mmg-office-sale-delivered.bg-indigo-100 {
-    color: var(--office-ok-ink);
-    background-color: var(--office-ok-bg);
-    border-color: var(--office-ok-line);
+    color: var(--mmg-ok-ink);
+    background-color: var(--mmg-ok-bg);
+    border-color: var(--mmg-ok-line);
 }
 #root [data-mmg-office="dossier"] .mmg-dossier-lines span.bg-emerald-50 {
     color: var(--muted);
     background-color: var(--subtle);
     border-color: var(--line);
-}
-
-#root [data-mmg-office="preparation"] .mmg-production-goal--normal .mmg-goal-progress {
-    accent-color: var(--accent);
-}
-#root [data-mmg-office="preparation"] .mmg-production-goal--normal .mmg-goal-progress::-webkit-progress-value {
-    background: var(--accent);
-}
-#root [data-mmg-office="preparation"] .mmg-production-goal--normal .mmg-goal-progress::-moz-progress-bar {
-    background: var(--accent);
-}
-#root [data-mmg-office="preparation"] :is([data-workshop-signal-tone="warning"], [data-workshop-signal-tone="priority"]) {
-    color: var(--office-warning-ink);
-    background-color: var(--office-warning-bg);
-    border-color: var(--office-warning-line);
-}
-#root [data-mmg-office="preparation"] [data-workshop-signal-tone="critical"] {
-    color: var(--office-error-ink);
-    background-color: var(--office-error-bg);
-    border-color: var(--office-error-line);
-}
-#root [data-mmg-office="preparation"] [data-workshop-signal-tone="complete"] {
-    color: var(--office-ok-ink);
-    background-color: var(--office-ok-bg);
-    border-color: var(--office-ok-line);
 }
