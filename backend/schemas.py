@@ -1,6 +1,9 @@
-from pydantic import BaseModel, ConfigDict, Field
-from typing import Any, Dict, List, Optional
-from datetime import datetime
+from pydantic import BaseModel, ConfigDict, Field, field_validator, field_serializer
+from typing import Any, Dict, List, Literal, Optional
+from datetime import datetime, timezone
+from decimal import Decimal
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from .models import MaterialType, StationName, UserRole, PlanningStatus
 
 # --- AUTH & USERS ---
@@ -1707,6 +1710,54 @@ class InventoryRecountRequest(BaseModel):
     notes: Optional[str] = None
 
 # --- REGLAGES & REFERENTIELS (CONFIG) ---
+class CompanySettingsFields(BaseModel):
+    company_name: str | None = Field(default=None, max_length=200)
+    siret: str | None = Field(default=None, max_length=40)
+    vat_number: str | None = Field(default=None, max_length=50)
+    contact_email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=50)
+    billing_address: str | None = Field(default=None, max_length=500)
+    default_currency: Literal["EUR", "USD", "XAF"] | None = None
+    default_tax_rate: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
+    invoice_footer: str | None = Field(default=None, max_length=5000)
+    sales_terms: str | None = Field(default=None, max_length=30000)
+
+
+class CompanySettingsUpdate(CompanySettingsFields):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0, lt=2_147_483_647, strict=True)
+
+    @field_validator(
+        "company_name", "siret", "vat_number", "contact_email", "phone",
+        "billing_address", "default_currency", "invoice_footer", "sales_terms",
+        mode="before",
+    )
+    @classmethod
+    def normalize_text(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @field_validator("contact_email")
+    @classmethod
+    def validate_contact_email(cls, value):
+        if value is not None:
+            try:
+                Address(addr_spec=value)
+            except (ValueError, HeaderParseError) as error:
+                raise ValueError("Saisissez une adresse e-mail valide.") from error
+        return value
+
+
+class CompanySettingsResponse(CompanySettingsFields):
+    model_config = ConfigDict(from_attributes=True)
+    revision: int = 0
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+    @field_serializer("updated_at", when_used="json")
+    def serialize_update_time(self, value):
+        return value.replace(tzinfo=timezone.utc).isoformat() if value is not None else None
+
+
 class AppConfigBase(BaseModel):
     category: str
     value: str

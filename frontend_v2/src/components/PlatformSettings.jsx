@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     Settings, Users, Network, BrainCircuit, Box, Shield,
     Building2, Database, Save, CheckCircle2, MessageCircle,
@@ -9,11 +10,79 @@ import RBACMatrix from './RBACMatrix';
 import BusinessRulesManager from './BusinessRulesManager';
 import ConfigDashboard from '../pages/ConfigDashboard';
 import api from '../services/api';
-import mmgLogo from '../assets/mmg-make-metal.webp';
+import { useAuth } from '../context/AuthContext';
+import { userHasAnyRole } from '../utils/roleNavigation';
+import CompanySettingsForm from './CompanySettingsForm';
+import Alert from './ui/Alert';
+import Button from './ui/Button';
+
+const companySettingsKey = ['company-settings'];
+const companySettingsPath = '/v2/config/company-settings';
 
 export default function PlatformSettings() {
     const [activeTab, setActiveTab] = useState('users');
     const [isSaving, setIsSaving] = useState(false);
+    const { user } = useAuth();
+    const canEditCompany = userHasAnyRole(user, ['ADMIN', 'SUPER_ADMIN']);
+    const queryClient = useQueryClient();
+    const [companyDraft, setCompanyDraft] = useState(null);
+    const companyQuery = useQuery({
+        queryKey: companySettingsKey,
+        enabled: activeTab === 'general',
+        queryFn: async ({ signal }) => (await api.get(companySettingsPath, { signal })).data,
+        retry: false,
+    });
+    const companySave = useMutation({
+        mutationFn: async draft => (await api.put(companySettingsPath, draft)).data,
+        onSuccess: async saved => {
+            await queryClient.cancelQueries({ queryKey: companySettingsKey });
+            queryClient.setQueryData(companySettingsKey, saved);
+            setCompanyDraft(null);
+        },
+    });
+    const companyStatus = companySave.error?.response?.status;
+    const companyConflict = companyStatus === 409;
+
+    function editCompany(event) {
+        const { name, value } = event.target;
+        const { updated_at, updated_by, ...savedFields } = companyQuery.data;
+        const fieldValue = value === '' ? null : value;
+        setCompanyDraft(draft => ({ ...(draft ?? savedFields), [name]: fieldValue }));
+        if (companySave.isSuccess) companySave.reset();
+    }
+
+    function submitCompany(event) {
+        event.preventDefault();
+        if (canEditCompany && companyDraft && !companySave.isPending && !companyConflict) {
+            companySave.mutate(companyDraft);
+        }
+    }
+
+    async function reloadCompany() {
+        const result = await companyQuery.refetch();
+        if (result.isSuccess) {
+            setCompanyDraft(null);
+            companySave.reset();
+        }
+    }
+
+    const companyFeedback = companySave.isSuccess ? (
+        <Alert tone="success" description="Fiche entreprise enregistrée." />
+    ) : companySave.isError ? (
+        <Alert
+            tone="error"
+            description={companyConflict
+                ? 'Cette fiche a été modifiée. Rechargez-la avant d’enregistrer.'
+                : companyStatus === 422
+                    ? 'Vérifiez les valeurs saisies avant d’enregistrer.'
+                    : 'L’enregistrement a échoué. Vos modifications peuvent être retentées.'}
+            actions={companyConflict && (
+                <Button variant="secondary" busy={companyQuery.isFetching} onClick={reloadCompany}>
+                    Abandonner les modifications et recharger
+                </Button>
+            )}
+        />
+    ) : null;
     
     // SMTP Test state
     const [smtpConfig, setSmtpConfig] = useState({
@@ -127,7 +196,18 @@ export default function PlatformSettings() {
                             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-400 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
                             <Download className="h-4 w-4" aria-hidden="true" />Installer MMG Atelier<span className="sr-only"> (nouvel onglet)</span>
                         </a>
-                    {['general', 'ai', 'workflow'].includes(activeTab) && (
+                    {activeTab === 'general' && canEditCompany && (
+                        <Button
+                            type="submit"
+                            form="company-settings-form"
+                            disabled={!companyDraft || companyConflict}
+                            busy={companySave.isPending}
+                        >
+                            <Save aria-hidden="true" className="h-4 w-4" />
+                            {companySave.isPending ? 'Enregistrement…' : 'Enregistrer'}
+                        </Button>
+                    )}
+                    {['ai', 'workflow'].includes(activeTab) && (
                         <button
                             onClick={handleSave}
                             className="inline-flex h-10 items-center justify-center gap-2 self-start rounded-lg bg-indigo-600 px-5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-indigo-500 xl:self-auto"
@@ -170,93 +250,22 @@ export default function PlatformSettings() {
 
             <main className="min-w-0 px-4 py-5 sm:px-6 xl:px-8">
                         
-                        {/* 1. GENERAL SETTINGS */}
                         {activeTab === 'general' && (
-                            <div className="space-y-8 animate-fade-in">
-                                <section aria-labelledby="visual-identity-title">
-                                    <h3 id="visual-identity-title" className="mb-4 text-base font-bold text-[var(--ink)]">Identité visuelle & informations</h3>
-                                    <div className="mb-6 grid items-start gap-5 xl:grid-cols-[14rem_minmax(0,1fr)]">
-                                        <figure className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-4 py-3 text-center">
-                                            <img
-                                                src={mmgLogo}
-                                                alt="MMG Make Metal"
-                                                width="528"
-                                                height="180"
-                                                className="mx-auto block h-auto w-44 max-w-full mix-blend-multiply brightness-[1.02]"
-                                            />
-                                            <figcaption className="mt-1 text-xs font-semibold text-[var(--muted)]">Logo de la plateforme</figcaption>
-                                        </figure>
-                                        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6">
-                                            <div className="sm:col-span-2">
-                                                <label className="block text-xs font-bold text-slate-500 mb-2">Nom de l'Entreprise</label>
-                                                <input type="text" defaultValue="MMG - Menuiserie Métallique" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
-                                            </div>
-                                            <div>
-                                                <label className="block text-xs font-bold text-slate-500 mb-2">SIRET</label>
-                                                <input type="text" defaultValue="123 456 789 00012" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
-                                            </div>
-                                            <div>
-                                                <label className="block text-xs font-bold text-slate-500 mb-2">TVA Intracommunautaire</label>
-                                                <input type="text" defaultValue="FR 12 345678901" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
-                                            </div>
-                                            <div>
-                                                <label className="block text-xs font-bold text-slate-500 mb-2">Email de Contact</label>
-                                                <input type="email" defaultValue="contact@mmg-france.fr" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
-                                            </div>
-                                            <div>
-                                                <label className="block text-xs font-bold text-slate-500 mb-2">Téléphone</label>
-                                                <input type="tel" defaultValue="+33 1 23 45 67 89" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
-                                            </div>
-                                            <div className="sm:col-span-2">
-                                                <label className="block text-xs font-bold text-slate-500 mb-2">Adresse du Siège Social / Facturation</label>
-                                                <input type="text" defaultValue="Zone Industrielle Ouest, 75000 Paris, France" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
-                                            </div>
-                                        </div>
-                                    </div>
-                                </section>
-
-                                <div className="h-px bg-slate-100"></div>
-
-                                <section>
-                                    <h3 className="text-sm font-black text-slate-400 uppercase tracking-widest mb-4">Préférences Financières</h3>
-                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6">
-                                        <div>
-                                            <label className="block text-xs font-bold text-slate-500 mb-2">Devise par défaut</label>
-                                            <select className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500">
-                                                <option>Euro (€)</option>
-                                                <option>USD ($)</option>
-                                                <option>FCFA (XAF)</option>
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="block text-xs font-bold text-slate-500 mb-2">Taux de TVA par défaut (%)</label>
-                                            <input type="number" defaultValue="20.0" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500" />
-                                        </div>
-                                    </div>
-                                </section>
-
-                                <div className="h-px bg-slate-100"></div>
-
-                                <section>
-                                    <h3 className="text-sm font-black text-slate-400 uppercase tracking-widest mb-4">Documents Légaux & Facturation</h3>
-                                    <div className="grid grid-cols-1 gap-6">
-                                        <div>
-                                            <label className="block text-xs font-bold text-slate-500 mb-2">Pied de page des Factures (Mentions Légales)</label>
-                                            <textarea 
-                                                defaultValue="MMG - SARL au capital de 10 000 € - SIRET: 123 456 789 00012 - TVA: FR 12 345678901. Les factures sont payables à réception. Tout retard entraînera des pénalités." 
-                                                className="w-full h-20 bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-xs font-bold text-slate-500 mb-2">Conditions Générales de Vente (CGV)</label>
-                                            <textarea 
-                                                placeholder="Saisissez ou collez les Conditions Générales de Vente qui s'appliqueront par défaut aux devis..." 
-                                                className="w-full h-32 bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-                                            />
-                                        </div>
-                                    </div>
-                                </section>
-                            </div>
+                            companyQuery.isPending ? (
+                                <Alert description="Chargement de la fiche entreprise…" />
+                            ) : companyQuery.isError && !companyQuery.data ? (
+                                <Alert tone="error" description="La fiche entreprise n’a pas pu être chargée."
+                                    actions={<Button variant="secondary" onClick={reloadCompany}>Réessayer</Button>} />
+                            ) : (
+                                <CompanySettingsForm
+                                    settings={companyDraft ?? companyQuery.data}
+                                    readOnly={!canEditCompany}
+                                    disabled={companySave.isPending}
+                                    feedback={companyFeedback}
+                                    onChange={editCompany}
+                                    onSubmit={submitCompany}
+                                />
+                            )
                         )}
 
                         {/* 2. AI & INTEGRATIONS */}

@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List
 import os
@@ -6,6 +8,7 @@ import secrets
 from ..database import get_db
 from .. import models, schemas
 from ..core import security
+from ..core.time import utcnow
 from ..core.events import _send_smtp_email
 from ..services.waha_client import get_waha_session_status, send_waha_test_message
 
@@ -326,6 +329,58 @@ def delete_user(user_id: int, db: Session = Depends(get_db), role: str = Depends
     return {"status": "deleted"}
 
 # Removed @router.put("/users/{user_id}/station") as it's merged into update_user
+
+# --- ENTREPRISE & DOCUMENTS ---
+
+
+def _company_settings_user(db, current_user, roles):
+    user = db.query(models.User).filter_by(username=current_user["sub"]).one_or_none()
+    if not user or not user.is_active or not set(user.role_names).intersection(roles):
+        raise HTTPException(403, "Privilèges insuffisants pour la fiche entreprise.")
+    return user
+
+
+@router.get("/company-settings", response_model=schemas.CompanySettingsResponse)
+def read_company_settings(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(security.get_current_user),
+):
+    _company_settings_user(db, current_user, {"ADMIN", "SUPER_ADMIN", "MANAGER"})
+    return db.get(models.CompanySettings, 1) or schemas.CompanySettingsResponse()
+
+
+@router.put("/company-settings", response_model=schemas.CompanySettingsResponse)
+def save_company_settings(
+    payload: schemas.CompanySettingsUpdate,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(security.get_current_user),
+):
+    user = _company_settings_user(db, current_user, {"ADMIN", "SUPER_ADMIN"})
+    values = payload.model_dump(exclude={"revision"}, exclude_unset=True)
+    values.update(revision=payload.revision + 1, updated_at=utcnow(), updated_by=user.username)
+    conflict = "Cette fiche a été modifiée. Rechargez-la avant d’enregistrer."
+    try:
+        if payload.revision == 0:
+            saved = models.CompanySettings(id=1, **values)
+            db.add(saved)
+            db.flush()
+        else:
+            saved = db.scalars(
+                update(models.CompanySettings)
+                .where(models.CompanySettings.id == 1, models.CompanySettings.revision == payload.revision)
+                .values(**values)
+                .returning(models.CompanySettings)
+            ).one_or_none()
+            if saved is None:
+                db.rollback()
+                raise HTTPException(409, conflict)
+        response = schemas.CompanySettingsResponse.model_validate(saved)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, conflict)
+    return response
+
 
 # --- APP CONFIGS (REFERENTIELS) ---
 

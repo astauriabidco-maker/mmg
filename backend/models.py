@@ -1435,6 +1435,29 @@ class MMG(Base):
     order = relationship("Order")
 
 # --- REGLAGES & REFERENTIELS (CONFIG) ---
+class CompanySettings(Base):
+    __tablename__ = "company_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_company_settings_singleton"),
+        CheckConstraint("revision >= 1", name="ck_company_settings_revision"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    revision = Column(Integer, nullable=False)
+    company_name = Column(String(200), nullable=True)
+    siret = Column(String(40), nullable=True)
+    vat_number = Column(String(50), nullable=True)
+    contact_email = Column(String(254), nullable=True)
+    phone = Column(String(50), nullable=True)
+    billing_address = Column(String(500), nullable=True)
+    default_currency = Column(String(3), nullable=True)
+    default_tax_rate = Column(Numeric(5, 2), nullable=True)
+    invoice_footer = Column(Text, nullable=True)
+    sales_terms = Column(Text, nullable=True)
+    updated_at = Column(DateTime, nullable=False)
+    updated_by = Column(String, nullable=False)
+
+
 class AppConfig(Base):
     __tablename__ = "app_configs"
     id = Column(Integer, primary_key=True, index=True)
