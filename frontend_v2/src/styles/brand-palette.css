@@ -80,8 +80,9 @@ html:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-bran
     width: 176px;
     max-width: min(100%, calc(100% - 44px));
     height: auto;
-    border-radius: 6px;
-    background: white;
+    /* Le blanc du fichier se fond dans la navigation sombre en mode écran. */
+    filter: brightness(1.02) invert(1) hue-rotate(180deg) saturate(1.3);
+    mix-blend-mode: screen;
 }
 
 
