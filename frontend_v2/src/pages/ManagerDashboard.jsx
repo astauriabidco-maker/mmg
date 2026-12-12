@@ -26,6 +26,11 @@ import WorkshopSignalBadges, { WorkshopSignalLegend } from '../components/Worksh
 import { isBlocked, operationSignals, stationSignals } from '../utils/workshopSignals';
 import { canAccessManagerView, getDefaultManagerView } from '../utils/roleNavigation';
 
+const brandedManagementViews = new Set([
+    'atelier-production', 'dashboard', 'orders', 'schedule', 'stock_dashboard', 'stock',
+    'purchases', 'crm', 'accounting', 'logistics', 'analytics_atelier', 'config',
+]);
+
 class StockModuleErrorBoundary extends React.Component {
     constructor(props) {
         super(props);
@@ -267,7 +272,10 @@ export default function ManagerDashboard() {
 
 
                 {/* View Container */}
-                <div className="manager-view-shell p-0 sm:p-4 xl:p-8">
+                <div
+                    className="manager-view-shell p-0 sm:p-4 xl:p-8"
+                    data-mmg-brand-view={brandedManagementViews.has(activeView) ? activeView : undefined}
+                >
                     {unavailableDestination && (
                         <div role="status" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
                             <p className="font-semibold">{requestedInitialView === 'orders' ? 'Suivi commandes indisponible pour votre profil.' : 'Cette destination est indisponible pour votre profil.'}</p>
@@ -541,20 +549,20 @@ export default function ManagerDashboard() {
                                 <AreaChart data={kpi.chart_data.length > 0 ? kpi.chart_data : [{name:'—',sales:0,prod:0}]}>
                                     <defs>
                                         <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.2} />
-                                            <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                                            <stop offset="5%" stopColor="var(--office-ok-ink)" stopOpacity={0.2} />
+                                            <stop offset="95%" stopColor="var(--office-ok-ink)" stopOpacity={0} />
                                         </linearGradient>
                                         <linearGradient id="colorProd" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.2} />
-                                            <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                                            <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.2} />
+                                            <stop offset="95%" stopColor="var(--accent)" stopOpacity={0} />
                                         </linearGradient>
                                     </defs>
-                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 700 }} dy={10} />
-                                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 700 }} />
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--line)" />
+                                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} dy={10} />
+                                    <YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} />
                                     <Tooltip contentStyle={{ borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
-                                    <Area type="monotone" dataKey="sales" name="C.A Encaissé" stroke="#10b981" strokeWidth={4} fillOpacity={1} fill="url(#colorSales)" />
-                                    <Area type="monotone" dataKey="prod" name="Prod Valorisée" stroke="#3b82f6" strokeWidth={4} fillOpacity={1} fill="url(#colorProd)" />
+                                    <Area type="monotone" dataKey="sales" name="C.A Encaissé" stroke="var(--office-ok-ink)" strokeWidth={4} fillOpacity={1} fill="url(#colorSales)" />
+                                    <Area type="monotone" dataKey="prod" name="Prod Valorisée" stroke="var(--accent)" strokeWidth={4} fillOpacity={1} fill="url(#colorProd)" />
                                 </AreaChart>
                             </ResponsiveContainer>
                         </div>
@@ -992,11 +1000,11 @@ export default function ManagerDashboard() {
                         <div className="h-[300px]">
                             <ResponsiveContainer width="100%" height="100%">
                                 <BarChart data={analytics.station_avg_time} layout="vertical" margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E2E8F0" />
-                                    <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 700 }} />
-                                    <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 700 }} width={120} />
-                                    <Tooltip cursor={{fill: '#f1f5f9'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }} />
-                                    <Bar dataKey="avg_time" fill="#3b82f6" radius={[0, 4, 4, 0]} barSize={20} />
+                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="var(--line)" />
+                                    <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} />
+                                    <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} width={120} />
+                                    <Tooltip cursor={{fill: 'var(--canvas)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }} />
+                                    <Bar dataKey="avg_time" fill="var(--accent)" radius={[0, 4, 4, 0]} barSize={20} />
                                 </BarChart>
                             </ResponsiveContainer>
                         </div>
@@ -1009,11 +1017,11 @@ export default function ManagerDashboard() {
                         <div className="h-[300px]">
                             <ResponsiveContainer width="100%" height="100%">
                                 <BarChart data={analytics.operator_productivity} layout="vertical" margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E2E8F0" />
-                                    <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 700 }} />
-                                    <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 700 }} width={100} />
-                                    <Tooltip cursor={{fill: '#f1f5f9'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }} />
-                                    <Bar dataKey="tasks" fill="#10b981" radius={[0, 4, 4, 0]} barSize={20} />
+                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="var(--line)" />
+                                    <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} />
+                                    <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 700 }} width={100} />
+                                    <Tooltip cursor={{fill: 'var(--canvas)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }} />
+                                    <Bar dataKey="tasks" fill="var(--office-ok-ink)" radius={[0, 4, 4, 0]} barSize={20} />
                                 </BarChart>
                             </ResponsiveContainer>
                         </div>

@@ -1275,7 +1275,7 @@ export default function SalesDashboard() {
     ];
 
     return (
-        <div data-mmg-office={mainTab === 'pipeline' ? 'sales' : undefined} className="w-full h-[calc(100vh-80px)] font-sans flex flex-col overflow-hidden bg-white border-y border-slate-200/80 animate-fade-in relative">
+        <div data-mmg-office={mainTab === 'pipeline' ? 'sales' : 'fabrication'} className="w-full h-[calc(100vh-80px)] font-sans flex flex-col overflow-hidden bg-white border-y border-slate-200/80 animate-fade-in relative">
 
             {/* TOP NAVIGATION TABS */}
             <div className="mmg-office-sale-viewbar bg-slate-900 px-6 py-4 flex flex-wrap items-center justify-between gap-4 shrink-0">

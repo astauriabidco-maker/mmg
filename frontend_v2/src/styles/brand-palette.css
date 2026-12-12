@@ -1,0 +1,88 @@
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) {
+    --canvas: #F1F5F7;
+    --surface: #FFFFFF;
+    --subtle: #E7EEF2;
+    --ink: #172F3E;
+    --muted: #4D616D;
+    --line: #BBCAD0;
+    --accent: #066B9F;
+    --accent-ink: #075379;
+    --accent-wash: #E4F1F8;
+    --nav: #143649;
+    --nav-hover: #254E66;
+    --nav-fg: #F6FAFC;
+    --nav-muted: #C4D9E5;
+    --bar: #FFFFFF;
+    --bar-fg: #172F3E;
+    --bar-rule: 1px solid var(--line);
+    --focus: #066B9F;
+    --lift: 0 6px 18px #172f3e0a;
+    --mmg-feedback-error: var(--office-error-ink);
+    --mmg-feedback-error-bg: var(--office-error-bg);
+    --mmg-feedback-warning: var(--office-warning-ink);
+    --mmg-feedback-warning-bg: var(--office-warning-bg);
+    --mmg-feedback-success: var(--office-ok-ink);
+    --mmg-feedback-success-bg: var(--office-ok-bg);
+    --deep: var(--nav);
+    --deep2: var(--nav-hover);
+    --office-ok-ink: #195B44;
+    --office-ok-bg: #EAF6EE;
+    --office-ok-line: #A7CCB7;
+    --office-warning-ink: #85400D;
+    --office-warning-bg: #FFF2E5;
+    --office-warning-line: #DCAF89;
+    --office-error-ink: #952826;
+    --office-error-bg: #FCEBEA;
+    --office-error-line: #D9A09C;
+    --office-info-line: #AACDDD;
+    --login-stage: var(--subtle);
+}
+
+html:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-office-logo {
+    display: block;
+    width: 176px;
+    max-width: min(100%, calc(100% - 44px));
+    height: auto;
+    border-radius: 6px;
+    background: white;
+}
+
+
+.mmg-office-logo {
+    display: none;
+}
+
+html:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-default-sidebar-logo {
+    display: none;
+}
+
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-alert--error {
+    color: var(--office-error-ink);
+    background-color: var(--office-error-bg);
+    border-color: var(--office-error-line);
+}
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-alert--warning {
+    color: var(--office-warning-ink);
+    background-color: var(--office-warning-bg);
+    border-color: var(--office-warning-line);
+}
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-alert--success {
+    color: var(--office-ok-ink);
+    background-color: var(--office-ok-bg);
+    border-color: var(--office-ok-line);
+}
+html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-alert--info {
+    color: var(--accent-ink);
+    background-color: var(--accent-wash);
+    border-color: var(--office-info-line);
+}
+
+html[data-mmg-brand-route="A14"] #root .bg-orange-500.text-white {
+    background-color: var(--office-warning-ink);
+}
+html[data-mmg-brand-route="A14"] #root .bg-orange-500 .text-orange-100 {
+    color: var(--office-warning-bg);
+}
+html[data-mmg-brand-route="A14"] #root .text-violet-600 {
+    color: var(--accent-ink);
+}

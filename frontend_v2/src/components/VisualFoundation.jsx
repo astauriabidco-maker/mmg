@@ -19,6 +19,11 @@ const managerSurfaces = {
   planning: 'A15',
 };
 
+const brandedStandaloneSurfaces = new Set([
+  'A01', 'A02', 'A06', 'A07', 'A08', 'A09', 'A10',
+  'A11', 'A12', 'A13', 'A14', 'A15', 'A16',
+]);
+
 function resolveSurface(pathname, search) {
   if (pathname === '/manager') {
     return managerSurfaces[new URLSearchParams(search).get('view') || 'atelier-production'] || 'M01';
@@ -58,11 +63,17 @@ export default function VisualFoundation() {
       mmgTheme: element.dataset.mmgTheme,
       mmgSurface: element.dataset.mmgSurface,
       mmgDensity: element.dataset.mmgDensity,
+      mmgBrandRoute: element.dataset.mmgBrandRoute,
     };
     const surface = resolveSurface(pathname, search);
     element.dataset.mmgTheme = 'industrial';
     element.dataset.mmgSurface = surface;
     element.dataset.mmgDensity = densityFor(surface);
+    if (pathname !== '/manager' && brandedStandaloneSurfaces.has(surface)) {
+      element.dataset.mmgBrandRoute = surface;
+    } else {
+      delete element.dataset.mmgBrandRoute;
+    }
 
     return () => {
       Object.entries(previous).forEach(([key, value]) => {
