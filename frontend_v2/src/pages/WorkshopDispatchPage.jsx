@@ -358,7 +358,7 @@ export default function WorkshopDispatchPage() {
             <Button variant={bureauMode ? 'primary' : 'secondary'} aria-pressed={bureauMode} onClick={() => changeWorkspace('bureau')}>Préparation bureau</Button>
             <Button variant={!bureauMode ? 'primary' : 'secondary'} aria-pressed={!bureauMode} onClick={() => changeWorkspace('atelier')}>Répartition atelier</Button>
         </div>;
-    return <section aria-labelledby="workshop-dispatch-title" className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode?'mmg-chief-workspace':''} ${!bureauMode&&detailed?'mmg-detail-workspace':''}`}>
+    return <section aria-labelledby="workshop-dispatch-title" data-mmg-office={bureauMode ? "preparation" : undefined} className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode?'mmg-chief-workspace':''} ${!bureauMode&&detailed?'mmg-detail-workspace':''}`}>
         <header className="flex flex-wrap items-start justify-between gap-4">
             <div><h2 id="workshop-dispatch-title" className="text-2xl font-bold">{bureauMode ? 'Préparation bureau' : detailed ? 'Répartition des commandes' : 'Mon atelier'}</h2>{(bureauMode||detailed)&&<p className="mt-2 text-sm text-slate-600">{bureauMode ? 'Importer le devis, contrôler le dossier et le transmettre au chef d’atelier.' : detailed ? 'Du dossier validé aux postes de fabrication.' : 'Recevoir les commandes, répartir le travail et coordonner les équipes.'}</p>}</div>
         {materialControls}

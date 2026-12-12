@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { canAccessManagerView } from '../utils/roleNavigation';
+import officeLogo from '../assets/mmg-make-metal.webp';
 
 export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }) {
     const { logout, user } = useAuth();
@@ -195,7 +196,8 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
                 <div className="flex flex-col h-full">
                     {/* Header */}
                     <div className="p-6 flex items-center justify-between">
-                        <div className="flex items-center gap-3">
+                        <img className="mmg-office-logo" src={officeLogo} alt="MMG Make Metal" width="176" height="60" loading="lazy" />
+                        <div className="mmg-default-sidebar-logo flex items-center gap-3">
                             <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/20">
                                 <Box className="w-6 h-6 text-white" />
                             </div>

@@ -12,7 +12,7 @@ const palette = {
 
 export default function WorkshopSignalBadges({ signals, className = '' }) {
     return <span className={`inline-flex flex-wrap gap-1.5 ${className}`}>
-        {signals.map(({ key, label, tone }) => <span key={key} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${palette[tone] || palette.neutral}`}>
+        {signals.map(({ key, label, tone }) => <span key={key} data-workshop-signal-tone={tone} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${palette[tone] || palette.neutral}`}>
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full bg-current ${['late', 'risk'].includes(key) ? 'mmg-urgency-pulse' : ''}`} aria-hidden="true" />
             {label}
         </span>)}

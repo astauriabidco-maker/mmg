@@ -270,7 +270,7 @@ export default function SaleDetailPage({ saleId: saleIdProp, embedded = false })
         recordPayment: unpaidBillableInvoice ? { label: "Encaisser caisse", onClick: () => recordPayment(unpaidBillableInvoice) } : null,
     };
     return (
-        <div data-workspace-part="sale-dossier" className={pageShellClass}>
+        <div data-workspace-part="sale-dossier" data-mmg-office="dossier" className={pageShellClass}>
             <div className="w-full min-w-0 px-3 sm:px-6 py-6 space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <button onClick={() => navigate(sourceView === 'crm' ? '/crm' : `/manager?view=${returnView}`)} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 font-black hover:bg-slate-50">

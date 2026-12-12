@@ -120,8 +120,8 @@ export function getOrderNextAction(sale) {
             : { label: 'Vérifier la réservation', tone: 'amber' };
     }
     if (sale.status === 'VALIDATED') return { label: 'Ouvrir le dossier pour le BE', tone: 'blue' };
-    if (sale.status === 'IN_DESIGN') return { label: 'Suivre le bureau d’études', tone: 'amber' };
-    if (sale.status === 'READY_FOR_PROD') return { label: 'Préparer le lancement atelier', tone: 'amber' };
+    if (sale.status === 'IN_DESIGN') return { label: 'Suivre le bureau d’études', tone: 'blue' };
+    if (sale.status === 'READY_FOR_PROD') return { label: 'Préparer le lancement atelier', tone: 'blue' };
     if (sale.status === 'IN_PRODUCTION') return { label: 'Suivre la production et la livraison', tone: 'indigo' };
     return null;
 }
