@@ -169,7 +169,7 @@ export default function PlatformSettings() {
 
     const tabs = [
         { id: 'users', icon: Users, label: 'Utilisateurs & profils', helper: 'Créer les comptes, PIN, rôles et droits.' },
-        { id: 'stations', icon: Box, label: 'Postes atelier', helper: 'Configurer les stations PVC/ALU.' },
+        { id: 'stations', icon: Box, label: 'Postes atelier', helper: 'Configurer les postes par gamme.' },
         { id: 'workflow', icon: Network, label: 'Règles métier atelier', helper: 'Définir les règles et seuils métier.' },
         { id: 'pim', icon: Database, label: 'Référentiels catalogue', helper: 'Familles, gammes, données catalogue.' },
         { id: 'general', icon: Building2, label: 'Entreprise & documents', helper: 'Identité, CGV, mentions et facturation.' },

@@ -102,6 +102,15 @@ def test_waha_message(payload: dict, role: str = Depends(security.require_roles(
         raise HTTPException(502, "WAHA n'a pas confirmé l'envoi du message.")
     return result
 
+@router.get("/station-ranges", response_model=List[schemas.StationRangeOption])
+def get_station_ranges():
+    return [
+        schemas.StationRangeOption(code=station_range, label=station_range.value.replace("_", " "))
+        for station_range in models.StationRange
+        if station_range != models.StationRange.UNKNOWN
+    ]
+
+
 @router.get("/stations", response_model=List[schemas.Station])
 def get_stations(db: Session = Depends(get_db)):
     return db.query(models.Station).order_by(models.Station.material, models.Station.order_index).all()

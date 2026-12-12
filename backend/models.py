@@ -10,6 +10,15 @@ class MaterialType(str, enum.Enum):
     ALU = "ALU"
     UNKNOWN = "UNKNOWN"
 
+class StationRange(str, enum.Enum):
+    PVC = "PVC"
+    ALU = "ALU"
+    ACIER = "ACIER"
+    VOLET_ROULANT = "VOLET_ROULANT"
+    AUTRES = "AUTRES"
+    UNKNOWN = "UNKNOWN"
+
+
 class StationName(str, enum.Enum):
     # PVC Stations
     PVC_DEBIT = "PVC_DEBIT"
@@ -970,7 +979,7 @@ class Station(Base):
     id = Column(Integer, primary_key=True, index=True)
     code = Column(String, unique=True, index=True) # ex: PVC_DEBIT
     display_name = Column(String) # ex: Débit PVC
-    material = Column(SAEnum(MaterialType)) # PVC or ALU
+    material = Column(SAEnum(StationRange))
     order_index = Column(Integer, default=0) # Sequence order
 
 

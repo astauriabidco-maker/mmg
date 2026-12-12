@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from email.errors import HeaderParseError
 from email.headerregistry import Address
-from .models import MaterialType, StationName, UserRole, PlanningStatus
+from .models import MaterialType, StationName, StationRange, UserRole, PlanningStatus
 
 # --- AUTH & USERS ---
 
@@ -490,10 +490,15 @@ class Order(OrderBase):
 
 # --- STATIONS ---
 
+class StationRangeOption(BaseModel):
+    code: StationRange
+    label: str
+
+
 class StationBase(BaseModel):
     code: str
     display_name: str
-    material: MaterialType
+    material: StationRange
     order_index: int = 0
 
 class StationCreate(StationBase):

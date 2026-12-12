@@ -27,9 +27,10 @@ def station_workshop(station):
             return workshop
     if code == "VR" or code.startswith("VR_"):
         return Workshop.VOLET_ROULANT
-    if station.material in (models.MaterialType.ALU, models.MaterialType.PVC):
-        return Workshop(station.material.value)
-    return Workshop.AUTRES
+    try:
+        return Workshop(station.material)
+    except ValueError:
+        return Workshop.AUTRES
 
 
 def operator_workshops(user):

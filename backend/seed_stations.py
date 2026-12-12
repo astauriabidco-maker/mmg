@@ -26,7 +26,7 @@ def seed_default_stations(db: Session, verbose: bool = False):
             db.add(models.Station(
                 code=code,
                 display_name=name,
-                material=models.MaterialType(mat),
+                material=models.StationRange(mat),
                 order_index=idx
             ))
             created += 1

@@ -1,20 +1,28 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, ArrowUp, ArrowDown, Save, RefreshCw, Edit2, X } from 'lucide-react';
 import api from '../services/api';
+import Alert from './ui/Alert';
 
 export default function StationManager() {
     const [stations, setStations] = useState([]);
+    const [ranges, setRanges] = useState([]);
+    const [loadError, setLoadError] = useState(false);
     const [loading, setLoading] = useState(true);
     const [newStation, setNewStation] = useState({ code: '', display_name: '', material: 'PVC', order_index: 0 });
     const [editingStation, setEditingStation] = useState(null);
 
     const fetchStations = async () => {
         setLoading(true);
+        setLoadError(false);
         try {
-            const res = await api.get('/v2/config/stations');
-            setStations(res.data);
-        } catch (err) {
-            console.error("Error fetching stations", err);
+            const [stationResponse, rangesResponse] = await Promise.all([
+                api.get('/v2/config/stations'),
+                api.get('/v2/config/station-ranges'),
+            ]);
+            setStations(stationResponse.data);
+            setRanges(rangesResponse.data);
+        } catch {
+            setLoadError(true);
         } finally {
             setLoading(false);
         }
@@ -80,40 +88,44 @@ export default function StationManager() {
         }
     };
 
-    const renderMaterialGroup = (material) => (
-        <div className="flex-1 min-w-[300px] bg-slate-50/50 p-6 rounded-2xl border border-slate-100">
-            <h3 className="text-xl font-bold text-slate-800 mb-6 flex items-center justify-between">
-                Gamme {material}
-                <span className="text-xs font-medium bg-blue-100 text-blue-600 px-2 py-1 rounded-full uppercase tracking-wider">
-                    {stations.filter(s => s.material === material).length} Postes
-                </span>
-            </h3>
-            <div className="space-y-3">
-                {stations.filter(s => s.material === material).map((s, i, arr) => (
-                    <div key={s.id} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center justify-between group hover:border-blue-200 transition-all">
-                        <div className="flex flex-col">
-                            <span className="font-bold text-slate-700">{s.display_name}</span>
-                            <span className="text-[10px] text-slate-400 font-mono tracking-wider">{s.code}</span>
+    const renderMaterialGroup = ({ code, label }) => {
+        const groupStations = stations.filter(station => station.material === code);
+        return (
+            <section key={code} aria-label={'Gamme ' + label} className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-6">
+                <h3 className="text-xl font-bold text-slate-800 mb-6 flex items-center justify-between">
+                    Gamme {label}
+                    <span className="text-xs font-medium bg-blue-100 text-blue-600 px-2 py-1 rounded-full uppercase tracking-wider">
+                        {groupStations.length} {groupStations.length === 1 ? 'poste' : 'postes'}
+                    </span>
+                </h3>
+                <div className="space-y-3">
+                    {!groupStations.length && <p className="text-sm text-slate-600">Aucun poste configuré</p>}
+                    {groupStations.map((s, i, arr) => (
+                        <div key={s.id} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center justify-between group hover:border-blue-200 transition-all">
+                            <div className="flex flex-col">
+                                <span className="font-bold text-slate-700">{s.display_name}</span>
+                                <span className="text-[10px] text-slate-400 font-mono tracking-wider">{s.code}</span>
+                            </div>
+                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button onClick={() => handleMove(s.id, 'up')} disabled={i === 0} className="p-1.5 hover:bg-slate-100 rounded text-slate-400 hover:text-blue-500 disabled:opacity-20">
+                                    <ArrowUp className="w-4 h-4" />
+                                </button>
+                                <button onClick={() => handleMove(s.id, 'down')} disabled={i === arr.length - 1} className="p-1.5 hover:bg-slate-100 rounded text-slate-400 hover:text-blue-500 disabled:opacity-20">
+                                    <ArrowDown className="w-4 h-4" />
+                                </button>
+                                <button onClick={() => setEditingStation(s)} className="p-1.5 hover:bg-indigo-50 rounded text-slate-400 hover:text-indigo-600">
+                                    <Edit2 className="w-4 h-4" />
+                                </button>
+                                <button onClick={() => handleDelete(s.id)} className="p-1.5 hover:bg-red-50 rounded text-slate-400 hover:text-red-500 ml-2">
+                                    <Trash2 className="w-4 h-4" />
+                                </button>
+                            </div>
                         </div>
-                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button onClick={() => handleMove(s.id, 'up')} disabled={i === 0} className="p-1.5 hover:bg-slate-100 rounded text-slate-400 hover:text-blue-500 disabled:opacity-20">
-                                <ArrowUp className="w-4 h-4" />
-                            </button>
-                            <button onClick={() => handleMove(s.id, 'down')} disabled={i === arr.length - 1} className="p-1.5 hover:bg-slate-100 rounded text-slate-400 hover:text-blue-500 disabled:opacity-20">
-                                <ArrowDown className="w-4 h-4" />
-                            </button>
-                            <button onClick={() => setEditingStation(s)} className="p-1.5 hover:bg-indigo-50 rounded text-slate-400 hover:text-indigo-600">
-                                <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button onClick={() => handleDelete(s.id)} className="p-1.5 hover:bg-red-50 rounded text-slate-400 hover:text-red-500 ml-2">
-                                <Trash2 className="w-4 h-4" />
-                            </button>
-                        </div>
-                    </div>
-                ))}
-            </div>
-        </div>
-    );
+                    ))}
+                </div>
+            </section>
+        );
+    };
 
     return (
         <div className="mt-12 animate-fade-in-up" style={{ animationDelay: '600ms' }}>
@@ -158,21 +170,23 @@ export default function StationManager() {
                         />
                     </div>
                     {!editingStation && (
-                        <div className="w-[120px]">
-                            <label className="block text-[10px] uppercase font-bold text-slate-400 mb-2">Gamme</label>
+                        <div className="w-full sm:w-44">
+                            <label htmlFor="station-range" className="block text-[10px] uppercase font-bold text-slate-400 mb-2">Gamme</label>
                             <select
+                                id="station-range"
+                                disabled={!ranges.length}
                                 className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 ring-blue-500/20 outline-none font-bold text-slate-700"
                                 value={newStation.material}
                                 onChange={e => setNewStation({ ...newStation, material: e.target.value })}
                             >
-                                <option value="PVC">PVC</option>
-                                <option value="ALU">ALU</option>
+                                {ranges.map(range => <option key={range.code} value={range.code}>{range.label}</option>)}
                             </select>
                         </div>
                     )}
                     <div className="flex gap-2">
                         <button
                             onClick={editingStation ? handleUpdate : handleCreate}
+                            disabled={!ranges.length}
                             className={`px-6 py-2.5 ${editingStation ? 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-500/20' : 'bg-blue-600 hover:bg-blue-500 shadow-blue-500/20'} text-white font-bold rounded-xl transition-all shadow-lg active:scale-95 flex items-center gap-2`}
                         >
                             {editingStation ? <Save className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
@@ -191,9 +205,9 @@ export default function StationManager() {
             </div>
 
             {/* STATION LISTS */}
-            <div className="flex flex-col lg:flex-row gap-8">
-                {renderMaterialGroup('PVC')}
-                {renderMaterialGroup('ALU')}
+            {loadError && <Alert tone="error" description="Les gammes et les postes n’ont pas pu être chargés." />}
+            <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+                {ranges.map(renderMaterialGroup)}
             </div>
         </div>
     );
