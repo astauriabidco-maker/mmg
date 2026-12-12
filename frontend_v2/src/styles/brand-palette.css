@@ -44,6 +44,37 @@ html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([dat
     --login-stage: var(--subtle);
 }
 
+html[data-mmg-theme="industrial"]:is(
+    [data-mmg-brand-route="A03"],
+    [data-mmg-brand-route="A04"],
+    [data-mmg-brand-route="A17"],
+    :has(#root :is(
+        .mmg-chief-workspace,
+        [data-mmg-brand-view="atelier-production"],
+        [data-mmg-brand-view="live"],
+        [data-mmg-brand-view="workshop_supervisor"],
+        [data-mmg-brand-view="analytics_atelier"]
+    ))
+) {
+    --mmg-workshop-canvas: #E9F0F5;
+    background-color: var(--mmg-workshop-canvas);
+}
+
+html[data-mmg-theme="industrial"]:is(
+    [data-mmg-brand-route="A03"],
+    [data-mmg-brand-route="A04"],
+    [data-mmg-brand-route="A17"],
+    :has(#root :is(
+        .mmg-chief-workspace,
+        [data-mmg-brand-view="atelier-production"],
+        [data-mmg-brand-view="live"],
+        [data-mmg-brand-view="workshop_supervisor"],
+        [data-mmg-brand-view="analytics_atelier"]
+    ))
+) :is(#root, #root > .min-h-screen, #root :is(.operator-workstation, .mmg-chief-workspace)) {
+    background-color: var(--mmg-workshop-canvas);
+}
+
 html:is([data-mmg-brand-route], :has(#root :is([data-mmg-office], [data-mmg-brand-view]))) #root .mmg-office-logo {
     display: block;
     width: 176px;
