@@ -5,7 +5,7 @@ const entry='/atelier?source=pwa';
 async function workerReady(page){await expect.poll(async()=>{try{return await page.evaluate(()=>Boolean(navigator.serviceWorker.controller));}catch{return false;}},{timeout:10000}).toBe(true);}
 test('PWA atelier : manifeste reconnu par Chrome, icônes et accueil PIN',async({page})=>{
  await page.goto(entry);await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href','/atelier.webmanifest');
- const cdp=await page.context().newCDPSession(page);const result=await cdp.send('Page.getAppManifest');expect(result.errors).toEqual([]);const m=JSON.parse(result.data);expect(m.id).toBe('/atelier');expect(m.start_url).toBe(entry);expect(m.name).toBe('MMG Atelier');expect(m.display).toBe('standalone');
+ const cdp=await page.context().newCDPSession(page);const result=await cdp.send('Page.getAppManifest');expect(result.errors).toEqual([]);const m=JSON.parse(result.data);expect(m.id).toBe('/atelier');expect(m.related_applications.map(app=>app.id)).toEqual(['https://app.mmg-metal.fr/atelier','https://testbed.app.mmg-metal.fr/atelier']);expect(m.start_url).toBe(entry);expect(m.name).toBe('MMG Atelier');expect(m.display).toBe('standalone');
  for(const icon of m.icons){const response=await page.request.get(icon.src);expect(response.ok()).toBe(true);}
  await workerReady(page);await expect.poll(async()=>{const r=await cdp.send('Page.getInstallabilityErrors');return r.installabilityErrors.filter(error=>error.errorId!=='in-incognito');}).toEqual([]);
 });

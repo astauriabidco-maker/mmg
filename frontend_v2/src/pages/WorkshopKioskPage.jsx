@@ -106,13 +106,10 @@ export default function WorkshopKioskPage() {
     </section></main>;
     const query = search.trim().toLocaleLowerCase('fr');
     const visible = operators.filter(operator => operator.display_name.toLocaleLowerCase('fr').includes(query));
-    return <main className={selected ? 'mmg-kiosk-home' : 'mmg-kiosk-home mmg-kiosk-choose'}>
-        <section className="mmg-kiosk-welcome">
+    return <main className="mmg-kiosk-home">
+        <header className="mmg-kiosk-welcome">
             <h1>Bienvenue à l’atelier</h1>
-            <p>Choisissez votre atelier, puis votre nom et saisissez votre PIN personnel.</p>
-            <p>Quitter l’écran ne met pas votre tâche en pause.</p>
-            <AtelierInstall />
-        </section>
+        </header>
         {!workshop ? <section className="mmg-kiosk-operators" aria-label="Choix de l’atelier">
             <h2 tabIndex={-1} ref={pickerTitle}>Dans quel atelier travaillez-vous ?</h2>
             <div className="mmg-kiosk-name-grid mmg-kiosk-workshop-grid">
@@ -150,5 +147,7 @@ export default function WorkshopKioskPage() {
             </div>
             <Button type="submit" busy={pending} disabled={pending || pin.length !== 4}>Accéder à mes tâches</Button>
         </form>}
+        {selected && <p className="mmg-kiosk-session-note">Quitter l’écran ne met pas votre tâche en pause.</p>}
+        {!workshop && <AtelierInstall floating onDismiss={() => pickerTitle.current?.focus()} />}
     </main>;
 }

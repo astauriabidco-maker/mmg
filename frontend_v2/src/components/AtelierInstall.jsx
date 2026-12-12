@@ -1,12 +1,24 @@
-import React, { useSyncExternalStore } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { X } from 'lucide-react';
 import Button from './ui/Button';
-import { getAtelierInstallState, subscribeAtelierInstall, requestAtelierInstallation } from '../services/atelierInstall';
+import { getAtelierInstallState, hasSeenAtelierInvitation, markAtelierInvitationSeen, subscribeAtelierInstall, requestAtelierInstallation } from '../services/atelierInstall';
 
-export default function AtelierInstall() {
+export default function AtelierInstall({ floating = false, onDismiss }) {
     const state = useSyncExternalStore(subscribeAtelierInstall, getAtelierInstallState);
-    if (state.installed) return null;
-    return <section className="mmg-atelier-install" aria-label="Installation de MMG Atelier">
-        <h2>Installer MMG Atelier sur ce PC</h2>
+    const [invitationOpen, setInvitationOpen] = useState(() => floating && !hasSeenAtelierInvitation());
+    const showInvitation = floating && invitationOpen && !state.installed && !state.checking;
+    useEffect(() => {
+        if (showInvitation) markAtelierInvitationSeen();
+    }, [showInvitation]);
+    if (state.installed || state.checking || (floating && !showInvitation)) return null;
+    return <section className={`mmg-atelier-install${floating ? ' mmg-atelier-install-float' : ''}`} aria-label="Installation de MMG Atelier">
+        <div className="mmg-atelier-install-heading">
+            <h2>{floating ? 'Installer MMG Atelier' : 'Installer MMG Atelier sur ce PC'}</h2>
+            {floating && <button className="mmg-atelier-install-close" type="button" aria-label="Fermer l’invitation d’installation" onClick={() => {
+                setInvitationOpen(false);
+                onDismiss?.();
+            }}><X size={20} aria-hidden="true" /></button>}
+        </div>
         {(state.available || state.busy) && <Button variant="secondary" busy={state.busy} disabled={state.busy} onClick={() => void requestAtelierInstallation()}>Installer MMG Atelier</Button>}
         {state.notice && <p role="status">{state.notice}</p>}
         <details>

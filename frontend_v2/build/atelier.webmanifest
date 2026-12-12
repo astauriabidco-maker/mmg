@@ -5,6 +5,10 @@
   "id": "/atelier",
   "start_url": "/atelier?source=pwa",
   "scope": "/",
+  "related_applications": [
+    { "platform": "webapp", "url": "/atelier.webmanifest", "id": "https://app.mmg-metal.fr/atelier" },
+    { "platform": "webapp", "url": "/atelier.webmanifest", "id": "https://testbed.app.mmg-metal.fr/atelier" }
+  ],
   "display": "standalone",
   "orientation": "any",
   "background_color": "#f8fafc",
