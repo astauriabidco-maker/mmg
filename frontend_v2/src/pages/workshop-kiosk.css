@@ -65,7 +65,7 @@ html #root .mmg-kiosk-welcome .mmg-kiosk-brand {
 }
 .mmg-kiosk-brand>img {
  display:block; width:clamp(210px,min(44vw,44vh),480px); max-width:100%; height:auto;
- border-radius:12px; background:var(--surface);
+ filter:brightness(1.02); mix-blend-mode:multiply;
 }
 
 html #root .mmg-kiosk-operators { width:min(100%,1160px); }
