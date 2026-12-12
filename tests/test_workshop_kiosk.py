@@ -191,3 +191,35 @@ def test_directory_and_login_execute_no_database_writes(setup):
         assert writes == []
     finally:
         event.remove(engine, "before_cursor_execute", record)
+
+
+
+def test_directory_filters_by_existing_station_without_changing_legacy_access(setup):
+    client, sessions = setup
+    for name in ("alu", "pvc", "steel", "shutters", "mixed", "general", "unassigned", "material"):
+        add(sessions, name=name, first_name=name)
+    with sessions() as db:
+        profiles = {user.username: user for user in db.query(models.User).all()}
+        stations = {
+            "alu": models.Station(code="ALU_DEBIT"),
+            "pvc": models.Station(code="PVC_SOUDURE"),
+            "steel": models.Station(code="ACIER_DEBIT"),
+            "shutters": models.Station(code="VOLET_ROULANT_MONTAGE", material=models.MaterialType.ALU),
+            "general": models.Station(code="CONDITIONNEMENT"),
+            "material": models.Station(code="CORRECTION", material=models.MaterialType.PVC),
+        }
+        for name, station in stations.items():
+            profiles[name].stations.append(station)
+        profiles["mixed"].stations.extend([stations["alu"], stations["pvc"]])
+        db.commit()
+    expected = {
+        "ALU": ["alu", "mixed"], "PVC": ["material", "mixed", "pvc"],
+        "ACIER": ["steel"], "VOLET_ROULANT": ["shutters"], "AUTRES": ["general", "unassigned"],
+    }
+    for workshop, names in expected.items():
+        response = client.get("/workshop-kiosk/operators", params={"workshop": workshop})
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert [row["display_name"] for row in response.json()] == names
+        assert all(set(row) == {"id", "display_name"} for row in response.json())
+    assert len(client.get("/workshop-kiosk/operators").json()) == 8
+    assert client.get("/workshop-kiosk/operators", params={"workshop": "invalid"}).status_code == 422

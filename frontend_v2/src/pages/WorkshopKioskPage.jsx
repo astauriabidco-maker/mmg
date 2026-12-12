@@ -8,12 +8,21 @@ import Alert from '../components/ui/Alert';
 import AtelierInstall from '../components/AtelierInstall';
 import './workshop-kiosk.css';
 
+const workshops = [
+    { code: 'ALU', label: 'ALU' },
+    { code: 'PVC', label: 'PVC' },
+    { code: 'ACIER', label: 'ACIER' },
+    { code: 'VOLET_ROULANT', label: 'VOLET ROULANT' },
+    { code: 'AUTRES', label: 'AUTRES' },
+];
+
 export default function WorkshopKioskPage() {
     const { loginKiosk, logout } = useAuth();
     const navigate = useNavigate();
     const installationOnly = new URLSearchParams(useLocation().search).get('installation') === '1';
+    const [workshop, setWorkshop] = useState(null);
     const [operators, setOperators] = useState([]);
-    const [loadingNames, setLoadingNames] = useState(true);
+    const [loadingNames, setLoadingNames] = useState(false);
     const [namesError, setNamesError] = useState('');
     const [reloadNames, setReloadNames] = useState(0);
     const [selected, setSelected] = useState(null);
@@ -32,10 +41,10 @@ export default function WorkshopKioskPage() {
         return () => { mounted.current = false; request.current?.abort(); };
     }, [installationOnly]);
     useEffect(() => {
-        if (installationOnly) return undefined;
+        if (installationOnly || !workshop) return undefined;
         const controller = new AbortController();
         setLoadingNames(true); setNamesError('');
-        api.get('/workshop-kiosk/operators', { signal: controller.signal, timeout: 15000 }).then(({ data }) => {
+        api.get('/workshop-kiosk/operators', { params: { workshop: workshop.code }, signal: controller.signal, timeout: 15000 }).then(({ data }) => {
             if (controller.signal.aborted) return;
             if (!Array.isArray(data)) throw new Error('Liste indisponible');
             setOperators(data);
@@ -43,13 +52,34 @@ export default function WorkshopKioskPage() {
             if (!controller.signal.aborted) { setOperators([]); setNamesError('La liste des opérateurs est indisponible. Vérifiez la connexion puis réessayez.'); }
         }).finally(() => { if (!controller.signal.aborted) setLoadingNames(false); });
         return () => controller.abort();
-    }, [installationOnly, reloadNames]);
+    }, [installationOnly, reloadNames, workshop]);
     useEffect(() => {
         if (!selected && returning.current) { returning.current = false; pickerTitle.current?.focus(); }
-    }, [selected]);
+    }, [selected, workshop]);
+    const resetSelection = () => {
+        request.current?.abort();
+        request.current = null;
+        busy.current = false;
+        setPending(false);
+        setPin('');
+        setError('');
+        setSearch('');
+        setSelected(null);
+        returning.current = true;
+    };
+    const chooseWorkshop = nextWorkshop => {
+        resetSelection();
+        setOperators([]);
+        setNamesError('');
+        setLoadingNames(true);
+        setWorkshop(nextWorkshop);
+    };
+    const changeWorkshop = () => {
+        resetSelection();
+        setWorkshop(null);
+    };
     const changeOperator = () => {
-        request.current?.abort(); request.current = null; busy.current = false;
-        setPending(false); setPin(''); setError(''); setSearch(''); returning.current = true; setSelected(null);
+        resetSelection();
         setReloadNames(value => value + 1);
     };
     const submit = async event => {
@@ -70,7 +100,7 @@ export default function WorkshopKioskPage() {
     };
     if (installationOnly) return <main className="mmg-atelier-install-page"><section className="mmg-kiosk-welcome">
         <h1>Installer MMG Atelier</h1>
-        <p>Installez l’application sur le PC de l’atelier. Elle s’ouvrira ensuite sur le choix de votre nom, puis de votre PIN.</p>
+        <p>Installez l’application sur le PC de l’atelier. Elle s’ouvrira ensuite sur le choix de votre atelier, puis de votre nom et de votre PIN.</p>
         <AtelierInstall />
         <p>Vous pouvez consulter cette page sans quitter votre session d’administration. Après installation, ouvrez MMG Atelier depuis son icône pour utiliser la borne.</p>
     </section></main>;
@@ -79,15 +109,24 @@ export default function WorkshopKioskPage() {
     return <main className={selected ? 'mmg-kiosk-home' : 'mmg-kiosk-home mmg-kiosk-choose'}>
         <section className="mmg-kiosk-welcome">
             <h1>Bienvenue à l’atelier</h1>
-            <p>Touchez votre nom, puis saisissez votre PIN personnel.</p>
+            <p>Choisissez votre atelier, puis votre nom et saisissez votre PIN personnel.</p>
             <p>Quitter l’écran ne met pas votre tâche en pause.</p>
             <AtelierInstall />
         </section>
-        {!selected ? <section className="mmg-kiosk-operators" aria-label="Choix de l’opérateur" aria-busy={loadingNames}>
+        {!workshop ? <section className="mmg-kiosk-operators" aria-label="Choix de l’atelier">
+            <h2 tabIndex={-1} ref={pickerTitle}>Dans quel atelier travaillez-vous ?</h2>
+            <div className="mmg-kiosk-name-grid mmg-kiosk-workshop-grid">
+                {workshops.map(option => <button type="button" className="mmg-kiosk-person mmg-kiosk-workshop" key={option.code} onClick={() => chooseWorkshop(option)}>
+                    <span>{option.label}</span><ArrowRight aria-hidden="true" />
+                </button>)}
+            </div>
+        </section> : !selected ? <section className="mmg-kiosk-operators" aria-label="Choix de l’opérateur" aria-busy={loadingNames}>
+            <button type="button" className="mmg-kiosk-change" onClick={changeWorkshop}><ArrowLeft aria-hidden="true" />Changer d’atelier</button>
             <h2 tabIndex={-1} ref={pickerTitle}>Qui êtes-vous ?</h2>
+            <p className="mmg-kiosk-workshop-label">Atelier {workshop.label}</p>
             {loadingNames && <p role="status">Chargement des opérateurs…</p>}
             {namesError && <><Alert tone="error" description={namesError} /><Button variant="secondary" onClick={() => setReloadNames(value => value + 1)}>Réessayer la liste</Button></>}
-            {!loadingNames && !namesError && operators.length === 0 && <p>Aucun opérateur disponible sur cette borne. Contactez le responsable de l’atelier.</p>}
+            {!loadingNames && !namesError && operators.length === 0 && <p>Aucun opérateur disponible pour cet atelier. Contactez le responsable de l’atelier.</p>}
             {!loadingNames && !namesError && operators.length > 8 && <label className="mmg-kiosk-search">Chercher mon nom<input type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} /></label>}
             {!loadingNames && !namesError && <div className="mmg-kiosk-name-grid">
                 {visible.map(operator => <button type="button" className="mmg-kiosk-person" key={operator.id} onClick={() => { setPin(''); setError(''); setSelected(operator); }}>
@@ -97,7 +136,9 @@ export default function WorkshopKioskPage() {
             {!loadingNames && !namesError && operators.length > 0 && visible.length === 0 && <p>Aucun nom ne correspond à votre recherche.</p>}
         </section> : <form className="mmg-kiosk-pin" onSubmit={submit} aria-label="Accès à mes tâches">
             <button type="button" className="mmg-kiosk-change" onClick={changeOperator}><ArrowLeft aria-hidden="true" />Changer d’opérateur</button>
-            <h2>{selected.display_name}</h2><p>Saisissez votre PIN personnel.</p>
+            <h2>{selected.display_name}</h2>
+            <p className="mmg-kiosk-workshop-label">Atelier {workshop.label}</p>
+            <p>Saisissez votre PIN personnel.</p>
             {error && <Alert tone="error" description={error} />}
             <label htmlFor="kiosk-pin">PIN personnel</label>
             <input id="kiosk-pin" autoFocus type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} autoComplete="off" value={pin} disabled={pending} onChange={event => { setPin(event.target.value.replace(/[^0-9]/g, '').slice(0, 4)); setError(''); }} />

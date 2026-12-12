@@ -15,7 +15,7 @@ test('PWA générale conservée avec son identité et sa page de connexion',asyn
 test('hors ligne : accueil PIN conservé sans créer de session ni opération',async({page})=>{
  await page.goto(entry);await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await workerReady(page);
  await expect.poll(()=>page.evaluate(async()=>Boolean(await caches.match('/atelier.html')))).toBe(true);
- await page.context().setOffline(true);await page.reload();await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);await expect(page.getByRole('alert')).toContainText('liste des opérateurs est indisponible');await expect(page).toHaveTitle('MMG Atelier');
+ await page.context().setOffline(true);await page.reload();await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();await page.getByRole('button',{name:'PVC',exact:true}).click();await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);await expect(page.getByRole('alert')).toContainText('liste des opérateurs est indisponible');await expect(page).toHaveTitle('MMG Atelier');
 });
 test.describe('parcours PWA avec services synthétiques uniquement',()=>{
  test.use({serviceWorkers:'block'});
@@ -28,7 +28,7 @@ test.describe('parcours PWA avec services synthétiques uniquement',()=>{
    if(path==='/api/v2/workshop/tasks')return route.fulfill({contentType:'application/json',body:JSON.stringify([{id:101,order_id:10,order_reference:'PWA-TEST',position_id:20,position_reference:'POSITION-A',station:'PVC_DEBIT',station_name:'Débit PVC',material:'PVC',assigned_to:'operator-a',status:'PAUSED',quantity:2,completed_quantity:1,available_quantity:1,active_seconds:35,priority:25}])});
    return route.fulfill({contentType:'application/json',body:'[]'});
   });
-  await page.goto(entry);await page.getByRole('button',{name:'Opérateur synthétique',exact:true}).click();await page.getByLabel('PIN personnel',{exact:true}).fill('1234');await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');
+  await page.goto(entry);await page.getByRole('button',{name:'PVC',exact:true}).click();await page.getByRole('button',{name:'Opérateur synthétique',exact:true}).click();await page.getByLabel('PIN personnel',{exact:true}).fill('1234');await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');
   await page.reload();await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();await expect(page).toHaveTitle('MMG Atelier');await expect(page.getByRole('region',{name:'Bilan de production'})).toContainText('Pièces bonnes1');await expect(page.getByRole('region',{name:'Bilan de production'})).toContainText('Restantes à faire1');
   await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).click();await expect(page.getByRole('heading',{name:'Bienvenue à l’atelier'})).toBeVisible();expect(writes).toEqual([]);
  });

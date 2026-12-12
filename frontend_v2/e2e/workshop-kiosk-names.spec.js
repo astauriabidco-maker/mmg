@@ -25,7 +25,7 @@ async function choose(page,name='Alice Martin'){await page.getByRole('button',{n
 async function enter(page,pin='1111'){await page.getByLabel('PIN personnel',{exact:true}).fill(pin);await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();}
 
 test('sélection du nom puis PIN lié, accès aux tâches et retour sans mutation',async({page},info)=>{
- const calls=await mock(page);await page.goto('/atelier');
+ const calls=await mock(page);await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();
  await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);await choose(page);
  await expect(page.getByRole('heading',{name:'Alice Martin',exact:true})).toBeVisible();await enter(page);
  await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();
@@ -34,12 +34,12 @@ test('sélection du nom puis PIN lié, accès aux tâches et retour sans mutatio
  expect(calls.filter(c=>c.path.endsWith('/token'))).toHaveLength(1);
  expect(JSON.parse(calls.find(c=>c.path.endsWith('/token')).body)).toEqual({operator_id:11,pin:'1111'});
  await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'Dans quel atelier travaillez-vous ?',exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
 });
 
 test('PIN d’un autre opérateur refusé puis changement avec effacement des chiffres',async({page})=>{
- const calls=await mock(page);await page.goto('/atelier');await choose(page);await enter(page,'2222');
+ const calls=await mock(page);await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await choose(page);await enter(page,'2222');
  await expect(page.getByRole('alert')).toContainText('PIN non reconnu pour cet opérateur');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');
  await page.getByLabel('PIN personnel',{exact:true}).fill('12');await page.getByRole('button',{name:'Changer d’opérateur',exact:true}).click();await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeFocused();
  await choose(page,'Benoît Durand');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');await enter(page,'2222');await expect(page.getByText('Benoît Durand · Mon espace atelier',{exact:true})).toBeVisible();expect(writes(calls)).toEqual([]);
@@ -47,29 +47,29 @@ test('PIN d’un autre opérateur refusé puis changement avec effacement des ch
 
 test('annuler pendant la connexion ne laisse aucune session tardive',async({page})=>{
  let release;const hold=new Promise(resolve=>{release=resolve;});const calls=await mock(page,{hold});
- await page.goto('/atelier');await choose(page);await enter(page);await expect.poll(()=>calls.filter(c=>c.path.endsWith('/token')).length).toBe(1);
+ await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await choose(page);await enter(page);await expect.poll(()=>calls.filter(c=>c.path.endsWith('/token')).length).toBe(1);
  await page.getByRole('button',{name:'Changer d’opérateur',exact:true}).click();release();
  await expect(page.getByRole('heading',{name:'Qui êtes-vous ?',exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
 });
 
 test('liste indisponible : réessai, aucun accès PIN sans sélection',async({page})=>{
- await mock(page,{directoryError:true});await page.goto('/atelier');
+ await mock(page,{directoryError:true});await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();
  await expect(page.getByRole('alert')).toContainText('liste des opérateurs est indisponible');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
- await page.route('**/api/workshop-kiosk/operators',route=>route.fulfill({contentType:'application/json',body:JSON.stringify(people)}));await page.getByRole('button',{name:'Réessayer la liste',exact:true}).click();await choose(page);
+ await page.route('**/api/workshop-kiosk/operators?*',route=>route.fulfill({contentType:'application/json',body:JSON.stringify(people)}));await page.getByRole('button',{name:'Réessayer la liste',exact:true}).click();await choose(page);
 });
 test('liste vide : demande au responsable sans faux compte ni formulaire PIN',async({page})=>{
- await mock(page,{people:[]});await page.goto('/atelier');await expect(page.getByText('Aucun opérateur disponible sur cette borne. Contactez le responsable de l’atelier.',{exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
+ await mock(page,{people:[]});await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await expect(page.getByText('Aucun opérateur disponible pour cet atelier. Contactez le responsable de l’atelier.',{exact:true})).toBeVisible();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
 });
 test('compte devenu indisponible et limitation : aucune connexion de substitution',async({page})=>{
- const calls=await mock(page,{tokenError:429});await page.goto('/atelier');await choose(page);await enter(page);
+ const calls=await mock(page,{tokenError:429});await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await choose(page);await enter(page);
  await expect(page.getByRole('alert')).toContainText('Trop de tentatives');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
 });
 
 for(const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,800],[1920,1080],[2560,1440]]){
  test('noms et pavé tactile responsive '+width+'x'+height,async({page},info)=>{
   const many=[...people,...Array.from({length:10},(_,i)=>({id:30+i,display_name:'Opérateur synthétique '+(i+1)}))];
-  const calls=await mock(page,{people:many});await page.setViewportSize({width,height});await page.goto('/atelier');
+  const calls=await mock(page,{people:many});await page.setViewportSize({width,height});await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();
   const person=page.getByRole('button',{name:'Alice Martin',exact:true});await expect(person).toBeVisible();expect((await person.boundingBox()).height).toBeGreaterThanOrEqual(64);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   if([1080,1920].includes(width))await page.screenshot({path:info.outputPath('operator-names-'+width+'-synthetic.png'),fullPage:true});
@@ -83,3 +83,37 @@ for(const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,80
   expect(calls.filter(c=>c.path.endsWith('/token'))).toEqual([]);expect(writes(calls)).toEqual([]);
  });
 }
+
+
+test('la borne ouvre les cinq ateliers avant toute lecture de noms et filtre la liste au changement', async ({page}) => {
+ const seen=[];
+ await page.route('**/api/workshop-kiosk/operators?*', route => {
+    const workshop = new URL(route.request().url()).searchParams.get('workshop');
+    seen.push(workshop);
+    return route.fulfill({json: workshop === 'ALU' ? [people[0]] : workshop === 'PVC' ? [people[1]] : []});
+ });
+ await page.setViewportSize({width:390,height:844});
+ await page.goto('/atelier');
+ const entry=page.getByRole('region',{name:'Choix de l’atelier'});
+ await expect(entry.getByRole('button')).toHaveText(['ALU','PVC','ACIER','VOLET ROULANT','AUTRES']);
+ expect(seen).toEqual([]);
+ await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
+ await page.screenshot({path:test.info().outputPath('atelier-390.png'),fullPage:true});
+ await page.setViewportSize({width:1920,height:1080});
+ await page.screenshot({path:test.info().outputPath('atelier-1920.png'),fullPage:true});
+ await entry.getByRole('button',{name:'ALU',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Alice Martin',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Benoît Durand',exact:true})).toHaveCount(0);
+ await choose(page);
+ await page.getByLabel('PIN personnel',{exact:true}).fill('12');
+ await page.getByRole('button',{name:'Changer d’opérateur',exact:true}).click();
+ await page.getByRole('button',{name:'Changer d’atelier',exact:true}).click();
+ await expect(entry.getByRole('heading')).toBeFocused();
+ await entry.getByRole('button',{name:'PVC',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Benoît Durand',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Alice Martin',exact:true})).toHaveCount(0);
+ await choose(page,'Benoît Durand');
+ await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');
+ expect(seen[0]).toBe('ALU');
+ expect(seen.at(-1)).toBe('PVC');
+});

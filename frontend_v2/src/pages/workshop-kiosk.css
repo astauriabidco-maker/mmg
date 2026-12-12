@@ -66,3 +66,28 @@ html #root .mmg-kiosk-pin h2 { overflow-wrap:anywhere; }
  html #root .mmg-kiosk-person { min-height:80px; padding:16px; font-size:21px; }
  html #root .mmg-kiosk-operators h2 { font-size:26px; margin-bottom:16px; }
 }
+
+/* The first choice is a tactile grid. The operator list and PIN are separate steps. */
+html #root .mmg-kiosk-workshop-grid {
+ grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));
+}
+html #root .mmg-kiosk-workshop {
+ min-height:104px; background:#285d50; border-color:#285d50; color:#fff;
+}
+html #root .mmg-kiosk-workshop:hover,
+html #root .mmg-kiosk-workshop:active {
+ background:#204a40; border-color:#204a40; color:#fff;
+}
+html #root .mmg-kiosk-operators .mmg-kiosk-change {
+ display:inline-flex; align-items:center; gap:8px; min-height:48px; margin-bottom:16px;
+ padding:8px 14px; border:1px solid #718079; border-radius:8px;
+ background:#fff; color:#234f43; font-size:17px;
+}
+html #root .mmg-kiosk-operators .mmg-kiosk-change + h2 { margin-bottom:4px; }
+html #root .mmg-kiosk-workshop-label { margin:0 0 16px; color:#365a4e; font-weight:650; }
+html #root .mmg-kiosk-pin .mmg-kiosk-workshop-label { margin:0; }
+@media (max-width:600px) {
+ html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+ html #root .mmg-kiosk-workshop { min-height:72px; padding:10px; gap:6px; font-size:clamp(14px,4vw,19px); }
+ html #root .mmg-kiosk-workshop svg { width:17px; height:17px; }
+}

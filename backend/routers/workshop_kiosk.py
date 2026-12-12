@@ -1,14 +1,39 @@
 """PIN-only operator access. No assignments, task sessions or production writes."""
 from datetime import timedelta
+from enum import Enum
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from .. import database, models
 from ..core import security
 from ..core.rate_limit import LoginRateLimiter
 
 router = APIRouter(prefix="/workshop-kiosk", tags=["Workshop kiosk"])
 kiosk_rate_limiter = LoginRateLimiter(max_failures=5, window_seconds=60, block_seconds=600)
+
+
+class Workshop(str, Enum):
+    ALU = "ALU"
+    PVC = "PVC"
+    ACIER = "ACIER"
+    VOLET_ROULANT = "VOLET_ROULANT"
+    AUTRES = "AUTRES"
+
+
+def station_workshop(station):
+    code = (station.code or "").upper().replace("-", "_").replace(" ", "_")
+    for workshop in Workshop:
+        if code == workshop.value or code.startswith(f"{workshop.value}_"):
+            return workshop
+    if code == "VR" or code.startswith("VR_"):
+        return Workshop.VOLET_ROULANT
+    if station.material in (models.MaterialType.ALU, models.MaterialType.PVC):
+        return Workshop(station.material.value)
+    return Workshop.AUTRES
+
+
+def operator_workshops(user):
+    return {station_workshop(station) for station in user.stations} or {Workshop.AUTRES}
 
 class KioskCredentials(BaseModel):
     operator_id: int | None = Field(default=None, gt=0, strict=True)
@@ -27,16 +52,18 @@ def operator_permissions(db, user):
 
 
 @router.get("/operators")
-def kiosk_operators(response: Response, db: Session = Depends(database.get_db)):
+def kiosk_operators(response: Response, db: Session = Depends(database.get_db), workshop: Workshop | None = None):
     # Shared welcome exposes names only, never hashes, contact details or grants.
     response.headers["Cache-Control"] = "no-store"
-    users = db.query(models.User).filter(models.User.role == "OPERATOR", models.User.is_active.is_(True)).all()
-    users = [user for user in users if eligible_operator(user) and operator_permissions(db, user)]
+    query = db.query(models.User).filter(models.User.role == "OPERATOR", models.User.is_active.is_(True))
+    if workshop is not None:
+        query = query.options(selectinload(models.User.stations))
+    users = [user for user in query.all() if eligible_operator(user) and operator_permissions(db, user)]
     labels = {user.id: " ".join(part.strip() for part in (user.first_name, user.last_name) if part and part.strip()) or user.username for user in users}
     counts = {}
     for label in labels.values():
         counts[label.casefold()] = counts.get(label.casefold(), 0) + 1
-    result = [{"id": user.id, "display_name": labels[user.id] if counts[labels[user.id].casefold()] == 1 else f"{labels[user.id]} ({user.username})"} for user in users]
+    result = [{"id": user.id, "display_name": labels[user.id] if counts[labels[user.id].casefold()] == 1 else f"{labels[user.id]} ({user.username})"} for user in users if workshop is None or workshop in operator_workshops(user)]
     return sorted(result, key=lambda item: (item["display_name"].casefold(), item["id"]))
 
 
