@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Truck, MapPin, Phone, CheckCircle, Package, ArrowLeft, PenTool } from 'lucide-react';
 import api, { API_BASE_URL } from '../services/api';
 import SignaturePad from 'react-signature-canvas';
+import MobileWorkspaceHeader from '../components/MobileWorkspaceHeader';
+import IconButton from '../components/ui/IconButton';
 
 export default function DriverDashboard() {
     const [routes, setRoutes] = useState([]);
@@ -86,26 +88,22 @@ export default function DriverDashboard() {
 
     return (
         <div className="min-h-screen bg-slate-50 pb-20">
-            {/* Header */}
-            <header className="bg-slate-900 text-white p-4 shadow-lg sticky top-0 z-30">
-                <div className="flex items-center gap-3">
-                    {selectedRoute ? (
-                        <button onClick={returnToRoutes} aria-label="Retour aux tournées" className="p-2 bg-slate-800 rounded-full hover:bg-slate-700">
-                            <ArrowLeft className="w-5 h-5"/>
-                        </button>
-                    ) : (
-                        <div className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center">
-                            <Truck className="w-5 h-5" />
-                        </div>
-                    )}
-                    <div>
-                        <h1 ref={routeHeading} tabIndex={-1} className="text-lg font-black tracking-tight">{selectedRoute ? selectedRoute.reference : "Mes Tournées"}</h1>
-                        <p className="text-[10px] text-blue-300 font-bold uppercase tracking-widest">
-                            {selectedRoute ? `${selectedRoute.notes.filter(n => n.status === "DELIVERED").length}/${selectedRoute.notes.length} Livraisons effectuées` : "Interface Chauffeur"}
-                        </p>
-                    </div>
-                </div>
-            </header>
+            <MobileWorkspaceHeader
+                title={selectedRoute ? selectedRoute.reference : 'Mes Tournées'}
+                subtitle={selectedRoute
+                    ? `${selectedRoute.notes.filter(note => note.status === 'DELIVERED').length}/${selectedRoute.notes.length} livraisons effectuées`
+                    : 'Interface chauffeur'}
+                titleRef={routeHeading}
+                actions={selectedRoute && (
+                    <IconButton
+                        variant="secondary"
+                        label="Retour aux tournées"
+                        title="Retour aux tournées"
+                        onClick={returnToRoutes}
+                        icon={<ArrowLeft />}
+                    />
+                )}
+            />
 
             <main className="p-4 max-w-md mx-auto" aria-busy={isLoading}>
                 {readError && (

@@ -1,0 +1,7 @@
+/* Le masquage horizontal ne doit pas créer un conteneur de défilement pour l’en-tête. */
+@media (max-width: 767px) {
+    html:has(header[data-workspace-part="mobile-header"]),
+    html:has(header[data-workspace-part="mobile-header"]) :is(body, #root) {
+        overflow-x: clip;
+    }
+}

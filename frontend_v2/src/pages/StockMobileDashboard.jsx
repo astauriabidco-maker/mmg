@@ -6,7 +6,6 @@ import {
     ArrowLeftRight,
     ArrowUpFromLine,
     Barcode,
-    Boxes,
     Camera,
     Check,
     ChevronLeft,
@@ -31,6 +30,8 @@ import {
 import api from '../services/api';
 import { downloadFileWithFeedback } from '../services/pdf';
 import { useAuth } from '../context/AuthContext';
+import MobileWorkspaceHeader from '../components/MobileWorkspaceHeader';
+import IconButton from '../components/ui/IconButton';
 
 const ACTION_META = {
     receive: {
@@ -68,42 +69,6 @@ const formatDate = (value) => value
     : '';
 
 const errorMessage = (error, fallback) => error?.response?.data?.detail || error?.message || fallback;
-
-function MobileHeader({ title, subtitle, online, onLogout, onDesktop }) {
-    return (
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur">
-            <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-950 text-white">
-                            <Boxes className="h-5 w-5" />
-                        </div>
-                        <div className="min-w-0">
-                            <h1 className="truncate text-lg font-black text-slate-950">{title}</h1>
-                            <p className="truncate text-xs font-semibold text-slate-500">{subtitle}</p>
-                        </div>
-                    </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                    <span
-                        className={`flex h-9 items-center gap-1 rounded-lg px-2 text-[10px] font-black uppercase ${
-                            online ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                        }`}
-                        title={online ? 'Connexion disponible' : 'Hors connexion'}
-                    >
-                        {online ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
-                    </span>
-                    <button onClick={onDesktop} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100" title="Version bureau">
-                        <Menu className="h-5 w-5" />
-                    </button>
-                    <button onClick={onLogout} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100" title="Déconnexion">
-                        <LogOut className="h-5 w-5" />
-                    </button>
-                </div>
-            </div>
-        </header>
-    );
-}
 
 function BottomNavigation({ view, setView, canCount, canPrepareWorkshop }) {
     const items = [
@@ -878,20 +843,47 @@ export default function StockMobileDashboard() {
 
     return (
         <div className="min-h-[100dvh] bg-slate-100 pb-24 font-sans text-slate-950">
-            <MobileHeader
+            <MobileWorkspaceHeader
                 title={view === 'home' ? 'Stock mobile' : view === 'scan' ? 'Scanner & rechercher' : view === 'workshop' ? 'Préparation atelier' : view === 'moves' ? 'Mouvements' : 'Inventaire physique'}
-                subtitle={`${user?.username || 'Utilisateur'} · MMG`}
-                online={online}
-                onLogout={logout}
-                onDesktop={() => navigate('/stock')}
-            />
-
-            {!online && (
-                <div className="sticky top-[73px] z-20 flex items-center justify-center gap-2 bg-rose-600 px-4 py-2 text-xs font-black text-white">
-                    <WifiOff className="h-4 w-4" />
-                    Hors connexion · écritures désactivées
-                </div>
-            )}
+                subtitle={user?.username || 'Utilisateur'}
+                actions={(
+                    <>
+                        <span
+                            role="img"
+                            aria-label={online ? 'Connexion disponible' : 'Hors connexion'}
+                            title={online ? 'Connexion disponible' : 'Hors connexion'}
+                            className={'grid size-8 shrink-0 place-items-center rounded-lg ' + (
+                                online
+                                    ? 'bg-[var(--mmg-ok-bg)] text-[var(--mmg-ok-ink)]'
+                                    : 'bg-[var(--mmg-error-bg)] text-[var(--mmg-error-ink)]'
+                            )}
+                        >
+                            {online ? <Wifi aria-hidden="true" className="size-4" /> : <WifiOff aria-hidden="true" className="size-4" />}
+                        </span>
+                        <IconButton
+                            variant="secondary"
+                            label="Version bureau"
+                            title="Version bureau"
+                            onClick={() => navigate('/stock')}
+                            icon={<Menu />}
+                        />
+                        <IconButton
+                            variant="secondary"
+                            label="Déconnexion"
+                            title="Déconnexion"
+                            onClick={logout}
+                            icon={<LogOut />}
+                        />
+                    </>
+                )}
+            >
+                {!online && (
+                    <div role="status" className="flex items-center justify-center gap-2 border-t border-[var(--mmg-error-line)] bg-[var(--mmg-error-bg)] px-4 py-2 text-xs font-semibold text-[var(--mmg-error-ink)]">
+                        <WifiOff aria-hidden="true" className="size-4 shrink-0" />
+                        Hors connexion · écritures désactivées
+                    </div>
+                )}
+            </MobileWorkspaceHeader>
 
             {notice && (
                 <div className={`fixed inset-x-4 top-24 z-[80] mx-auto flex max-w-md items-start gap-3 rounded-xl p-4 text-sm font-bold shadow-xl ${
