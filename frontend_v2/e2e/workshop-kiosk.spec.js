@@ -52,7 +52,7 @@ test('borne : quitter une connexion en attente empêche toute connexion tardive'
  await mock(page);let release;const hold=new Promise(resolve=>{release=resolve;});
  await page.route('**/api/workshop-kiosk/token',async route=>{await hold;try{await route.fulfill({contentType:'application/json',body:JSON.stringify({access_token:'synthetic-late',username:'operator-a',role:'OPERATOR',roles:['OPERATOR'],permissions:['PROD_VIEW'],stations:[]})});}catch{/* Navigation aborted this request. */}});
  await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await page.getByRole('button',{name:'Opérateur A',exact:true}).click();await page.getByLabel('PIN personnel',{exact:true}).fill('1234');await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();await page.goto('/login');release();
- await expect(page.getByRole('heading',{name:'MMG Industrie',exact:true})).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();
+ await expect(page.getByRole('heading',{name:'MMG Make Metal',exact:true})).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();
 });
 test('borne : accueil tactile 2560 pleine largeur sans débordement',async({page},info)=>{
  await mock(page);await page.setViewportSize({width:2560,height:1440});await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await page.getByRole('button',{name:'Opérateur A',exact:true}).click();await expect(page.getByLabel('PIN personnel',{exact:true})).toBeVisible();

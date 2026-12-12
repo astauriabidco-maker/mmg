@@ -32,9 +32,9 @@ test('PIN login opens personal tasks, persists on reload and default entry', asy
     const writes = await mockLogin(page);
     await login(page);
     await expect(page).toHaveURL(/\/workshop\/tasks$/);
-    await expect(page.getByRole('heading',{name:'Mes tâches opérateur',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('heading',{name:'Mes tâches opérateur',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();
     await page.goto('/dashboard');
     await expect(page).toHaveURL(/\/workshop\/tasks$/);
     expect(writes).toEqual([]);

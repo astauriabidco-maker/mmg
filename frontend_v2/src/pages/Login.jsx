@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Link, useNavigate } from 'react-router-dom';
-import { Lock, Delete } from 'lucide-react';
+import { Delete } from 'lucide-react';
 import api from '../services/api';
 import { getDefaultPathForUser } from '../utils/roleNavigation';
+import mmgLogo from '../assets/mmg-make-metal.webp';
 
 import Button from '../components/ui/Button';
 import IconButton from '../components/ui/IconButton';
@@ -83,9 +84,16 @@ export default function Login() {
     return (
         <main className="min-h-screen flex items-center justify-center p-4">
             <section className="w-full max-w-md rounded-xl border p-5 sm:p-8 bg-white" aria-labelledby="login-title">
-                <header className="mb-6">
-                    <Lock aria-hidden="true" className="w-8 h-8 mb-3" />
-                    <h1 id="login-title" className="text-2xl font-bold">MMG Industrie</h1>
+                <header className="mb-6 text-center">
+                    <h1 id="login-title">
+                        <img
+                            className="mx-auto block h-auto w-64 max-w-full mix-blend-multiply brightness-[1.02]"
+                            src={mmgLogo}
+                            alt="MMG Make Metal"
+                            width="528"
+                            height="180"
+                        />
+                    </h1>
                     <p className="mt-2">{isKioskMode ? "Atelier: Entrez votre code PIN" : "Bureau: Connectez-vous"}</p>
                 </header>
 
