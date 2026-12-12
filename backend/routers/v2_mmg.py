@@ -18,6 +18,7 @@ from ..core import security
 from ..core import uploads
 from ..core.events import _send_smtp_email, _smtp_settings
 from ..services.document_sequences import next_number
+from ..services.document_issuer import current_issuer
 from ..services.technical_document_analysis import analyze_technical_document
 from ..services.commercial_quote_analysis import compare_commercial_quote_versions
 from ..services.crm_cockpit import build_crm_cockpit
@@ -3828,7 +3829,10 @@ def send_quote(dossier_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="MMG Dossier not found")
     
     # Create SaleOrder if it doesn't exist
-    existing_sale = db.query(models.SaleOrder).filter(models.SaleOrder.client_name == db_item.client_name, models.SaleOrder.notes.contains(db_item.reference)).first()
+    existing_sale = (db.query(models.SaleOrder)
+        .filter(models.SaleOrder.client_name == db_item.client_name, models.SaleOrder.notes.contains(db_item.reference))
+        .with_for_update(of=models.SaleOrder)
+        .first())
     
     if not existing_sale:
         # Même séquence transactionnelle que les devis /v2/sales (DEV-YYYY-XXXX)
@@ -3842,6 +3846,7 @@ def send_quote(dossier_id: int, db: Session = Depends(get_db)):
             client_address=db_item.client_address,
             workflow_type="FABRICATION_FROM_MEASURE",
             status="SENT",
+            issuer_snapshot=current_issuer(db, text_field="sales_terms"),
             notes=f"Devis généré automatiquement depuis le dossier technique {db_item.reference}.",
             author="Système (Auto)"
         )
@@ -3968,6 +3973,8 @@ def send_quote(dossier_id: int, db: Session = Depends(get_db)):
             
         db_item.sale_order_id = sale.id
     else:
+        if existing_sale.status == "DRAFT":
+            existing_sale.issuer_snapshot = current_issuer(db, text_field="sales_terms")
         existing_sale.status = "SENT"
         existing_sale.workflow_type = "FABRICATION_FROM_MEASURE"
         db_item.sale_order_id = existing_sale.id

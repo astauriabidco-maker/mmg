@@ -28,6 +28,7 @@ from scripts.import_workshop_debits import DebitIssue, classify_file, parse_file
 import io
 from .v2_accounting import generate_invoice_reference, compute_qr_seal
 from ..services.document_sequences import next_number
+from ..services.document_issuer import current_issuer
 from ..core.time import utcnow
 from ..services import accounting
 
@@ -167,6 +168,7 @@ def _create_sale_invoice(
     tax_rate = _sale_tax_rate(sale)
     tax_amount = subtotal * (tax_rate / 100.0)
     invoice = models.Invoice(
+        issuer_snapshot=current_issuer(db, text_field="invoice_footer"),
         reference=generate_invoice_reference(db),
         sale_order_id=sale.id,
         client_name=sale.client_name,
@@ -236,8 +238,8 @@ def _ensure_sale_is_commercially_signable(sale: models.SaleOrder) -> None:
         )
 
 
-def _load_sale(db: Session, order_id: int) -> Optional[models.SaleOrder]:
-    return (
+def _load_sale(db: Session, order_id: int, *, for_update: bool = False) -> Optional[models.SaleOrder]:
+    query = (
         db.query(models.SaleOrder)
         .options(
             joinedload(models.SaleOrder.lines)
@@ -246,8 +248,10 @@ def _load_sale(db: Session, order_id: int) -> Optional[models.SaleOrder]:
             joinedload(models.SaleOrder.mmg_dossiers),
         )
         .filter(models.SaleOrder.id == order_id)
-        .first()
     )
+    if for_update:
+        query = query.with_for_update(of=models.SaleOrder)
+    return query.first()
 
 
 def _attach_sale_traceability(db: Session, sale: models.SaleOrder) -> models.SaleOrder:
@@ -1130,7 +1134,7 @@ def update_sale_status(
     current_user: dict = Depends(get_current_user),
 ):
     from ..core.events import EventBus
-    order = _load_sale(db, order_id)
+    order = _load_sale(db, order_id, for_update=True)
     if not order:
         raise HTTPException(status_code=404, detail="Devis introuvable.")
 
@@ -1222,6 +1226,8 @@ def update_sale_status(
     if status == "SENT" and not order.signature_token:
         order.signature_token = str(uuid.uuid4())
         
+    if order.status == "DRAFT" and status in {"SENT", "VALIDATED"}:
+        order.issuer_snapshot = current_issuer(db, text_field="sales_terms")
     order.status = status
     if status == "VALIDATED" and not order.signed_at:
         signed_at = utcnow()
@@ -1303,6 +1309,7 @@ def get_quote_by_token(token: str, db: Session = Depends(get_db)):
         "client_address": order.client_address,
         "status": order.status,
         "validity_days": order.validity_days,
+        "issuer": order.issuer_snapshot,
         "tax_rate": order.tax_rate,
         "currency": order.currency,
         "notes": order.notes,
@@ -1446,6 +1453,7 @@ def deliver_free_sale_order(
     )
     if not delivery_note:
         delivery_note = models.DeliveryNote(
+            issuer_snapshot=current_issuer(db),
             reference=_generate_delivery_note_reference(db),
             order_id=None,
             sale_order_id=sale.id,

@@ -89,6 +89,8 @@ export default function ClientPortal() {
         </PortalLayout>
     );
 
+    const issuer = quote.issuer;
+    const showTerms = !issuer || Boolean(issuer.sales_terms);
     const currency = quote.currency || 'EUR';
     const taxRate = Number(quote.tax_rate ?? 20);
     const totalHT = quote.lines.reduce((sum, l) => sum + (l.quantity * l.unit_price * (1 - (l.discount_pct || 0) / 100)), 0);
@@ -137,6 +139,13 @@ export default function ClientPortal() {
                             Document officiel
                         </h3>
                         <p className="mt-1 text-sm text-[var(--muted)]">Veuillez consulter le devis détaillé avant de signer.</p>
+                        {issuer && (
+                            <p className="mt-2 text-sm text-[var(--muted)] [overflow-wrap:anywhere]">
+                                Émis par <strong className="text-[var(--ink)]">{issuer.company_name}</strong>
+                                {issuer.billing_address && <> · {issuer.billing_address}</>}
+                                {issuer.contact_email && <> · {issuer.contact_email}</>}
+                            </p>
+                        )}
                     </div>
                     <a
                         href={`${API_BASE_URL}/v2/pdf/portal/quote/${quote.id}?token=${encodeURIComponent(token)}`}
@@ -190,26 +199,33 @@ export default function ClientPortal() {
                     </div>
                 </div>
 
-                {/* CONDITIONS GENERALES DE VENTE */}
-                <div className="border-b border-[var(--line)] bg-[var(--canvas)] p-5 sm:p-7">
-                    <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
-                        <FileText aria-hidden="true" className="h-4 w-4 text-[var(--accent-ink)]" />
-                        Conditions Générales de Vente (CGV)
-                    </h3>
-                    <div tabIndex={0} role="region" aria-label="Texte des conditions générales de vente" className="h-40 space-y-4 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--surface)] p-4 text-sm leading-relaxed text-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]">
-                        <p className="font-bold text-slate-800">Article 1 - Objet</p>
-                        <p>Les présentes conditions générales de vente régissent les droits et obligations des parties dans le cadre de la vente des menuiseries métalliques fabriquées par MMG. Toute commande implique l'adhésion sans réserve de l'acheteur aux présentes CGV.</p>
+                {showTerms && (
+                    <div className="border-b border-[var(--line)] bg-[var(--canvas)] p-5 sm:p-7">
+                        <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
+                            <FileText aria-hidden="true" className="h-4 w-4 text-[var(--accent-ink)]" />
+                            Conditions Générales de Vente (CGV)
+                        </h3>
+                        <div tabIndex={0} role="region" aria-label="Texte des conditions générales de vente" className="h-40 space-y-4 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--surface)] p-4 text-sm leading-relaxed text-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]">
+                            {issuer ? (
+                                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{issuer.sales_terms}</p>
+                            ) : (
+                                <>
+                                    <p className="font-bold text-slate-800">Article 1 - Objet</p>
+                                    <p>Les présentes conditions générales de vente régissent les droits et obligations des parties dans le cadre de la vente des menuiseries métalliques fabriquées par MMG. Toute commande implique l'adhésion sans réserve de l'acheteur aux présentes CGV.</p>
 
-                        <p className="font-bold text-slate-800">Article 2 - Commandes et Validité des devis</p>
-                        <p>Le devis est valable pour une durée de {quote.validity_days || 30} jours à compter de sa date d'émission. La commande ne devient définitive qu'après signature électronique du devis et versement d'un acompte de 50%, sauf dérogation expresse.</p>
+                                    <p className="font-bold text-slate-800">Article 2 - Commandes et Validité des devis</p>
+                                    <p>Le devis est valable pour une durée de {quote.validity_days || 30} jours à compter de sa date d'émission. La commande ne devient définitive qu'après signature électronique du devis et versement d'un acompte de 50%, sauf dérogation expresse.</p>
 
-                        <p className="font-bold text-slate-800">Article 3 - Délais et Livraison</p>
-                        <p>Les délais de fabrication (indiqués à titre indicatif) courent à partir de la réception de l'acompte et de la prise de côtes définitive sur chantier. MMG ne saurait être tenue responsable des retards liés à des cas de force majeure ou des ruptures d'approvisionnement fournisseurs.</p>
+                                    <p className="font-bold text-slate-800">Article 3 - Délais et Livraison</p>
+                                    <p>Les délais de fabrication (indiqués à titre indicatif) courent à partir de la réception de l'acompte et de la prise de côtes définitive sur chantier. MMG ne saurait être tenue responsable des retards liés à des cas de force majeure ou des ruptures d'approvisionnement fournisseurs.</p>
 
-                        <p className="font-bold text-slate-800">Article 4 - Garanties</p>
-                        <p>Nos profilés aluminium et vitrages sont garantis selon les normes fabricants. La garantie ne couvre pas les dommages résultant d'un mauvais entretien, de chocs ou de l'intervention d'un tiers non agréé par MMG.</p>
+                                    <p className="font-bold text-slate-800">Article 4 - Garanties</p>
+                                    <p>Nos profilés aluminium et vitrages sont garantis selon les normes fabricants. La garantie ne couvre pas les dommages résultant d'un mauvais entretien, de chocs ou de l'intervention d'un tiers non agréé par MMG.</p>
+                                </>
+                            )}
+                        </div>
                     </div>
-                </div>
+                )}
 
                 {/* SIGNATURE AREA */}
                 <div className="p-5 sm:p-7">
@@ -240,7 +256,7 @@ export default function ClientPortal() {
                                         onChange={(e) => setConsent(e.target.checked)}
                                     />
                                     <span className="text-sm text-[var(--ink)]">
-                                        Je soussigné(e) <b>{quote.client_name}</b>, déclare avoir pris connaissance du devis {quote.reference} et de ses conditions générales de vente. Je donne mon accord pour l'exécution des travaux et la commande des matériaux. Mon adresse IP et l'horodatage feront office de signature légale.
+                                        Je soussigné(e) <b>{quote.client_name}</b>, déclare avoir pris connaissance du devis {quote.reference}{showTerms && ' et de ses conditions générales de vente'}. Je donne mon accord pour l'exécution des travaux et la commande des matériaux. Mon adresse IP et l'horodatage feront office de signature légale.
                                     </span>
                                 </label>
                             </div>
@@ -258,7 +274,7 @@ export default function ClientPortal() {
             </div>
 
             <p className="mt-5 text-center text-xs text-[var(--muted)]">
-                Transaction sécurisée et auditée · MMG Make Metal
+                Transaction sécurisée et auditée · {issuer?.company_name || 'MMG Make Metal'}
             </p>
         </PortalLayout>
     );

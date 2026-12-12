@@ -9,6 +9,7 @@ from ..database import get_db
 from .. import models, schemas
 from ..core import security
 from ..services.document_sequences import next_number
+from ..services.document_issuer import current_issuer
 from ..services import nf525_seal, accounting
 from ..core.time import utcnow
 
@@ -141,6 +142,7 @@ def create_invoice(
     total = subtotal + tax_amount
 
     new_invoice = models.Invoice(
+        issuer_snapshot=current_issuer(db, text_field="invoice_footer"),
         reference=generate_invoice_reference(db),
         sale_order_id=invoice.sale_order_id,
         client_name=invoice.client_name,
@@ -326,6 +328,7 @@ def create_credit_note(
     # Create AVOIR
     return_move = _find_return_move(db, invoice) if delivery_note else None
     avoir = models.Invoice(
+        issuer_snapshot=invoice.issuer_snapshot,
         reference=generate_avoir_reference(db),
         sale_order_id=invoice.sale_order_id,
         source_invoice_id=invoice.id,

@@ -1498,6 +1498,7 @@ class RolePermission(Base):
 # --- SALES & CRM (B2B) ---
 class SaleOrder(Base):
     __tablename__ = "sale_orders"
+    issuer_snapshot = Column(JSON(none_as_null=True), nullable=True)
     id = Column(Integer, primary_key=True, index=True)
     reference = Column(String, unique=True, index=True) # DEVIS-2026-0001
     client_name = Column(String)
@@ -2595,6 +2596,7 @@ class SupplierReminder(Base):
 
 class Invoice(Base):
     __tablename__ = "invoices"
+    issuer_snapshot = Column(JSON(none_as_null=True), nullable=True)
 
     id = Column(Integer, primary_key=True, index=True)
     reference = Column(String, unique=True, index=True) # F-YYYY-XXXX
@@ -2667,6 +2669,7 @@ class DeliveryRoute(Base):
 
 class DeliveryNote(Base):
     __tablename__ = "delivery_notes"
+    issuer_snapshot = Column(JSON(none_as_null=True), nullable=True)
     id = Column(Integer, primary_key=True, index=True)
     reference = Column(String, unique=True, index=True) # BL-YYYY-XXXX
     route_id = Column(Integer, ForeignKey("delivery_routes.id"), nullable=True)

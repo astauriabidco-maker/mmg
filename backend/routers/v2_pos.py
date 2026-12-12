@@ -8,6 +8,7 @@ from ..database import get_db
 from .. import models, schemas
 from ..core.security import get_current_user
 from ..services.stock_service import InventoryService
+from ..services.document_issuer import current_issuer
 from .v2_accounting import generate_invoice_reference, compute_qr_seal
 from ..core.time import utcnow
 from ..services import accounting
@@ -450,6 +451,7 @@ def pos_checkout(req: schemas.POSCheckoutRequest, db: Session = Depends(get_db))
     tax_amount = amount_total - subtotal
     
     new_invoice = models.Invoice(
+        issuer_snapshot=current_issuer(db, text_field="invoice_footer"),
         reference=generate_invoice_reference(db),
         sale_order_id=None,
         client_name="Client Comptoir (POS)",

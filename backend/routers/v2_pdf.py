@@ -16,12 +16,15 @@ import os
 from ..database import get_db
 from .. import models
 from ..core.security import get_current_user
+from ..services.document_issuer import current_issuer
 
 router = APIRouter(prefix="/v2/pdf", tags=["PDF"], dependencies=[Depends(get_current_user)])
 
 # Accès public limité : le portail client (/portal/sign/:token) télécharge le PDF
 # du devis via son token de signature, sans compte utilisateur.
 public_router = APIRouter(prefix="/v2/pdf", tags=["PDF public"])
+
+LEGACY_BILLING_HEADER = "<b>MMG MENUISERIES</b><br/>123 Zone Industrielle<br/>75000 PARIS<br/>Tél: 01 23 45 67 89"
 
 QUOTE_STATUS_LABELS = {
     "DRAFT": "Brouillon",
@@ -33,6 +36,29 @@ QUOTE_STATUS_LABELS = {
     "READY_FOR_PROD": "Prêt pour production",
     "IN_PRODUCTION": "En production",
 }
+
+
+def _pdf_text(value: str) -> str:
+    return escape(value).replace("\n", "<br/>")
+
+
+def _issuer_header(issuer: dict[str, str] | None, legacy_header: str, style):
+    if issuer is None:
+        return Paragraph(legacy_header, style)
+
+    lines = [f"<b>{_pdf_text(issuer['company_name'])}</b>"]
+    for field in ("billing_address", "contact_email", "phone"):
+        if value := issuer.get(field):
+            lines.append(_pdf_text(value))
+    for field, label in (("siret", "SIRET"), ("vat_number", "TVA intracommunautaire")):
+        if value := issuer.get(field):
+            lines.append(f"{label} : {_pdf_text(value)}")
+    return Paragraph("<br/>".join(lines), style)
+
+
+def _append_document_text(elements, title: str, text: str, style):
+    elements.append(Paragraph(f"<b>{title}</b>", style))
+    elements.append(Paragraph(_pdf_text(text), style))
 
 
 def _money(value: float, currency: str = "EUR") -> str:
@@ -221,10 +247,15 @@ def generate_quote_pdf(sale_id: int, db: Session = Depends(get_db)):
     currency = sale.currency or "EUR"
     tax_rate = float(sale.tax_rate if sale.tax_rate is not None else 20.0)
 
+    # Un brouillon affiche les coordonnées actuelles. Un devis émis utilise sa copie figée.
+    issuer = sale.issuer_snapshot
+    if issuer is None and sale.status == "DRAFT":
+        issuer = current_issuer(db, text_field="sales_terms")
+
     # --- HEADER ---
     header_data = [
         [
-            Paragraph("<b>MMG MENUISERIES</b><br/>123 Zone Industrielle<br/>75000 PARIS<br/>Tél: 01 23 45 67 89", normal_style),
+            _issuer_header(issuer, LEGACY_BILLING_HEADER, normal_style),
             Paragraph(
                 f"<b>DEVIS CLIENT</b><br/>"
                 f"Réf: {escape(sale.reference)}<br/>"
@@ -328,16 +359,24 @@ def generate_quote_pdf(sale_id: int, db: Session = Depends(get_db)):
 
     # --- FOOTER ---
     elements.append(Spacer(1, 28))
-    footer_text = (
-        "<b>Conditions de vente</b><br/>"
-        "Acompte selon accord commercial, solde à la livraison, pose ou fin d'intervention.<br/>"
-        f"Validité du devis: {sale.validity_days or 30} jours. "
-        "Les articles stock sont réservés uniquement après validation/signature du devis, "
-        "dans la limite des disponibilités constatées.<br/><br/>"
-        "Signature précédée de la mention \"Bon pour accord\" :"
-    )
-    elements.append(Paragraph(footer_text, normal_style))
-    
+    if issuer is None:
+        footer_text = (
+            "<b>Conditions de vente</b><br/>"
+            "Acompte selon accord commercial, solde à la livraison, pose ou fin d'intervention.<br/>"
+            f"Validité du devis: {sale.validity_days or 30} jours. "
+            "Les articles stock sont réservés uniquement après validation/signature du devis, "
+            "dans la limite des disponibilités constatées.<br/><br/>"
+            "Signature précédée de la mention \"Bon pour accord\" :"
+        )
+        elements.append(Paragraph(footer_text, normal_style))
+    else:
+        elements.append(Paragraph(f"Validité du devis: {sale.validity_days or 30} jours.", normal_style))
+        if terms := issuer.get("sales_terms"):
+            elements.append(Spacer(1, 10))
+            _append_document_text(elements, "Conditions générales de vente", terms, normal_style)
+            elements.append(Spacer(1, 10))
+        elements.append(Paragraph('Signature précédée de la mention "Bon pour accord" :', normal_style))
+
     # Build PDF
     doc.build(elements)
     
@@ -388,7 +427,7 @@ def generate_invoice_pdf(invoice_id: int, db: Session = Depends(get_db)):
     # --- HEADER ---
     header_data = [
         [
-            Paragraph("<b>MMG MENUISERIES</b><br/>123 Zone Industrielle<br/>75000 PARIS<br/>Tél: 01 23 45 67 89", normal_style),
+            _issuer_header(invoice.issuer_snapshot, LEGACY_BILLING_HEADER, normal_style),
             Paragraph(f"<b>{document_label}</b><br/>Réf: {invoice.reference}<br/>Date: {invoice.issue_date.strftime('%d/%m/%Y')}", normal_style)
         ]
     ]
@@ -476,16 +515,25 @@ def generate_invoice_pdf(invoice_id: int, db: Session = Depends(get_db)):
     
     # --- FOOTER ---
     elements.append(Spacer(1, 40))
-    footer_text = f"""
-    <b>Mentions Légales:</b><br/>
-    En cas de retard de paiement, indemnité forfaitaire pour frais de recouvrement: 40 euros.<br/>
-    <br/>
-    """
-    if invoice.qr_code_hash:
-        footer_text += f"<font size='7' color='gray'>Signature NF525: {invoice.qr_code_hash}</font>"
-        
-    elements.append(Paragraph(footer_text, normal_style))
-    
+    if invoice.issuer_snapshot is None:
+        footer_text = """
+        <b>Mentions Légales:</b><br/>
+        En cas de retard de paiement, indemnité forfaitaire pour frais de recouvrement: 40 euros.<br/>
+        <br/>
+        """
+        if invoice.qr_code_hash:
+            footer_text += f"<font size='7' color='gray'>Signature NF525: {invoice.qr_code_hash}</font>"
+
+        elements.append(Paragraph(footer_text, normal_style))
+    else:
+        if footer := invoice.issuer_snapshot.get("invoice_footer"):
+            _append_document_text(elements, "Mentions de facturation", footer, normal_style)
+        if invoice.qr_code_hash:
+            elements.append(Paragraph(
+                f"<font size='7' color='gray'>Signature NF525: {escape(invoice.qr_code_hash)}</font>",
+                normal_style,
+            ))
+
     doc.build(elements)
     
     pdf_value = buffer.getvalue()
@@ -552,7 +600,9 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db)):
 
     header_data = [
         [
-            Paragraph("<b>MMG MENUISERIES</b><br/>Bon de livraison / reçu de sortie client", normal_style),
+            _issuer_header(
+                note.issuer_snapshot, "<b>MMG MENUISERIES</b><br/>Bon de livraison / reçu de sortie client", normal_style
+            ),
             Paragraph(
                 f"<b>BON DE LIVRAISON</b><br/>"
                 f"Réf: {escape(note.reference)}<br/>"
@@ -678,7 +728,10 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db)):
             # Image illisible/corrompue : on retombe sur la case signature vierge.
             received_cell = Paragraph("<b>Reçu par le client</b><br/><br/><br/>Signature :", normal_style)
     signature_table = Table(
-        [[Paragraph("<b>Remis par MMG</b><br/><br/><br/>Signature :", normal_style), received_cell]],
+        [[Paragraph(
+            f"<b>Remis par {escape(note.issuer_snapshot['company_name'] if note.issuer_snapshot else 'MMG')}</b>"
+            "<br/><br/><br/>Signature :", normal_style
+        ), received_cell]],
         colWidths=[250, 250],
     )
     signature_table.setStyle(TableStyle([

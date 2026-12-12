@@ -8,6 +8,7 @@ from .. import models, schemas
 from ..core.security import get_current_user, require_permissions, assert_permission
 from ..core.time import utcnow
 from ..services.workshop_execution import workshop_reference
+from ..services.document_issuer import current_issuer
 
 router = APIRouter(prefix="/v2/planning", tags=["planning"])
 
@@ -403,6 +404,7 @@ async def stop_task(planning_id: int, db: Session = Depends(get_db), current_use
             ref = f"BL-{year}-{count + 1:04d}"
             
             note = models.DeliveryNote(
+                issuer_snapshot=current_issuer(db),
                 reference=ref,
                 order_id=task.order_id,
                 client_name=order.client_name,
