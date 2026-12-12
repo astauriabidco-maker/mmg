@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
-import { Upload, ArrowLeft } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import mmgLogo from '../assets/mmg-make-metal.webp';
 
 import Button from '../components/ui/Button';
 import Alert from '../components/ui/Alert';
@@ -46,17 +47,23 @@ export default function ManualUpload() {
     };
 
     return (
-        <main className="min-h-screen p-3 sm:p-8">
+        <main className="min-h-screen bg-[var(--canvas)] p-3 sm:p-8">
             <div className="max-w-2xl mx-auto">
                 <Button variant="secondary" onClick={() => navigate('/manager')} className="mb-6">
                     <ArrowLeft aria-hidden="true" className="w-5 h-5" />
                     Retour au Dashboard
                 </Button>
-                <section className="bg-white border rounded-xl p-4 sm:p-8" aria-labelledby="upload-title">
+                <section className="rounded-xl border border-[var(--line)] border-t-[3px] border-t-[var(--accent)] bg-[var(--surface)] p-4 sm:p-8" aria-labelledby="upload-title">
                     <header className="mb-6">
-                        <Upload aria-hidden="true" className="w-9 h-9 mb-3" />
-                        <h1 id="upload-title" className="text-2xl font-bold">Dépôt de Commande</h1>
-                        <p className="mt-2">Déposez un fichier PDF ou TXT pour réception et traitement.</p>
+                        <img
+                            src={mmgLogo}
+                            alt="MMG Make Metal"
+                            width="528"
+                            height="180"
+                            className="-ml-2 mb-2 block h-auto w-40 max-w-full mix-blend-multiply brightness-[1.02] sm:w-48"
+                        />
+                        <h1 id="upload-title" className="text-2xl font-bold">Dépôt de commande</h1>
+                        <p className="mt-2 text-[var(--muted)]">Déposez un fichier PDF ou TXT pour réception et traitement.</p>
                     </header>
                     <div className="space-y-5">
                         <FileUpload
