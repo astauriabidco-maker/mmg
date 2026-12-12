@@ -1277,10 +1277,10 @@ function WorkshopSupervisorView() {
 function WorkshopKpi({ label, value, tone }) {
     const colors = {
         slate: 'bg-white/10 text-white border-white/10',
-        blue: 'bg-blue-500/20 text-blue-100 border-blue-400/20',
-        amber: 'bg-amber-500/20 text-amber-100 border-amber-400/20',
+        blue: 'workshop-kpi-running text-white border-white/30',
+        amber: 'workshop-kpi-warning text-white border-white/30',
         orange: 'bg-orange-500/20 text-orange-100 border-orange-400/20',
-        red: 'bg-red-500/20 text-red-100 border-red-400/20',
+        red: 'workshop-kpi-critical text-white border-white/30',
     };
     return (
         <div className={`rounded-2xl border p-4 ${colors[tone] || colors.slate}`}>
@@ -1429,7 +1429,7 @@ function StationLiveCard({ name, displayName, isSelected, onSelect }) {
 
             {/* Active Task Highlight */}
             {activeTask ? (
-                <div className="mb-6 bg-blue-50/50 rounded-2xl p-4 border border-blue-100 flex-1">
+                <div className="workshop-live-running mb-6 bg-blue-50/50 rounded-2xl p-4 border border-blue-100 flex-1">
                     <div className="flex items-center justify-between mb-2">
                         <span className="text-[10px] font-black text-blue-500 uppercase tracking-widest flex items-center gap-1">
                             <Activity className="w-3 h-3" /> Production en cours
@@ -1450,7 +1450,7 @@ function StationLiveCard({ name, displayName, isSelected, onSelect }) {
                     <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">En attente</p>
                     <p className="text-2xl font-black text-slate-800">{stats.queue}</p>
                 </div>
-                <div className="bg-blue-50 p-4 rounded-2xl">
+                <div className="workshop-live-running bg-blue-50 p-4 rounded-2xl">
                     <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-1">En cours</p>
                     <p className="text-2xl font-black text-blue-600">{stats.in_progress}</p>
                 </div>

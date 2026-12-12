@@ -26,7 +26,10 @@ async function enter(page,pin='1111'){await page.getByLabel('PIN personnel',{exa
 
 test('sélection du nom puis PIN lié, accès aux tâches et retour sans mutation',async({page},info)=>{
  const calls=await mock(page);await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();
- await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);await choose(page);
+ await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('Atelier PVC',{exact:true})).toHaveCSS('color','rgb(101, 59, 144)');
+ await choose(page);
+ await expect(page.getByText('Atelier PVC',{exact:true})).toHaveCSS('color','rgb(101, 59, 144)');
  await expect(page.getByRole('heading',{name:'Alice Martin',exact:true})).toBeVisible();await enter(page);
  await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();
  const summary=page.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('Restantes à faire1');
@@ -87,9 +90,18 @@ test('l’accueil présente le logo MMG puis les cinq ateliers', async ({ page }
         const lastChoice = await choices.getByRole('button', { name: 'AUTRES', exact: true }).boundingBox();
         expect(lastChoice.y + lastChoice.height).toBeLessThanOrEqual(viewport.height);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-        const pvc = choices.getByRole('button', { name: 'PVC', exact: true });
-        await expect(pvc).toHaveCSS('background-color', 'rgb(6, 107, 159)');
-        await expect(pvc).toHaveCSS('color', 'rgb(255, 255, 255)');
+        for (const [name, background] of [
+            ['ALU', 'rgb(6, 107, 159)'], ['PVC', 'rgb(101, 59, 144)'],
+            ['ACIER', 'rgb(40, 60, 81)'], ['VOLET ROULANT', 'rgb(0, 104, 92)'],
+            ['AUTRES', 'rgb(255, 255, 255)'],
+        ]) {
+            const choice = choices.getByRole('button', { name, exact: true });
+            await expect(choice).toHaveCSS('background-color', background);
+            await expect(choice).toHaveCSS('color', name === 'AUTRES' ? 'rgb(7, 83, 121)' : 'rgb(255, 255, 255)');
+            await expect(choice.locator('.mmg-kiosk-workshop-icon')).toBeVisible();
+        }
+        const marks = await choices.locator('.mmg-kiosk-workshop-icon').evaluateAll(icons => icons.map(icon => icon.innerHTML));
+        expect(new Set(marks).size).toBe(5);
         await page.screenshot({ path: info.outputPath('accueil-' + viewport.width + '.png'), fullPage: true });
     }
 });

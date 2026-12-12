@@ -58,7 +58,7 @@ html[data-mmg-theme] #root .operator-reference .operator-bureau-note button{back
 .operator-reference .operator-production-summary>div{text-align:center;border:1px solid var(--op-line);border-radius:14px;padding:16px 10px;background:var(--subtle)}
 .operator-reference .operator-production-summary span{font-size:16px;font-weight:750;display:block;margin-bottom:3px}
 .operator-reference .operator-production-summary strong{font-size:clamp(54px,6vh,90px);line-height:1.1;font-weight:850;font-variant-numeric:tabular-nums}
-.operator-reference .operator-production-summary .operator-good{background:var(--mmg-ok-bg);border-color:var(--mmg-ok-line);color:var(--mmg-ok-ink)}
+.operator-reference .operator-production-summary .operator-good{background:var(--mmg-workshop-success);border-color:var(--mmg-workshop-success);color:var(--on-accent)}
 .operator-reference .operator-production-summary .operator-scrap{background:var(--mmg-error-bg);border-color:var(--mmg-error-line);color:var(--mmg-error-ink)}
 .operator-reference .operator-operation-progress{display:flex;align-items:center;gap:16px;font-size:14px;color:var(--op-muted);flex:none}
 .operator-reference progress{width:100%;height:10px;border:0;border-radius:6px;overflow:hidden;background:var(--subtle);accent-color:var(--op-accent)}
@@ -70,14 +70,16 @@ html[data-mmg-theme] #root .operator-reference .operator-bureau-note button{back
 .operator-reference .operator-action-help{font-size:15px;margin:0 0 8px;color:var(--op-muted)}
 html[data-mmg-theme] #root .operator-reference .operator-main-action{width:100%;min-height:clamp(110px,12.5vh,180px);font-size:clamp(26px,2.7vh,40px);padding:20px;font-weight:850}
 .operator-reference .operator-main-action svg{width:36px;height:36px}
-.operator-reference .operator-block-state{background:var(--mmg-error-bg);color:var(--mmg-error-ink);border:1px solid var(--mmg-error-line);border-radius:12px;padding:12px 16px;font-size:16px;margin-bottom:10px;overflow-wrap:anywhere}
+.operator-reference .operator-block-state{background:var(--mmg-error-bg);color:var(--mmg-error-ink);border:1px solid var(--mmg-error-ink);border-radius:12px;padding:12px 16px;font-size:16px;margin-bottom:10px;overflow-wrap:anywhere}
 .operator-reference .operator-block-state p{margin:4px 0 0;white-space:pre-wrap}
 .operator-reference .operator-cycle-pause{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:none}
 html[data-mmg-theme] #root .operator-reference .operator-cycle-pause button{min-height:clamp(80px,8.5vh,125px);padding:14px;font-size:22px}
-html[data-mmg-theme] #root .operator-reference .operator-cycle-pause .operator-pause{background:var(--mmg-warning-ink);border-color:var(--mmg-warning-ink);color:white}
+html[data-mmg-theme] #root .operator-reference .operator-cycle-pause .operator-pause{background:var(--mmg-workshop-warning);border-color:var(--mmg-workshop-warning);color:var(--on-accent)}
+html[data-mmg-theme] #root .operator-reference .operator-cycle-pause .operator-machine-action:not(:disabled){background:var(--mmg-workshop-running);border-color:var(--mmg-workshop-running);color:var(--on-accent)}
 .operator-reference .operator-three-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:none}
 html[data-mmg-theme] #root .operator-reference .operator-three-actions button{min-height:clamp(80px,8vh,118px);padding:12px 8px;flex-direction:column;gap:8px;font-size:17px}
-html[data-mmg-theme] #root .operator-reference .operator-three-actions :is(.operator-scrap-action,.operator-issue-action){background:var(--mmg-error-bg);color:var(--mmg-error-ink);border-color:var(--mmg-error-line)}
+html[data-mmg-theme] #root .operator-reference .operator-three-actions .operator-scrap-action{background:var(--mmg-error-bg);color:var(--mmg-error-ink);border-color:var(--mmg-error-ink)}
+html[data-mmg-theme] #root .operator-reference .operator-three-actions .operator-issue-action:not(:disabled){background:var(--mmg-error-ink);color:var(--on-accent);border-color:var(--mmg-error-ink)}
 html[data-mmg-theme] #root .operator-reference .operator-three-actions .operator-documents-action{background:var(--accent-wash);color:var(--accent-ink);border-color:var(--mmg-info-line)}
 .operator-reference .operator-context-actions:empty{display:none}
 .operator-reference .operator-context-actions{display:flex;gap:10px}
@@ -116,7 +118,6 @@ html[data-mmg-theme] #root .operator-reference button[aria-pressed=false]{backgr
 .operator-reference .operator-order-group h3{font-size:20px;font-weight:750;margin:0 0 8px}
 html[data-mmg-theme] #root .operator-reference .operator-task-choice{display:flex;flex-direction:column;align-items:start;text-align:left;width:100%;padding:18px;margin-top:12px;background:var(--canvas);color:var(--op-ink);border-color:var(--line);gap:6px}
 html[data-mmg-theme] #root .operator-reference .operator-task-choice.border-red-400{background:var(--mmg-error-ink);color:white;border-color:var(--mmg-error-ink)}
-html[data-mmg-theme] #root .operator-reference .operator-task-choice.border-orange-300{background:var(--mmg-warning-ink);color:white;border-color:var(--mmg-warning-ink)}
 .operator-reference .operator-followup{margin-block:16px}
 .operator-reference .operator-followup h4{font-weight:750}
 .operator-reference .operator-empty{padding:32px;align-self:start}
@@ -142,8 +143,8 @@ html[data-mmg-theme] #root .operator-reference .operator-three-actions button{mi
 
 html[data-mmg-theme] #root .operator-reference .operator-session-controls>button{min-height:64px!important;min-width:180px;white-space:nowrap;word-break:normal;overflow-wrap:normal}
 html[data-mmg-theme] #root .operator-reference .operator-task-choice.border-red-400{background:var(--mmg-error-ink)!important;color:#fff!important;border-color:var(--mmg-error-ink)!important}
-html[data-mmg-theme] #root .operator-reference .operator-task-choice.border-orange-300{background:var(--mmg-warning-ink)!important;color:#fff!important;border-color:var(--mmg-warning-ink)!important}
-html[data-mmg-theme] #root .operator-reference .operator-task-choice:is(.border-red-400,.border-orange-300)>:is(strong,span){color:inherit!important}
+html[data-mmg-theme] #root .operator-reference .operator-task-dialog .operator-task-choice.border-orange-400{background:var(--mmg-workshop-warning)!important;color:#fff!important;border-color:var(--mmg-workshop-warning)!important}
+html[data-mmg-theme] #root .operator-reference .operator-task-choice:is(.border-red-400,.border-orange-400)>:is(strong,span){color:inherit!important}
 .operator-reference .operator-drawer-search{display:block;margin-top:16px;font-weight:650}
 .operator-reference .operator-drawer-search input{display:block;width:100%;margin-top:8px}
 .operator-reference .operator-detail-specs>div{margin:16px 0}.operator-reference .operator-detail-specs dt{font-weight:750}.operator-reference .operator-detail-specs dd{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px}
@@ -178,3 +179,7 @@ html[data-mmg-theme] #root .operator-reference .operator-three-actions button{mi
 @media(max-width:900px){.operator-reference .operator-session-controls{max-width:none;flex:none}}
 
 @media(max-height:850px) and (min-width:901px){.operator-reference :is(.operator-technical-panel,.operator-production-pane){gap:6px}.operator-reference .operator-goals-slot{padding-top:6px}}
+
+html[data-mmg-theme] #root .operator-reference .operator-task-choice :is(.mmg-workshop-badges,.mmg-workshop-badge){display:inline-flex}
+.operator-reference .operator-task-choice.border-red-400 .mmg-workshop-badge[data-workshop-signal-tone="critical"],
+.operator-reference .operator-task-choice.border-orange-400 .mmg-workshop-badge[data-workshop-signal-tone="warning"]{outline:1px solid currentColor}

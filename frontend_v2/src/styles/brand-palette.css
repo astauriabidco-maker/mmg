@@ -33,6 +33,10 @@ html[data-mmg-theme="industrial"]:is([data-mmg-brand-route], :has(#root :is([dat
     --mmg-warning-bg: #FFF2E5;
     --mmg-warning-line: #DCAF89;
     --mmg-brand-red: #952826;
+    --mmg-workshop-running: #633B91;
+    --mmg-workshop-running-bg: #F1E8FA;
+    --mmg-workshop-warning: #A84A07;
+    --mmg-workshop-success: #12714D;
     --mmg-error-ink: var(--mmg-brand-red);
     --mmg-error-bg: #FCEBEA;
     --mmg-error-line: #D9A09C;
@@ -92,4 +96,30 @@ html[data-mmg-brand-route="A14"] #root .text-violet-600 {
 html:has(#root :is(.mmg-chief-workspace, [data-mmg-brand-view="live"], [data-mmg-brand-view="workshop_supervisor"])) #root .mmg-office-logo {
     width: auto;
     height: 40px;
+}
+
+.mmg-workshop-badge[data-workshop-signal="ready"] { --workshop-badge-fill: var(--accent); }
+.mmg-workshop-badge[data-workshop-signal-tone="info"] { --workshop-badge-fill: var(--mmg-workshop-running); }
+.mmg-workshop-badge[data-workshop-signal-tone="warning"],
+.mmg-workshop-badge[data-workshop-signal-tone="priority"] { --workshop-badge-fill: var(--mmg-workshop-warning); }
+.mmg-workshop-badge[data-workshop-signal-tone="critical"] { --workshop-badge-fill: var(--mmg-error-ink); }
+.mmg-workshop-badge[data-workshop-signal-tone="complete"] { --workshop-badge-fill: var(--mmg-workshop-success); }
+
+html[data-mmg-theme="industrial"]:has(#root :is(.operator-workstation, .mmg-chief-workspace, [data-mmg-brand-view]))
+#root :is(.operator-workstation, .mmg-chief-workspace, [data-mmg-brand-view="live"], [data-mmg-brand-view="workshop_supervisor"])
+.mmg-workshop-badge:is([data-workshop-signal="ready"], [data-workshop-signal-tone]:not([data-workshop-signal-tone="neutral"])) {
+    color: var(--on-accent);
+    background-color: var(--workshop-badge-fill);
+    border-color: var(--workshop-badge-fill);
+}
+
+.workshop-kpi-running { background-color: var(--mmg-workshop-running); }
+.workshop-kpi-warning { background-color: var(--mmg-workshop-warning); }
+.workshop-kpi-critical { background-color: var(--mmg-error-ink); }
+#root [data-mmg-brand-view="live"] .workshop-live-running {
+    background-color: var(--mmg-workshop-running-bg);
+    border-color: var(--mmg-workshop-running);
+}
+#root [data-mmg-brand-view="live"] .workshop-live-running :is(.text-blue-400, .text-blue-500, .text-blue-600, .text-blue-700) {
+    color: var(--mmg-workshop-running);
 }

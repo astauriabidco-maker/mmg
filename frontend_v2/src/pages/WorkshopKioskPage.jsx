@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Delete, UserRound } from 'lucide-react';
+import { AlignJustify, ArrowLeft, ArrowRight, Boxes, Delete, Hammer, Layers3, PanelTop, UserRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import Button from '../components/ui/Button';
@@ -10,11 +10,11 @@ import mmgLogo from '../assets/mmg-make-metal.webp';
 import './workshop-kiosk.css';
 
 const workshops = [
-    { code: 'ALU', label: 'ALU' },
-    { code: 'PVC', label: 'PVC' },
-    { code: 'ACIER', label: 'ACIER' },
-    { code: 'VOLET_ROULANT', label: 'VOLET ROULANT' },
-    { code: 'AUTRES', label: 'AUTRES' },
+    { code: 'ALU', label: 'ALU', Icon: Layers3 },
+    { code: 'PVC', label: 'PVC', Icon: PanelTop },
+    { code: 'ACIER', label: 'ACIER', Icon: Hammer },
+    { code: 'VOLET_ROULANT', label: 'VOLET ROULANT', Icon: AlignJustify },
+    { code: 'AUTRES', label: 'AUTRES', Icon: Boxes },
 ];
 
 export default function WorkshopKioskPage() {
@@ -107,7 +107,7 @@ export default function WorkshopKioskPage() {
     </section></main>;
     const query = search.trim().toLocaleLowerCase('fr');
     const visible = operators.filter(operator => operator.display_name.toLocaleLowerCase('fr').includes(query));
-    return <main className="mmg-kiosk-home">
+    return <main className="mmg-kiosk-home" data-workshop={workshop?.code}>
         <header className="mmg-kiosk-welcome">
             {workshop ? <h1>Bienvenue à l’atelier</h1> : <h1 className="mmg-kiosk-brand">
                 <span>Bienvenue chez</span>{' '}
@@ -117,8 +117,10 @@ export default function WorkshopKioskPage() {
         {!workshop ? <section className="mmg-kiosk-operators" aria-label="Choix de l’atelier">
             <h2 tabIndex={-1} ref={pickerTitle}>Dans quel atelier travaillez-vous ?</h2>
             <div className="mmg-kiosk-name-grid mmg-kiosk-workshop-grid">
-                {workshops.map(option => <button type="button" className="mmg-kiosk-person mmg-kiosk-workshop" key={option.code} onClick={() => chooseWorkshop(option)}>
-                    <span>{option.label}</span><ArrowRight aria-hidden="true" />
+                {workshops.map(option => <button type="button" className="mmg-kiosk-person mmg-kiosk-workshop" data-workshop={option.code} key={option.code} onClick={() => chooseWorkshop(option)}>
+                    <option.Icon className="mmg-kiosk-workshop-icon" aria-hidden="true" />
+                    <span>{option.label}</span>
+                    <ArrowRight className="mmg-kiosk-workshop-arrow" aria-hidden="true" />
                 </button>)}
             </div>
         </section> : !selected ? <section className="mmg-kiosk-operators" aria-label="Choix de l’opérateur" aria-busy={loadingNames}>

@@ -51,17 +51,21 @@ async function color(page, reference, tone, background, border) {
     await expect(row).toHaveAttribute('data-urgency', tone);
     await expect(row).toHaveCSS('background-color', background);
     await expect(row).toHaveCSS('border-top-color', border);
+    const signal = row.locator('.mmg-workshop-badge[data-workshop-signal-tone="' + tone + '"]').first();
+    await expect(signal).toHaveCSS('background-color', border);
+    await expect(signal).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(signal.locator('svg')).toHaveAttribute('aria-hidden', 'true');
 }
 for (const width of [1440, 390]) test('cartes chef : urgences visibles en Kanban et liste · ' + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 1000 });
     const state = await setup(page);
     for (const layout of ['Kanban', 'Liste']) {
         await page.getByRole('group', { name: 'Affichage des commandes', exact: true }).getByRole('button', { name: layout, exact: true }).click();
-        await color(page, 'SYN-ORANGE', 'warning', 'rgb(255, 242, 229)', 'rgb(133, 64, 13)');
+        await color(page, 'SYN-ORANGE', 'warning', 'rgb(255, 235, 210)', 'rgb(168, 74, 7)');
         await expect(card(page, 'SYN-ORANGE').getByText('Échéance demain', { exact: true })).toBeVisible();
-        await color(page, 'SYN-RISQUE', 'critical', 'rgb(252, 235, 234)', 'rgb(149, 40, 38)');
+        await color(page, 'SYN-RISQUE', 'critical', 'rgb(255, 229, 226)', 'rgb(149, 40, 38)');
         await expect(card(page, 'SYN-RISQUE').getByText('Opération prioritaire à risque de retard', { exact: true })).toBeVisible();
-        await color(page, 'SYN-RETARD', 'critical', 'rgb(252, 235, 234)', 'rgb(149, 40, 38)');
+        await color(page, 'SYN-RETARD', 'critical', 'rgb(255, 229, 226)', 'rgb(149, 40, 38)');
         for (const reference of ['SYN-NORMAL', 'SYN-TERMINE', 'SYN-BROUILLON']) {
             await expect(card(page, reference)).toBeVisible();
             expect(await card(page, reference).getAttribute('data-urgency')).toBeNull();
@@ -74,13 +78,13 @@ for (const width of [1440, 390]) test('cartes chef : urgences visibles en Kanban
 test('cartes chef : actualisation du risque puis clôture, y compris en consultation', async ({ page }) => {
     const state = await setup(page, ['PROD_VIEW']);
     await expect(page.getByText('Consultation uniquement : vous ne disposez pas du droit de répartir les tâches.', { exact: true })).toBeVisible();
-    await color(page, 'SYN-ORANGE', 'warning', 'rgb(255, 242, 229)', 'rgb(133, 64, 13)');
+    await color(page, 'SYN-ORANGE', 'warning', 'rgb(255, 235, 210)', 'rgb(168, 74, 7)');
     state.orders[0].due_date = '2026-12-04';
     await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
-    await color(page, 'SYN-ORANGE', 'critical', 'rgb(252, 235, 234)', 'rgb(149, 40, 38)');
+    await color(page, 'SYN-ORANGE', 'critical', 'rgb(255, 229, 226)', 'rgb(149, 40, 38)');
     state.orders[0].positions[0].operations[0].completed_quantity = 2;
     await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
-    await color(page, 'SYN-ORANGE', 'warning', 'rgb(255, 242, 229)', 'rgb(133, 64, 13)');
+    await color(page, 'SYN-ORANGE', 'warning', 'rgb(255, 235, 210)', 'rgb(168, 74, 7)');
     state.orders[0].status = 'DONE';
     state.orders[0].positions[0].operations[0].status = 'DONE';
     state.orders[0].positions[0].operations[0].completed_quantity = 4;
