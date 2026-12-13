@@ -5,6 +5,7 @@ import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { workshopCodeLabel } from '../utils/workshopCoordination';
 import WorkshopSignalBadges from './WorkshopSignalBadges';
 import WorkshopOperatorPositionSheet from './WorkshopOperatorPositionSheet';
+import WorkshopEnrichedOperatorSheet from './WorkshopEnrichedOperatorSheet';
 
 export const workshopStatusLabel = status => ({
     DRAFT: 'À valider au bureau', TO_ASSIGN: 'À répartir', ASSIGNED: 'Affectée',
@@ -45,6 +46,11 @@ export default function WorkshopPositionCard({ position, order, day, children, r
     const dialog = useRef(null);
     const titleId = useId();
     const [zoom, setZoom] = useState(1);
+    const [sheetOpen, setSheetOpen] = useState(false);
+    function openPositionSheet() {
+        dialog.current?.showModal();
+        setSheetOpen(true);
+    }
     const [visual, setVisual] = useState({ source: null, url: null, failed: false });
     const [retry, setRetry] = useState(0);
     const source = position.visual_url;
@@ -81,10 +87,10 @@ export default function WorkshopPositionCard({ position, order, day, children, r
                         <span role={source && !current.failed ? 'status' : undefined}>{fallback}</span>
                         {current.failed && <button type="button" className="block w-full underline" onClick={() => setRetry(value => value + 1)}>Réessayer le visuel</button>}
                         {visualOnly && <button type="button" className="operator-position-spec-trigger" aria-haspopup="dialog"
-                            onClick={() => dialog.current?.showModal()}>Voir les caractéristiques</button>}
+                            onClick={openPositionSheet}>Voir les caractéristiques</button>}
                     </div> : visualOnly ?
                         <button type="button" className="operator-position-plan-trigger" aria-haspopup="dialog" aria-label="Voir le croquis et les caractéristiques"
-                            onClick={() => dialog.current?.showModal()}>
+                            onClick={openPositionSheet}>
                             <img src={current.url} alt={`Plan de la position ${position.reference || position.id}`} onError={() => setVisual(v => ({ ...v, failed: true }))} />
                             <span>Voir le croquis et les caractéristiques</span>
                         </button> :
@@ -125,7 +131,10 @@ export default function WorkshopPositionCard({ position, order, day, children, r
                 </div></OperationDisclosure>)}
             </div>}
             {children}
-            {visualOnly ? <WorkshopOperatorPositionSheet key={source} dialogRef={dialog} position={position} visualUrl={imageAvailable ? current.url : null} visualStatus={fallback} loadVisual={loadWorkshopVisual} /> : <dialog ref={dialog} aria-labelledby={titleId} className="h-[90vh] w-[95vw] max-w-none rounded-2xl p-4 backdrop:bg-slate-950/60">
+            {visualOnly ? (position.operator_sheet ?
+                <WorkshopEnrichedOperatorSheet dialogRef={dialog} position={position} open={sheetOpen}
+                    close={() => setSheetOpen(false)} loadVisual={loadWorkshopVisual} titleId={titleId} /> :
+                <WorkshopOperatorPositionSheet key={source} dialogRef={dialog} position={position} visualUrl={imageAvailable ? current.url : null} visualStatus={fallback} loadVisual={loadWorkshopVisual} />) : <dialog ref={dialog} aria-labelledby={titleId} className="h-[90vh] w-[95vw] max-w-none rounded-2xl p-4 backdrop:bg-slate-950/60">
                 <div className="flex flex-wrap items-center justify-between gap-3"><h3 id={titleId} className="font-bold">Schéma {position.reference || position.id}</h3><div className="flex items-center gap-3"><label className="text-sm">Zoom <select aria-label="Zoom" className="rounded border p-2" value={zoom} onChange={event => setZoom(Number(event.target.value))}><option value={1}>100 %</option><option value={1.5}>150 %</option><option value={2}>200 %</option><option value={3}>300 %</option></select></label><button type="button" className="rounded-lg border px-4 py-2" onClick={() => dialog.current.close()}>Fermer le schéma</button></div></div>
                 <div className="mt-4 h-[calc(100%_-_5rem)] overflow-auto rounded-lg bg-slate-100 p-3" tabIndex={0} aria-label="Zone du schéma défilable">{current.url && <img src={current.url} alt={`Schéma agrandi de la position ${position.reference || position.id}`} style={{ width: `${zoom * 100}%`, maxWidth: 'none' }} />}</div>
             </dialog>}

@@ -1,0 +1,169 @@
+"""Approved, position-specific technical data and crops from the private quote."""
+import re
+from math import ceil, floor
+from typing import Annotated, Literal
+
+import fitz
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+
+from . import workshop_execution as workshop
+from .workshop_pdf_import import resolve_preview
+
+SheetPart = Literal["front", "vertical", "horizontal"]
+Disclosure = re.compile(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\b(?:iban|rib|ttc)\b|€", re.I)
+AnnexReference = re.compile(r"^[ \t]*Pos[ \t]*\.[ \t]*(.+?)[ \t]*,?[ \t]*Quantit[ée][ \t]*:", re.I | re.M)
+
+
+class SheetModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+
+
+class Region(SheetModel):
+    x0: float = Field(ge=0)
+    y0: float = Field(ge=0)
+    x1: float = Field(gt=0)
+    y1: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def dimensions(self):
+        if self.x1 - self.x0 < 12 or self.y1 - self.y0 < 12:
+            raise ValueError("Le recadrage doit mesurer au moins 12 points par côté.")
+        return self
+
+
+class Views(SheetModel):
+    front: Region
+    vertical: Region
+    horizontal: Region
+
+
+Text = Annotated[str, Field(max_length=180)]
+HardwareLine = Annotated[str, Field(min_length=1, max_length=120)]
+
+
+class Specs(SheetModel):
+    variant: Text = ""
+    opening: Text = ""
+    finish: Text = ""
+    handle: Text = ""
+    other_dimensions: Text = ""
+    glazing: Text = ""
+    glazing_detail: Text = ""
+    panel: Text = ""
+    panel_detail: Text = ""
+    performance: Text = ""
+    hardware: list[HardwareLine] = Field(default_factory=list, max_length=8)
+
+
+class SheetDraft(SheetModel):
+    page: StrictInt = Field(ge=1)
+    views: Views
+
+
+class Sheet(SheetDraft):
+    specs: Specs
+
+
+class SheetPublication(SheetModel):
+    expected_revision: StrictInt = Field(ge=1)
+    confirmed_safe: StrictBool = False
+    sheet: Sheet | None
+
+
+def normalize_reference(value):
+    return " ".join(value.casefold().split())
+
+
+def checked_position(batch, position_id):
+    position = next((p for p in batch.positions if p.id == position_id), None)
+    if not position or batch.status in ("DRAFT", "CANCELLED") or not batch.source_id:
+        workshop.fail("Fiche enrichie indisponible pour cette position.", 404)
+    return position
+
+
+def safe_content(text, batch):
+    reference = (batch.reference or "").strip().casefold()
+    return not (workshop.contains_client_identity(text, batch) or Disclosure.search(text)
+                or reference and reference in text.casefold())
+
+
+def open_source(position):
+    return fitz.open(resolve_preview(position.workshop_batch.source_id)["source_path"])
+
+
+def checked_page(doc, position, draft):
+    if not 1 <= draft["page"] <= len(doc):
+        workshop.fail("La page est hors du PDF source.", 422)
+    page = doc[draft["page"] - 1]
+    matches = {normalize_reference(ref.rstrip(" ,")) for ref in AnnexReference.findall(page.get_text())}
+    if matches != {normalize_reference(position.position_reference)}:
+        workshop.fail("L’annexe doit porter exactement le repère de cette position.", 422)
+    return page
+
+
+def checked_region(page, batch, region):
+    rect = fitz.Rect(region["x0"], region["y0"], region["x1"], region["y1"])
+    if not page.rect.contains(rect):
+        workshop.fail("Le recadrage dépasse la page du plan.", 422)
+    if not safe_content(page.get_text(clip=rect), batch):
+        workshop.fail("Retirez les données client ou commerciales du recadrage.", 422)
+    return rect
+
+
+def render_crop(position, draft, part):
+    with open_source(position) as doc:
+        page = checked_page(doc, position, draft)
+        rect = checked_region(page, position.workshop_batch, draft["views"][part])
+        scale = min(3.2, 2200 / max(rect.width, rect.height))
+        inside = fitz.Rect(ceil(rect.x0 * scale) / scale, ceil(rect.y0 * scale) / scale,
+                           floor(rect.x1 * scale) / scale, floor(rect.y1 * scale) / scale)
+        return page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=inside, alpha=False, annots=False).tobytes("png")
+
+
+def preview(db, batch_id, position_id, draft, part, current_user):
+    user = workshop.actor(db, current_user)
+    workshop.require(db, user, "SALES_EDIT")
+    position = checked_position(workshop.batch_by_id(db, batch_id), position_id)
+    return render_crop(position, draft, part)
+
+
+def publish(db, batch_id, position_id, payload, current_user):
+    user = workshop.actor(db, current_user)
+    workshop.require(db, user, "SALES_EDIT")
+    batch = workshop.batch_by_id(db, batch_id, lock=True)
+    position = checked_position(batch, position_id)
+    envelope = dict(batch.bureau_review or {})
+    review = dict(envelope.get("review") or {})
+    rows = {row["reference"]: dict(row) for row in review.get("positions", [])}
+    row = rows.setdefault(position.position_reference, {"reference": position.position_reference, "checks": {}})
+    previous = row.get("operator_sheet")
+    sheet = payload["sheet"]
+    if batch.revision != payload["expected_revision"]:
+        workshop.fail("Révision obsolète, rechargez le dossier")
+    if previous == sheet:
+        return workshop.serialize_workshop_order(db, batch)
+    if sheet is not None:
+        if not payload["confirmed_safe"] or row.get("checks", {}).get("atelier_text") is not True:
+            workshop.fail("Validez les libellés atelier et confirmez la confidentialité des trois vues.", 422)
+        if not any(sheet["specs"].values()):
+            workshop.fail("Renseignez les caractéristiques techniques de la position.", 422)
+        texts = [value for key, value in sheet["specs"].items() if key != "hardware"] + sheet["specs"]["hardware"]
+        if any(not safe_content(text, batch) for text in texts):
+            workshop.fail("Retirez les informations client ou commerciales des caractéristiques.", 422)
+        with open_source(position) as doc:
+            page = checked_page(doc, position, sheet)
+            for region in sheet["views"].values():
+                checked_region(page, batch, region)
+        row["operator_sheet"] = sheet
+    else:
+        row.pop("operator_sheet", None)
+    workshop.touch(db, batch, payload["expected_revision"], username=user.username)
+    review["positions"] = list(rows.values())
+    batch.bureau_review = {**envelope, "review": review}
+    first_task = next(iter(workshop.operations(db, position_id)), None)
+    if first_task:
+        db.add(workshop.m.WorkshopEvent(request_id="operator-sheet-" + workshop.uuid4().hex,
+            task_id=first_task.id, user_id=user.id, action="operator-sheet-review", payload_hash=workshop.digest(payload),
+            response={"before": previous, "after": sheet, "batch_id": batch.id}))
+    db.flush()
+    return workshop.serialize_workshop_order(db, batch)

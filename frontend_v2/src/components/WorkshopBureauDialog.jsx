@@ -4,6 +4,7 @@ import WorkshopBureauChecklist, { emptyBureauReview } from './WorkshopBureauChec
 import WorkshopPrivateDocument from './WorkshopPrivateDocument';
 import { WorkshopTechnicalDocumentsOffice } from './WorkshopTechnicalDocuments';
 import WorkshopExceptionReview from './WorkshopExceptionReview';
+import WorkshopBureauPositionSheet from './WorkshopBureauPositionSheet';
 
 const margins = { left: 'Gauche', top: 'Haut', right: 'Droite', bottom: 'Bas' };
 const fullImage = { left: 0, top: 0, right: 0, bottom: 0 };
@@ -60,6 +61,7 @@ function WorkshopManualBureauDialog({ order, onClose, onSaved }) {
     const [specs, setSpecs] = useState(order.positions.map(p => ({ id: p.id, quantity: p.quantity, width: p.width, height: p.height, color: p.color, system_type: p.system_type, notes: p.notes })));
     const [review, setReview] = useState(order.bureau_review?.review || emptyBureauReview(order.positions));
     const [detailEditors, setDetailEditors] = useState({});
+    const [sheetEditors, setSheetEditors] = useState({});
     const [retracted, setRetracted] = useState({});
     const [dirty, setDirty] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -128,6 +130,18 @@ function WorkshopManualBureauDialog({ order, onClose, onSaved }) {
                             {detailEditors[p.reference] && <AtelierVisualReview position={p} detail
                                 approved={reviewFor(review.positions, p.reference)?.atelier_detail_crop}
                                 onChange={crop => setCrop(p.reference, crop, 'atelier_detail_crop')} />}
+                        </div>}
+                    {transmitted && current.status !== 'CANCELLED' && current.source_id &&
+                        reviewFor(currentRows, p.reference)?.checks?.atelier_text && <div className="col-span-2">
+                            <button type="button" className="rounded border px-3 py-2"
+                                aria-expanded={Boolean(sheetEditors[p.reference])}
+                                onClick={() => setSheetEditors(old => ({ ...old, [p.reference]: !old[p.reference] }))}>
+                                {sheetEditors[p.reference] ? 'Masquer la fiche opérateur enrichie' : 'Préparer la fiche opérateur enrichie'}
+                            </button>
+                            {sheetEditors[p.reference] && <WorkshopBureauPositionSheet order={current} position={p} onSaved={async data => {
+                                setCurrent(data);
+                                await onSaved();
+                            }} />}
                         </div>}
                     {transmitted && reviewFor(currentRows, p.reference)?.atelier_auto_crop && <div className="col-span-2">
                         <button type="button" className="rounded border px-3 py-2" aria-pressed={Boolean(retracted[p.reference])} onClick={() => {

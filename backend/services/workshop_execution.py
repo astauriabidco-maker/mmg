@@ -312,6 +312,16 @@ def position_instructions(position):
     return (source.get("instructions") or {}).get(position.position_reference)
 
 
+def approved_operator_sheet(position):
+    batch = position.workshop_batch
+    if batch.status in ("DRAFT", "CANCELLED") or not batch.source_id:
+        return None
+    row = bureau_position_review(batch, position.position_reference)
+    if row.get("checks", {}).get("atelier_text") is not True:
+        return None
+    return row.get("operator_sheet")
+
+
 def atelier_position(position):
     batch = position.workshop_batch
     row = bureau_position_review(batch, position.position_reference)
@@ -326,7 +336,16 @@ def atelier_position(position):
     if detail_selection:
         revision = digest(detail_selection[2])[:12]
         details_visual_url = f"/v2/workshop/positions/{position.id}/visual?detail=true&v={revision}"
+    sheet = approved_operator_sheet(position)
+    operator_sheet = None
+    if sheet:
+        revision = digest(sheet)[:12]
+        operator_sheet = {"specs": sheet["specs"], "views": {
+            part: f"/v2/workshop/positions/{position.id}/visual?part={part}&v={revision}"
+            for part in sheet["views"]
+        }}
     return {
+        **({"operator_sheet": operator_sheet} if operator_sheet else {}),
         "reference": (position.position_reference if labels_checked and not contains_client_identity(position.position_reference, batch) else None) or f"POS-{position.id}",
         "system_type": position.system_type if labels_checked else None,
         "color": position.color if labels_checked else None,

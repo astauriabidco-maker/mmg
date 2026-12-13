@@ -19,6 +19,7 @@ from .. import models
 from ..services import workshop_goals as goals
 from ..services import workshop_execution as service
 from ..services import workshop_technical_documents as documents
+from ..services import workshop_operator_sheets as operator_sheets
 from ..services.workshop_materials import WorkshopMaterial
 
 router = APIRouter(prefix="/v2/workshop", tags=["workshop"])
@@ -224,7 +225,7 @@ def tasks(mine: bool = True, db: Session = Depends(get_db), current_user: dict =
 
 
 @router.get("/positions/{position_id}/visual")
-def atelier_visual(position_id: int, detail: bool = False, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def atelier_visual(position_id: int, detail: bool = False, part: operator_sheets.SheetPart | None = None, db: Session = Depends(get_db), current_user: dict = Depends(view)):
     user = service.actor(db, current_user)
     position = db.get(models.Order, position_id)
     if position is None or position.workshop_batch is None:
@@ -233,17 +234,38 @@ def atelier_visual(position_id: int, detail: bool = False, db: Session = Depends
         stations = service.station_codes(user)
         if not any(task.station in stations and service.own_task(user, task) for task in service.operations(db, position_id)):
             raise HTTPException(403, "Visuel réservé à votre affectation.")
+    from .v2_workshop_imports import VISUAL_HEADERS, source_visual_path
+    if part is not None:
+        sheet = service.approved_operator_sheet(position)
+        if sheet is None:
+            raise HTTPException(404, "Aucune fiche enrichie approuvée pour l’atelier.")
+        content = operator_sheets.render_crop(position, sheet, part)
+        return Response(content, media_type="image/png", headers=VISUAL_HEADERS)
     selection = service.atelier_visual_selection(position, detail=detail)
     if selection is None:
         raise HTTPException(404, "Aucun visuel approuvé pour l’atelier.")
     source_id, index, margins = selection
-    from .v2_workshop_imports import VISUAL_HEADERS, source_visual_path
     from ..services.workshop_pdf_import import render_atelier_crop, render_technical_crop, resolve_preview
     if "rect" in margins:
         content = render_technical_crop(resolve_preview(source_id)["source_path"], margins)
     else:
         content = render_atelier_crop(source_visual_path(source_id, index), AtelierCrop.model_validate(margins).model_dump())
     return Response(content, media_type="image/png", headers=VISUAL_HEADERS)
+
+
+@router.post("/orders/{order_id}/positions/{position_id}/operator-sheet/preview/{part}")
+def preview_operator_sheet(order_id: int, position_id: int, part: operator_sheets.SheetPart,
+                           draft: operator_sheets.SheetDraft, db: Session = Depends(get_db),
+                           current_user: dict = Depends(view)):
+    from .v2_workshop_imports import VISUAL_HEADERS
+    content = operator_sheets.preview(db, order_id, position_id, draft.model_dump(), part, current_user)
+    return Response(content, media_type="image/png", headers=VISUAL_HEADERS)
+
+
+@router.patch("/orders/{order_id}/positions/{position_id}/operator-sheet")
+async def publish_operator_sheet(order_id: int, position_id: int, payload: operator_sheets.SheetPublication,
+                                 db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: operator_sheets.publish(db, order_id, position_id, payload.model_dump(), current_user))
 
 
 class TechnicalSourcePage(Request):
