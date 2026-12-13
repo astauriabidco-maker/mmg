@@ -193,3 +193,13 @@ html[data-mmg-theme] #root .operator-reference .operator-three-actions button{mi
 html[data-mmg-theme] #root .operator-reference .operator-task-choice :is(.mmg-workshop-badges,.mmg-workshop-badge){display:inline-flex}
 .operator-reference .operator-task-choice.border-red-400 .mmg-workshop-badge[data-workshop-signal-tone="critical"],
 .operator-reference .operator-task-choice.border-orange-400 .mmg-workshop-badge[data-workshop-signal-tone="warning"]{outline:1px solid currentColor}
+
+html[data-mmg-theme] #root .operator-reference .operator-timer-review-trigger {
+    min-height: 44px;
+    margin-top: 6px;
+    padding: 5px 10px;
+    border-color: var(--mmg-warning-line);
+    background: var(--mmg-warning-bg);
+    color: var(--mmg-warning-ink);
+    font-size: 13px;
+}

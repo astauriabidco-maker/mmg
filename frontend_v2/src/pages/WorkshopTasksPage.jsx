@@ -96,6 +96,7 @@ function WorkshopProductionTasksPage() {
     const actionDrawer = useRef(null);
     const documentsDrawer = useRef(null);
     const detailsDrawer = useRef(null);
+    const timerReviewDrawer = useRef(null);
     const [drawerView, setDrawerView] = useState('tasks');
     const [referenceSearch, setReferenceSearch] = useState('');
 
@@ -162,6 +163,7 @@ function WorkshopProductionTasksPage() {
     }, [user?.username, canView, refetch]);
 
     const tasks = tasksQuery.data?.tasks || [];
+    const overdueTimerTasks = tasks.filter(task => task.timer_monitors?.some(timer => Date.parse(timer.due_at) <= now));
     const day = workshopDay(now);
     const signalsFor = task => operationSignals(task, task, day);
     const canStartTask = task => operationCanStart(task) && !task.participant_usernames?.includes(user?.username);
@@ -305,6 +307,12 @@ function WorkshopProductionTasksPage() {
     useEffect(() => { if (lotBusy) { setDrawerView('lots'); if (!taskDrawer.current?.open) taskDrawer.current?.showModal(); } }, [lotBusy]);
 
     if (!canView) return <main className="p-6"><h1>Mes tâches opérateur</h1><p>Accès non autorisé.</p><Button variant="secondary" onClick={logout}>Déconnexion</Button></main>;
+    const timerReviewButton = overdueTimerTasks.length > 0 && (
+        <Button variant="secondary" className="operator-timer-review-trigger" aria-haspopup="dialog" onClick={() => timerReviewDrawer.current?.showModal()}>
+            <AlertTriangle size={16} aria-hidden="true" />
+            Vérifier le chrono
+        </Button>
+    );
     return (
         <main className={`mmg-operator-simple operator-workstation operator-reference ${user?.kiosk ? 'mmg-operator-kiosk' : ''}`}>
             <header className="operator-page-header" aria-hidden={Boolean(dialog)}>
@@ -323,7 +331,6 @@ function WorkshopProductionTasksPage() {
 <div className="operator-global-warnings">            {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
             {failure && !dialog && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}
             {notice && <Alert tone="success" description={notice} />}
-            <section aria-label="Vigilance chronomètres">{tasks.filter(task => task.timer_monitors?.length).map(task => <div key={task.id}><WorkshopTimerAlerts task={task} /></div>)}</section>
             {tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
                 <h2 className="font-bold">Cycles machine en cours</h2>
                 <p className="text-sm mb-2">Ces cycles continuent pendant votre travail sur une autre commande.</p>
@@ -353,8 +360,16 @@ function WorkshopProductionTasksPage() {
                     </div>)}
                 </section></dialog>
 
+            <dialog ref={timerReviewDrawer} aria-labelledby="operator-timer-review-title">
+                <div className="operator-dialog-heading">
+                    <h2 id="operator-timer-review-title">Chronomètres à vérifier</h2>
+                    <Button variant="secondary" onClick={() => timerReviewDrawer.current?.close()}>Fermer</Button>
+                </div>
+                {overdueTimerTasks.length === 0 && <p>Aucun chronomètre à vérifier.</p>}
+                {overdueTimerTasks.map(task => <WorkshopTimerAlerts key={task.id} task={task} />)}
+            </dialog>
 <section aria-label="Opération sélectionnée" className="operator-reference-workspace">
-{!selected ? <div className="operator-empty"><h2>Votre poste est prêt</h2><p>Sélectionnez une fiche pour consulter le plan et commencer.</p><Button onClick={()=>taskDrawer.current?.showModal()}>Choisir une tâche</Button></div> : <>
+{!selected ? <div className="operator-empty"><h2>Votre poste est prêt</h2><p>Sélectionnez une fiche pour consulter le plan et commencer.</p><Button onClick={()=>taskDrawer.current?.showModal()}>Choisir une tâche</Button>{timerReviewButton}</div> : <>
 <section aria-label="Fiche technique de la position" className="operator-technical-panel">
 <header className="operator-technical-head"><div><p><strong>{stationLabel(selected)}</strong> · Commande {selected.order_reference}</p><h2><small>Position</small> {selected.position_reference}</h2></div><div className="operator-status"><WorkshopSignalBadges signals={signalsFor(selected)}/></div></header>
 <div className="operator-plan"><WorkshopPositionCard key={selected.id} position={{...selected,reference:selected.position_reference,id:selected.position_id}} showOperations={false} prominent visualOnly /></div>
@@ -384,7 +399,7 @@ function WorkshopProductionTasksPage() {
 <Button className="operator-scrap-action" disabled={disabled || !ownActive || available(selected)<=0 || !can('planning:stop')} onClick={()=>{setDialog('complete');setQuantity('0');setScrapQuantity('');setScrapReason('');}}><Ban aria-hidden="true"/>Déclarer un rebut</Button>
 <Button className="operator-documents-action" onClick={()=>documentsDrawer.current?.showModal()}><FileText aria-hidden="true"/>Documents</Button>
 <Button className="operator-issue-action" disabled={disabled || !ownActive || !can('planning:report_issue')} onClick={()=>{setDialog('issue');setReason('');}}><AlertTriangle aria-hidden="true"/>Signaler un blocage</Button>
-</div><div className="operator-context-actions">{primary?.action !== 'start' && !blocked && !terminal && !ownActive && !ownMachine && !ownOtherActive && <Button disabled={disabled || running(selected) || assignedParticipant || ownOtherActive || available(selected)<=0 || !can('planning:start')} onClick={()=>submit('start')}>{selected.status==='PAUSED'?'Reprendre':'Démarrer'}</Button>}{assignedParticipant && ownParticipation && <Button disabled={disabled || !can('planning:pause')} onClick={()=>{setDialog('leave');setReason('');}}>Quitter la tâche</Button>}</div><section className="operator-time-followup" aria-label="Temps de l’opération"><h3>Temps et suivi</h3><div className="operator-time-summary"><div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number(selected.active_seconds||0)+elapsed)}</p><small>{ownActive?'Temps cumulé · en cours':'Temps cumulé'}{!online||tasksQuery.isError?' · estimation hors synchronisation':''}</small></div><div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds||0)+machineElapsed)}</p><small>Temps autonome</small></div><div><h3>Estimation du poste</h3><p>{selected.estimated_minutes==null?'Non renseignée':`${selected.estimated_minutes} min`}</p><small>{selected.lot_times?.length?'Temps commun dans Mes fiches':'Pièces bonnes uniquement'}</small></div></div></section><div className="operator-goals-slot"><WorkshopProductionGoals operatorSummary /></div>
+</div><div className="operator-context-actions">{primary?.action !== 'start' && !blocked && !terminal && !ownActive && !ownMachine && !ownOtherActive && <Button disabled={disabled || running(selected) || assignedParticipant || ownOtherActive || available(selected)<=0 || !can('planning:start')} onClick={()=>submit('start')}>{selected.status==='PAUSED'?'Reprendre':'Démarrer'}</Button>}{assignedParticipant && ownParticipation && <Button disabled={disabled || !can('planning:pause')} onClick={()=>{setDialog('leave');setReason('');}}>Quitter la tâche</Button>}</div><section className="operator-time-followup" aria-label="Temps de l’opération"><h3>Temps et suivi</h3><div className="operator-time-summary"><div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number(selected.active_seconds||0)+elapsed)}</p><small>{ownActive?'Temps cumulé · en cours':'Temps cumulé'}{!online||tasksQuery.isError?' · estimation hors synchronisation':''}</small></div><div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds||0)+machineElapsed)}</p><small>Temps autonome</small></div><div><h3>Estimation du poste</h3><p>{selected.estimated_minutes==null?'Non renseignée':`${selected.estimated_minutes} min`}</p><small>{selected.lot_times?.length?'Temps commun dans Mes fiches':'Pièces bonnes uniquement'}</small></div></div>{timerReviewButton}</section><div className="operator-goals-slot"><WorkshopProductionGoals operatorSummary /></div>
 </section>                        <dialog ref={actionDrawer} className="operator-action-dialog" aria-label="Action de production" onCancel={event => { if (pending || attempt.current) event.preventDefault(); else setDialog(null); }}>{dialog && <form ref={formRef} className="operator-action-form mt-5 border rounded-xl p-4" onSubmit={event => { event.preventDefault(); submit(dialog); }}>
                             {failure && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}<div className="operator-action-dialog-header"><h2>{dialog === 'complete' ? 'Déclarer la production' : dialog === 'machine-start' ? 'Cycle machine' : dialog === 'pause' ? 'Mettre en pause' : dialog === 'leave' ? 'Quitter la tâche' : 'Signaler un blocage'}</h2>{user?.kiosk && <Button variant="secondary" type="button" disabled={pending || Boolean(attempt.current)} onClick={returnToKiosk}>Terminé sur cet écran</Button>}</div>{bureauChanged && <Alert tone="warning" announcement="assertive"><p className="font-bold">Consignes modifiées pendant votre consultation. Vérifiez la priorité et la date avant de poursuivre.</p><Button variant="quiet" className="min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</Button></Alert>}{dialog === 'machine-start' ? <FormField controlId="workshop-machine-name" label="Identifiant de la machine" description="Utilisez toujours le même identifiant physique, par exemple SOUDEUSE-01. Votre chronomètre opérateur s’arrêtera ; seul le temps machine continuera."><Input className="min-h-14" required maxLength={120} value={machineName} disabled={pending || Boolean(attempt.current)} onChange={event => setMachineName(event.target.value)} /></FormField> : dialog === 'complete' ? <fieldset className="space-y-4" aria-label="Déclaration de production">
                                 <legend className="text-xl font-bold">Pièces bonnes, rebuts et reste à produire</legend><p>{selected.order_reference} · Position {selected.position_reference} · {stationLabel(selected)}</p><p>Déjà réalisé : {summary.good} / {selected.quantity} · Disponible maintenant : {available(selected)}</p>

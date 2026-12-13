@@ -116,14 +116,25 @@ for(const size of [{width:1920,height:1080},{width:2560,height:1440},{width:768,
  const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=500;c.height=500;const x=c.getContext('2d');x.fillStyle='#fffefb';x.fillRect(0,0,500,500);x.strokeStyle='#285d50';x.lineWidth=6;x.strokeRect(80,40,340,400);x.strokeRect(100,60,140,360);x.strokeRect(260,60,140,360);x.fillStyle='#285d50';x.font='16px sans-serif';x.fillText('Croquis entièrement fictif',150,480);return c.toDataURL('image/png').split(',')[1]});
  await page.route('**/api/v2/workshop/positions/20/visual',route=>route.fulfill({contentType:'image/png',body:Buffer.from(png,'base64')}));
  await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{id:701,label:'Portes fictives',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:'2026-01-01',ends_on:'2099-12-31',completed_quantity:10+good,target_quantity:20,percent:(10+good)*5,remaining_quantity:10-good,state:'active',archived:false}].concat(size.width>=1920?[{id:702,label:'Ensembles fictifs',operator_name:'operator-a',station:'PVC_DEBIT',starts_on:'2026-01-01',ends_on:'2099-12-31',completed_quantity:6,target_quantity:10,percent:60,remaining_quantity:4,state:'active',archived:false}]:[]))}));
- await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await enter(page);await expect(page.locator('main.mmg-operator-kiosk')).toBeVisible();if(mode==='blocked'){await page.getByRole('button',{name:'Mes fiches (2)',exact:true}).click();await page.locator('.operator-task-views button').filter({hasText:'En attente'}).click();await page.getByLabel(/^KIOSK-TEST \/ POSITION-A Débit PVC/).click();await expect(page.getByText('Chronomètre à vérifier',{exact:false})).toBeVisible();}const detail=page.getByRole('region',{name:'Opération sélectionnée'}),summary=detail.getByRole('region',{name:'Bilan de production'});
+ await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await enter(page);await expect(page.locator('main.mmg-operator-kiosk')).toBeVisible();if(mode==='blocked'){await page.getByRole('button',{name:'Mes fiches (2)',exact:true}).click();await page.locator('.operator-task-views button').filter({hasText:'En attente'}).click();await page.getByLabel(/^KIOSK-TEST \/ POSITION-A Débit PVC/).click();}const detail=page.getByRole('region',{name:'Opération sélectionnée'}),summary=detail.getByRole('region',{name:'Bilan de production'});
  await expect(detail.getByRole('img',{name:'Plan de la position POSITION-A',exact:true})).toBeVisible();await expect(summary.locator('.operator-good strong')).toHaveText(String(good));await expect(summary.locator('.operator-scrap strong')).toHaveText(mode==='blocked'?'1':'0');
  const mainButton=detail.getByRole('button',{name:mode==='blocked'?'En attente du contrôle du chef':mode==='running'?'Déclarer une quantité terminée':'Démarrer',exact:true});await expect(mainButton).toBeVisible();
  if(mode==='blocked'){
   await expect(detail.locator('.operator-block-state')).toHaveCSS('background-color','rgb(252, 235, 234)');
-  await expect(page.getByRole('region',{name:'Vigilance chronomètres'}).getByRole('alert')).toHaveCSS('background-color','rgb(255, 242, 229)');
+  await expect(page.locator('.operator-global-warnings').getByRole('alert')).toHaveCount(0);
+  const review = detail.getByRole('region',{name:'Temps de l’opération'}).getByRole('button',{name:'Vérifier le chrono',exact:true});
+  await expect(review).toBeVisible();
+  await review.click();
+  const reviewDialog = page.getByRole('dialog',{name:'Chronomètres à vérifier',exact:true});
+  await expect(reviewDialog.getByRole('alert')).toContainText('ACTIVE-SYNTHETIC / 0000000003');
+  await expect(reviewDialog.getByRole('alert')).toContainText('120 min');
+  await reviewDialog.getByRole('button',{name:'Fermer',exact:true}).click();
+  await expect(review).toBeFocused();
  }
- else await expect(mainButton).toHaveCSS('background-color','rgb(6, 107, 159)');
+ else {
+  await expect(page.getByRole('button',{name:'Vérifier le chrono',exact:true})).toHaveCount(0);
+  await expect(mainButton).toHaveCSS('background-color','rgb(6, 107, 159)');
+ }
  const badge = detail.locator('.operator-status [data-workshop-signal="' + ({ready:'ready',running:'running',blocked:'blocked'}[mode]) + '"]');
  await expect(badge).toHaveCSS('background-color', {ready:'rgb(6, 107, 159)',running:'rgb(99, 59, 145)',blocked:'rgb(149, 40, 38)'}[mode]);
  await expect(badge.locator('svg')).toHaveAttribute('aria-hidden','true');
