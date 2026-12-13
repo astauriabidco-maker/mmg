@@ -79,6 +79,17 @@ export const workshopMaterials = [
     { code: 'VOLET_ROULANT', label: 'Volet roulant' },
 ];
 
+export function workshopForStations(stations = [], catalog = []) {
+    const workshops = [...workshopMaterials.map(({code}) => code), 'AUTRES'];
+    const materials = stations.map(station => {
+        const code = typeof station === 'string' ? station : station?.code;
+        const material = station?.material ?? catalog.find(entry => entry.code === code)?.material;
+        return material || workshops.find(workshop => code?.startsWith(workshop + '_'));
+    });
+    const [material] = materials;
+    return workshops.includes(material) && materials.every(value => value === material) ? material : null;
+}
+
 export const workshopCodeLabel = code => code?.replaceAll('_', ' ');
 
 export function positionsForWorkshop(order,material='ALL') {

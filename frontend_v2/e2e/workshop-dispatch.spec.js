@@ -18,19 +18,19 @@ const makeOrders = () => [{
 
 async function mockWorkshop(page, options = {}) {
     const state = { orders: makeOrders(), writes: [], reads: 0, previews: [], visualHeaders: null, visualRequests: [], failOrders: false, conflict: false, listModes: [], resourceReads: 0, ...options };
-    await page.addInitScript(({ permissions, roles }) => {
+    await page.addInitScript(({ permissions, roles, stations }) => {
         localStorage.setItem('token', 'synthetic-workshop-token');
         localStorage.setItem('username', 'chef-synthetique');
         localStorage.setItem('role', roles[0]);
         localStorage.setItem('roles', JSON.stringify(roles));
-        localStorage.setItem('stations', '[]');
+        localStorage.setItem('stations', JSON.stringify(stations));
         localStorage.setItem('permissions', JSON.stringify(permissions));
         window.__workshopBlobs = { created: [], revoked: [] };
         const create = URL.createObjectURL.bind(URL);
         const revoke = URL.revokeObjectURL.bind(URL);
         URL.createObjectURL = blob => { const value = create(blob); window.__workshopBlobs.created.push(value); return value; };
         URL.revokeObjectURL = value => { window.__workshopBlobs.revoked.push(value); revoke(value); };
-    }, { permissions: options.permissions || permissions, roles: options.roles || ['WORKSHOP_LEAD'] });
+    }, { permissions: options.permissions || permissions, roles: options.roles || ['WORKSHOP_LEAD'], stations: options.stations || [] });
     // Mock both same-origin /api and configured API origins. No backend calls escape.
     await page.route('**/*', async route => {
         const request = route.request();
@@ -197,7 +197,7 @@ async function mockWorkshop(page, options = {}) {
         if(page.viewportSize().width<=1180)await page.locator('.mmg-chief-mobile-options>summary').click();
         await page.getByRole('button',{name:'Vue détaillée',exact:true}).click();
     }
-    const title = office ? 'Préparation bureau' : options.coordination ? 'Mon atelier' : 'Répartition des commandes';
+    const title = options.heading || (office ? 'Préparation bureau' : options.coordination ? 'Mon atelier' : 'Répartition des commandes');
     await expect(page.getByRole('region', { name: title, exact: true }).getByRole('heading', { name: title, level: 2, exact: true })).toBeVisible();
     if(!office&&!options.coordination&&!options.compactDetail)await expandDetail(page);
     return state;
@@ -1241,4 +1241,77 @@ test('pilote VOLET ROULANT : le Bureau peut confirmer le matériau dans le PDF',
     await expect(material).toHaveValue('VOLET_ROULANT');
     await dialog.getByRole('button', { name: 'Enregistrer le brouillon', exact: true }).click();
     await expect.poll(() => confirmed?.positions[0]?.material).toBe('VOLET_ROULANT');
+});
+
+for (const viewport of [{width:2560,height:1440}, {width:1024,height:768}]) {
+    test(`chef ALU dédié : dossier, affectation simple et lot à ${viewport.width}`, async ({page}, info) => {
+        await page.setViewportSize(viewport);
+        const orders = makeOrders();
+        const original = orders[0].positions[0];
+        const positions = [0, 1, 2].map(n => ({
+            ...structuredClone(original),
+            id:911+n, reference:'ALU-' + n,
+            operations:[{...structuredClone(original.operations[0]),id:921+n}],
+        }));
+        orders[0].positions = [...positions, {...structuredClone(original), id:950, reference:'PVC-MIXTE', material:'PVC',
+            operations:[{...structuredClone(original.operations[0]),id:951}]}];
+        orders.push({...structuredClone(orders[0]), id:960, reference:'PVC-SEUL', positions:[orders[0].positions.at(-1)]});
+        const state = await mockWorkshop(page, {coordination:true, orders, permissions:chiefPermissions, stations:['CUT'], heading:'Mon atelier · ALU'});
+        await expect(page.getByRole('group',{name:'Travail à traiter'}).getByRole('button',{name:/À répartir/})).toHaveAttribute('aria-pressed','true');
+        await expect(page.getByRole('article',{name:'Dossier reçu PVC-SEUL'})).toHaveCount(0);
+        await expect(page.getByRole('group',{name:'Atelier de destination'})).toHaveCount(0);
+        await page.screenshot({path:info.outputPath('chef-alu-dossiers.png')});
+        await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:'Organiser cette commande'}).click();
+        const detail = page.getByRole('region',{name:'Dossier à organiser'});
+        await expect(detail.getByRole('button',{name:'Affecter une tâche',exact:true})).toHaveAttribute('aria-pressed','true');
+        await expect(detail.getByText('Position PVC-MIXTE',{exact:false})).toHaveCount(0);
+        const single = detail.getByRole('form',{name:'Affectation Débit',exact:true});
+        await single.getByLabel('Opérateur autorisé').selectOption('synthetic-cut');
+        await expect(single.getByLabel('Équipe',{exact:true})).toBeHidden();
+        await single.getByText('Options avancées',{exact:true}).click();
+        await expect(single.getByLabel('Équipe',{exact:true})).toBeVisible();
+        await single.getByText('Options avancées',{exact:true}).click();
+        await expect(single).toContainText('Débit → Opérateur débit fictif');
+        expect(state.writes).toEqual([]);
+        const saveButton = single.getByRole('button',{name:'Enregistrer l’affectation'});
+        const saveBounds = await saveButton.boundingBox();
+        expect(saveBounds.height).toBeGreaterThanOrEqual(44);
+        expect(saveBounds.y + saveBounds.height).toBeLessThanOrEqual(viewport.height);
+        await page.screenshot({path:info.outputPath('chef-alu-affectation.png')});
+        await single.getByRole('button',{name:'Enregistrer l’affectation'}).click();
+        await expect(single.getByRole('status')).toContainText('Affectation enregistrée');
+        await detail.getByRole('button',{name:'Affecter plusieurs positions',exact:true}).click();
+        const lot = detail.getByRole('form',{name:'Affectation par poste du chantier'});
+        await lot.getByLabel('Poste du lot').selectOption('CUT');
+        await lot.getByLabel('Opérateur du poste').selectOption('synthetic-cut');
+        await expect(lot.getByRole('checkbox',{name:/ALU-0/})).toBeDisabled();
+        await lot.getByRole('button',{name:'Sélectionner toutes les positions libres'}).click();
+        await lot.getByRole('button',{name:'Vérifier cette affectation'}).click();
+        await expect(lot.getByRole('region',{name:'Vérification de l’affectation au poste'})).toContainText('2 positions · Débit → Opérateur débit fictif');
+        expect(state.writes).toHaveLength(1);
+        await expect(lot.getByRole('checkbox',{name:/ALU-1/})).toBeHidden();
+        const confirm = lot.getByRole('button',{name:'Confirmer l’affectation à ce poste',exact:true});
+        const confirmBounds = await confirm.boundingBox();
+        expect(confirmBounds.height).toBeGreaterThanOrEqual(44);
+        expect(confirmBounds.y + confirmBounds.height).toBeLessThanOrEqual(viewport.height);
+        await page.screenshot({path:info.outputPath('chef-alu-lot.png')});
+        await lot.getByRole('button',{name:'Modifier mes choix',exact:true}).click();
+        await expect(lot.getByRole('checkbox',{name:/ALU-1/})).toBeChecked();
+        await lot.getByRole('button',{name:'Vérifier cette affectation',exact:true}).click();
+        await confirm.click();
+        await expect(lot.getByRole('status')).toContainText('2 position(s)');
+        expect(state.writes[1].body.task_ids).toEqual([922,923]);
+        expect(state.orders[0].positions.at(-1).operations[0].assigned_to).toBeNull();
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    });
+}
+
+test('chef sans atelier unique : la vue simplifiée garde le choix de l’atelier', async ({page}) => {
+    const state = await mockWorkshop(page, {coordination:true, permissions:chiefPermissions});
+    await page.getByRole('button',{name:'Vue simplifiée',exact:true}).click();
+    await expect(page.getByRole('group',{name:'Travail à traiter'}).getByRole('button',{name:/À répartir/})).toHaveAttribute('aria-pressed','true');
+    await expect(page.getByRole('group',{name:'Atelier de destination'})).toBeVisible();
+    await page.getByRole('button',{name:'Vue classique',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Kanban',exact:true})).toHaveAttribute('aria-pressed','true');
+    expect(state.writes).toEqual([]);
 });
