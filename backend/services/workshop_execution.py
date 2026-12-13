@@ -291,15 +291,19 @@ def atelier_visual_source(position):
     return batch.source_id, int(index)
 
 
-def atelier_visual_selection(position):
+def atelier_visual_selection(position, *, detail=False):
     batch = position.workshop_batch
     source = atelier_visual_source(position)
     if batch.status == "DRAFT" or source is None:
         return None
     row = bureau_position_review(batch, position.position_reference)
-    if row.get("atelier_crop") is not None:
-        return (*source, row["atelier_crop"])
-    crop = row.get("atelier_auto_crop")
+    crop = row.get("atelier_crop")
+    if crop is None:
+        crop = row.get("atelier_auto_crop")
+    if detail:
+        if batch.status == "CANCELLED" or crop is None:
+            return None
+        crop = row.get("atelier_detail_crop")
     return (*source, crop) if crop is not None else None
 
 
@@ -314,9 +318,14 @@ def atelier_position(position):
     labels_checked = batch.status != "DRAFT" and row.get("checks", {}).get("atelier_text") is True
     selection = atelier_visual_selection(position)
     visual_url = None
+    detail_selection = atelier_visual_selection(position, detail=True)
+    details_visual_url = None
     if selection:
         revision = digest(selection[2])[:12]
         visual_url = f"/v2/workshop/positions/{position.id}/visual?v={revision}"
+    if detail_selection:
+        revision = digest(detail_selection[2])[:12]
+        details_visual_url = f"/v2/workshop/positions/{position.id}/visual?detail=true&v={revision}"
     return {
         "reference": (position.position_reference if labels_checked and not contains_client_identity(position.position_reference, batch) else None) or f"POS-{position.id}",
         "system_type": position.system_type if labels_checked else None,
@@ -325,6 +334,7 @@ def atelier_position(position):
                          **({"instructions": position_instructions(position)} if position_instructions(position) else {})}
                         if labels_checked else {}),
         "visual_url": visual_url,
+        **({"details_visual_url": details_visual_url} if details_visual_url else {}),
     }
 
 
@@ -1151,21 +1161,30 @@ def review_released_visuals(db, batch_id, payload, current_user):
     ids = {row["position_id"] for row in requested}
     if len(ids) != len(requested) or not ids <= by_id.keys():
         fail("Positions inconnues ou répétées", 422)
-    changes = {}
-    for item in requested:
-        position = by_id[item["position_id"]]
-        if item["crop"] is not None and not atelier_visual_source(position):
-            fail("Aucun visuel PDF source pour cette position", 422)
-        changes[position.position_reference] = item["crop"]
-    touch(db, batch, payload["expected_revision"], username=user.username)
     envelope = dict(batch.bureau_review or {})
     review = dict(envelope.get("review") or {})
     rows = {row["reference"]: dict(row) for row in review.get("positions", [])}
-    previous = {ref: rows.get(ref, {}).get("atelier_crop") for ref in changes}
-    for ref, crop in changes.items():
+    previous, changes = {}, {}
+    for item in requested:
+        position = by_id[item["position_id"]]
+        ref = position.position_reference
+        if not ({"crop", "detail_crop"} & item.keys()):
+            fail("Indiquez le visuel à modifier.", 422)
+        if any(item.get(key) is not None for key in ("crop", "detail_crop")) and not atelier_visual_source(position):
+            fail("Aucun visuel PDF source pour cette position", 422)
         row = rows.setdefault(ref, {"reference": ref, "checks": {}})
-        row["atelier_crop"] = crop
-        row.pop("atelier_auto_crop", None)
+        previous[ref] = {key: row.get(key) for key in ("atelier_crop", "atelier_detail_crop")}
+        if "crop" in item:
+            row["atelier_crop"] = item["crop"]
+            row.pop("atelier_auto_crop", None)
+        if "detail_crop" in item:
+            if item["detail_crop"] is not None and (not (row.get("atelier_crop") or row.get("atelier_auto_crop")) or batch.status == "CANCELLED"):
+                fail("Validez d’abord un croquis principal pour cette position.", 422)
+            row["atelier_detail_crop"] = item["detail_crop"]
+        if "crop" in item and item["crop"] is None:
+            row.pop("atelier_detail_crop", None)
+        changes[ref] = {key: row.get(key) for key in ("atelier_crop", "atelier_detail_crop")}
+    touch(db, batch, payload["expected_revision"], username=user.username)
     review["positions"] = list(rows.values())
     batch.bureau_review = {**envelope, "review": review}
     first_task = next((task for position in batch.positions for task in operations(db, position.id)), None)

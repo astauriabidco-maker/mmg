@@ -8,7 +8,7 @@ import WorkshopExceptionReview from './WorkshopExceptionReview';
 const margins = { left: 'Gauche', top: 'Haut', right: 'Droite', bottom: 'Bas' };
 const fullImage = { left: 0, top: 0, right: 0, bottom: 0 };
 
-function AtelierVisualReview({ position, approved, onChange }) {
+function AtelierVisualReview({ position, approved, onChange, detail = false }) {
     const [selection, setSelection] = useState(approved || fullImage);
     const [preview, setPreview] = useState('');
     const [loaded, setLoaded] = useState(false);
@@ -39,8 +39,8 @@ function AtelierVisualReview({ position, approved, onChange }) {
 
     if (!/^\/v2\/workshop-imports\/[a-f0-9]{64}\/visual\/\d+$/.test(path || '')) return null;
     return <fieldset disabled={busy} className="mt-3 space-y-2 rounded-lg border p-3">
-        <legend className="font-semibold">Visuel diffusé à l’atelier</legend>
-        <p className="text-sm">Recadrez le plan pour exclure le nom, les coordonnées, le chantier et les renseignements commerciaux. Les valeurs indiquent la part à retirer de chaque bord.</p>
+        <legend className="font-semibold">{detail ? 'Coupes et détails (facultatif)' : 'Visuel diffusé à l’atelier'}</legend>
+        <p className="text-sm">{detail && 'Sélectionnez la zone des coupes et des détails. '}Recadrez le plan pour exclure le nom, les coordonnées, le chantier et les renseignements commerciaux. Les valeurs indiquent la part à retirer de chaque bord.</p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(margins).map(([key, label]) => <label key={key}>{label} (%)<input className="block w-full rounded border p-2" type="number" min="0" max="95" value={selection[key]} onChange={event => {
             const amount = Math.max(0, Math.min(95, Math.trunc(Number(event.target.value))));
             setSelection(old => ({ ...old, [key]: amount })); setPreview(''); setLoaded(false);
@@ -59,6 +59,7 @@ function WorkshopManualBureauDialog({ order, onClose, onSaved }) {
     const [current, setCurrent] = useState(order);
     const [specs, setSpecs] = useState(order.positions.map(p => ({ id: p.id, quantity: p.quantity, width: p.width, height: p.height, color: p.color, system_type: p.system_type, notes: p.notes })));
     const [review, setReview] = useState(order.bureau_review?.review || emptyBureauReview(order.positions));
+    const [detailEditors, setDetailEditors] = useState({});
     const [retracted, setRetracted] = useState({});
     const [dirty, setDirty] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -70,14 +71,19 @@ function WorkshopManualBureauDialog({ order, onClose, onSaved }) {
     const releasedSelections = transmitted ? current.positions.flatMap(position => {
         const crop = cropFor(review.positions, position.reference);
         const previous = cropFor(currentRows, position.reference);
-        const unchanged = !retracted[position.reference] && Object.keys(margins).every(key => crop?.[key] === previous?.[key]);
-        return unchanged ? [] : [{ position_id: position.id, crop }];
+        const detailCrop = reviewFor(review.positions, position.reference)?.atelier_detail_crop ?? null;
+        const previousDetail = reviewFor(currentRows, position.reference)?.atelier_detail_crop ?? null;
+        const sameCrop = (left, right) => Object.keys(margins).every(key => left?.[key] === right?.[key]);
+        const change = {};
+        if (retracted[position.reference] || !sameCrop(crop, previous)) change.crop = crop;
+        if (!sameCrop(detailCrop, previousDetail) && change.crop !== null) change.detail_crop = detailCrop;
+        return Object.keys(change).length ? [{ position_id: position.id, ...change }] : [];
     }) : [];
-    function setCrop(reference, crop) {
-        if (crop) setRetracted(old => ({ ...old, [reference]: false }));
+    function setCrop(reference, crop, field = 'atelier_crop') {
+        if (crop && field === 'atelier_crop') setRetracted(old => ({ ...old, [reference]: false }));
         setReview(old => {
             const rows = old.positions.some(row => row.reference === reference) ? old.positions : [...old.positions, { reference, checks: {} }];
-            return { ...old, positions: rows.map(row => row.reference === reference ? { ...row, atelier_crop: crop } : row) };
+            return { ...old, positions: rows.map(row => row.reference === reference ? { ...row, [field]: crop } : row) };
         });
         if (!transmitted) setDirty(true);
     }
@@ -87,7 +93,7 @@ function WorkshopManualBureauDialog({ order, onClose, onSaved }) {
         try {
             const { data } = transmitted ? await api.patch(`/v2/workshop/orders/${current.id}/atelier-visuals`, { expected_revision: current.revision, selections: releasedSelections }) :
                 await api.post(`/v2/workshop/orders/${current.id}/bureau-review`, { expected_revision: current.revision, review, position_specs: specs });
-            setCurrent(data); setDirty(false); setRetracted({});
+            setCurrent(data); setReview(data.bureau_review?.review || review); setDirty(false); setRetracted({});
             if (transmit && !data.bureau_blockers?.length) {
                 await api.post(`/v2/workshop/orders/${current.id}/release`);
                 await onSaved(); onClose();
@@ -112,6 +118,17 @@ function WorkshopManualBureauDialog({ order, onClose, onSaved }) {
                         setReview(old => ({ ...old, document: { ...old.document, counts_checked: false }, positions: old.positions.map((row, n) => n === index ? { ...row, checks: {} } : row) })); setDirty(true);
                     }} /></label>)}
                     <div className="col-span-2"><AtelierVisualReview position={p} approved={cropFor(review.positions, p.reference)} onChange={crop => setCrop(p.reference, crop)} /></div>
+                    {transmitted && /^\/v2\/workshop-imports\/[a-f0-9]{64}\/visual\/\d+$/.test(p.visual_url || '') &&
+                        (cropFor(review.positions, p.reference) || (reviewFor(currentRows, p.reference)?.atelier_auto_crop && !retracted[p.reference])) &&
+                        <div className="col-span-2">
+                            <button type="button" className="rounded border px-3 py-2" aria-expanded={Boolean(detailEditors[p.reference])}
+                                onClick={() => setDetailEditors(old => ({ ...old, [p.reference]: !old[p.reference] }))}>
+                                {detailEditors[p.reference] ? 'Masquer les coupes et détails' : 'Préparer les coupes et détails'}
+                            </button>
+                            {detailEditors[p.reference] && <AtelierVisualReview position={p} detail
+                                approved={reviewFor(review.positions, p.reference)?.atelier_detail_crop}
+                                onChange={crop => setCrop(p.reference, crop, 'atelier_detail_crop')} />}
+                        </div>}
                     {transmitted && reviewFor(currentRows, p.reference)?.atelier_auto_crop && <div className="col-span-2">
                         <button type="button" className="rounded border px-3 py-2" aria-pressed={Boolean(retracted[p.reference])} onClick={() => {
                             setRetracted(old => ({ ...old, [p.reference]: !old[p.reference] }));

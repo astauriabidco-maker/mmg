@@ -25,6 +25,12 @@ function privateVisualPath(value) {
 }
 
 
+async function loadWorkshopVisual(source, signal) {
+    const { data } = await api.get(privateVisualPath(source), { responseType: 'blob', signal });
+    if (!/^image\/(png|jpeg|webp|gif|avif|bmp)$/i.test(data.type)) throw new Error('Format de visuel indisponible');
+    return data;
+}
+
 function OperationDisclosure({operation,position,compact,children}) {
     const [open,setOpen]=useState(!compact||['ISSUE','BLOCKED'].includes(operation.status));
     useEffect(()=>{if(['ISSUE','BLOCKED'].includes(operation.status))setOpen(true);},[operation.status]);
@@ -51,10 +57,9 @@ export default function WorkshopPositionCard({ position, order, day, children, r
         setVisual({ source, url: null, failed: false });
         (async () => {
             try {
-                const response = await api.get(privateVisualPath(source), { responseType: 'blob', signal: controller.signal });
+                const image = await loadWorkshopVisual(source, controller.signal);
                 if (controller.signal.aborted) return;
-                if (!/^image\/(png|jpeg|webp|gif|avif|bmp)$/i.test(response.data.type)) throw new Error('Format de visuel indisponible');
-                objectUrl = URL.createObjectURL(response.data);
+                objectUrl = URL.createObjectURL(image);
                 setVisual({ source, url: objectUrl, failed: false });
             } catch {
                 if (!controller.signal.aborted) setVisual({ source, url: null, failed: true });
@@ -66,17 +71,29 @@ export default function WorkshopPositionCard({ position, order, day, children, r
         };
     }, [source, retry]);
     const current = visual.source === source ? visual : {};
+    const imageAvailable = current.url && !current.failed;
+    const fallback = !source ? 'Aucun plan approuvé pour l’atelier' : current.failed ? 'Visuel indisponible' : 'Chargement du visuel…';
     return (
         <article className={`overflow-hidden rounded-2xl border border-slate-200 bg-white ${visualOnly ? 'operator-position-visual' : ''}`} aria-label={`Position ${position.reference || position.id}`}>
             <div className={prominent ? "grid gap-5 p-5 xl:grid-cols-[minmax(300px,1.5fr)_1fr]" : "grid gap-5 p-5 sm:grid-cols-[180px_1fr]"}>
                 <div className="flex min-h-32 items-center justify-center rounded-xl bg-slate-50 p-2 text-center text-sm text-slate-500">
-                    {!source ? 'Aucun plan approuvé pour l’atelier' : current.failed ? <div>Visuel indisponible<button type="button" className="block w-full underline" onClick={() => setRetry(v => v + 1)}>Réessayer le visuel</button></div> : current.url ? visualOnly ?
+                    {!imageAvailable ? <div className={visualOnly ? 'operator-position-placeholder' : undefined}>
+                        <span role={source && !current.failed ? 'status' : undefined}>{fallback}</span>
+                        {current.failed && <button type="button" className="block w-full underline" onClick={() => setRetry(value => value + 1)}>Réessayer le visuel</button>}
+                        {visualOnly && <button type="button" className="operator-position-spec-trigger" aria-haspopup="dialog"
+                            onClick={() => dialog.current?.showModal()}>Voir les caractéristiques</button>}
+                    </div> : visualOnly ?
                         <button type="button" className="operator-position-plan-trigger" aria-haspopup="dialog" aria-label="Voir le croquis et les caractéristiques"
                             onClick={() => dialog.current?.showModal()}>
                             <img src={current.url} alt={`Plan de la position ${position.reference || position.id}`} onError={() => setVisual(v => ({ ...v, failed: true }))} />
                             <span>Voir le croquis et les caractéristiques</span>
                         </button> :
-                        <div><img className={prominent ? "max-h-[52vh] min-h-56 w-full object-contain" : "max-h-56 max-w-full object-contain"} src={current.url} alt={`Plan de la position ${position.reference || position.id}`} onError={() => setVisual(v => ({ ...v, failed: true }))} /><button type="button" className="mt-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800" onClick={() => dialog.current.showModal()}>Agrandir le schéma</button></div> : <span role="status">Chargement du visuel…</span>}
+                        <div>
+                            <img className={prominent ? "max-h-[52vh] min-h-56 w-full object-contain" : "max-h-56 max-w-full object-contain"}
+                                src={current.url} alt={`Plan de la position ${position.reference || position.id}`} onError={() => setVisual(v => ({ ...v, failed: true }))} />
+                            <button type="button" className="mt-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800"
+                                onClick={() => dialog.current.showModal()}>Agrandir le schéma</button>
+                        </div>}
                 </div>
                 {!visualOnly && <div className="min-w-0 space-y-3">
                     <h3 className="font-bold text-slate-900">{position.reference || `Position ${position.id}`}</h3>
@@ -108,7 +125,7 @@ export default function WorkshopPositionCard({ position, order, day, children, r
                 </div></OperationDisclosure>)}
             </div>}
             {children}
-            {visualOnly ? <WorkshopOperatorPositionSheet key={source} dialogRef={dialog} position={position} visualUrl={current.url} /> : <dialog ref={dialog} aria-labelledby={titleId} className="h-[90vh] w-[95vw] max-w-none rounded-2xl p-4 backdrop:bg-slate-950/60">
+            {visualOnly ? <WorkshopOperatorPositionSheet key={source} dialogRef={dialog} position={position} visualUrl={imageAvailable ? current.url : null} visualStatus={fallback} loadVisual={loadWorkshopVisual} /> : <dialog ref={dialog} aria-labelledby={titleId} className="h-[90vh] w-[95vw] max-w-none rounded-2xl p-4 backdrop:bg-slate-950/60">
                 <div className="flex flex-wrap items-center justify-between gap-3"><h3 id={titleId} className="font-bold">Schéma {position.reference || position.id}</h3><div className="flex items-center gap-3"><label className="text-sm">Zoom <select aria-label="Zoom" className="rounded border p-2" value={zoom} onChange={event => setZoom(Number(event.target.value))}><option value={1}>100 %</option><option value={1.5}>150 %</option><option value={2}>200 %</option><option value={3}>300 %</option></select></label><button type="button" className="rounded-lg border px-4 py-2" onClick={() => dialog.current.close()}>Fermer le schéma</button></div></div>
                 <div className="mt-4 h-[calc(100%_-_5rem)] overflow-auto rounded-lg bg-slate-100 p-3" tabIndex={0} aria-label="Zone du schéma défilable">{current.url && <img src={current.url} alt={`Schéma agrandi de la position ${position.reference || position.id}`} style={{ width: `${zoom * 100}%`, maxWidth: 'none' }} />}</div>
             </dialog>}

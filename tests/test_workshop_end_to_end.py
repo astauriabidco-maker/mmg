@@ -123,11 +123,34 @@ def test_pdf_to_assigned_partial_production_without_stock_movement(isolated_clie
     assert mine.status_code == 200
     task_view, = mine.json()
     assert task_view["id"] == first["id"]
-    assert task_view["order_reference"] == f"AT-{order['id']}"
+    assert task_view["order_reference"] == order["reference"]
+    assert task_view["internal_order_reference"] == f"AT-{order['id']}"
     assert "order_notes" not in task_view and "description" not in task_view and "source_page" not in task_view
-    assert task_view["position_reference"] == "FICTIF-01"
+    assert task_view["position_reference"] == f"POS-{task_view['position_id']}"
     assert client.get(task_view["visual_url"], headers=cutter).content == crop_preview.content
     assert client.get(task_view["visual_url"], headers=lead).content == crop_preview.content
+    assert "details_visual_url" not in task_view
+    position_url = f"/v2/workshop/positions/{task_view['position_id']}/visual"
+    assert client.get(position_url + "?detail=true", headers=cutter).status_code == 404
+    release_visuals = f"/v2/workshop/orders/{order['id']}/atelier-visuals"
+    current_order = client.get(base + "?bureau=true", headers=bureau).json()
+    detail_crop = {"left": 2, "top": 4, "right": 20, "bottom": 20}
+    publish_details = {
+        "expected_revision": current_order["revision"],
+        "selections": [{"position_id": task_view["position_id"], "detail_crop": detail_crop}],
+    }
+    assert client.patch(release_visuals, headers=cutter, json=publish_details).status_code == 403
+    result = client.patch(release_visuals, headers=bureau, json=publish_details)
+    assert result.status_code == 200, result.text
+    updated_task = client.get("/v2/workshop/tasks?mine=true", headers=cutter).json()[0]
+    assert updated_task["visual_url"] == task_view["visual_url"]
+    detail_url = updated_task["details_visual_url"]
+    detail_response = client.get(detail_url, headers=cutter)
+    assert detail_response.status_code == 200
+    assert detail_response.headers["content-type"] == "image/png"
+    assert detail_response.content != crop_preview.content
+    assert client.get(detail_url).status_code in (401, 403)
+
     display = client.get("/v2/workshop/orders", headers=bureau)
     assert display.status_code == 200
     assert "CLIENT FICTIF ATELIER" not in display.text
@@ -158,6 +181,7 @@ def test_pdf_to_assigned_partial_production_without_stock_movement(isolated_clie
     assert client.patch(release_visuals, headers=cutter, json=remove_visual).status_code == 403
     assert client.patch(release_visuals, headers=bureau, json=remove_visual).status_code == 200
     assert client.get(task_view["visual_url"], headers=cutter).status_code == 404
+    assert client.get(detail_url, headers=cutter).status_code == 404
     assert client.get(visual_source, headers=bureau).status_code == 200
     with sessions() as db:
         assert db.query(models.StockMove).count() == initial_moves

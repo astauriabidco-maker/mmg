@@ -377,7 +377,11 @@ for (const mode of ['pause', 'complete']) {
         const position = selected(page).getByRole('region', { name: 'Fiche technique de la position' });
         await expect(office).toContainText('Précision bureau synthétique');
         await expect(position).not.toContainText('Données fictives');
-        await expect(position).toContainText('Ouverture fictive à droite');
+        await position.getByRole('button', { name: 'Voir les caractéristiques', exact: true }).click();
+        const sheet = page.getByRole('dialog', { name: 'Position POS-TEST-A', exact: true });
+        await expect(sheet).toContainText('Ouverture fictive à droite');
+        await expect(sheet).toContainText('Aucun plan approuvé pour l’atelier');
+        await sheet.getByRole('button', { name: 'Retour à la tâche', exact: true }).click();
         await expect(office).not.toContainText('Données fictives');
         await selected(page).getByRole('button', { name: mode === 'pause' ? 'Pause avec motif' : 'Déclarer une quantité terminée' }).click();
         const field = selected(page).getByLabel(mode === 'pause' ? 'Motif de pause' : 'Quantité terminée maintenant', { exact: false });
@@ -869,3 +873,61 @@ for (const { viewport, position, dimensions, material, quantity } of [
         expect(state.commands).toEqual([]);
     });
 }
+
+test('tablette paysage : croquis et coupes approuvées partagent la fiche technique', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await session(page);
+    const path = '/api/v2/workshop/positions/20/visual';
+    const requests = [];
+    const state = await mockWorkshop(page, [makeTask({
+        position_reference: 'ALU-RECETTE', material: 'ALU', quantity: 1, width: 1010, height: 2100,
+        system_type: 'Gamme aluminium de recette', color: 'RAL 7016',
+        visual_url: path + '?v=main', details_visual_url: path + '?detail=true&v=detail',
+        bureau_spec: { opening: 'Ouverture extérieure · DIN G · plan annexe en vue extérieure' },
+    })]);
+    const png = await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 220;
+        canvas.height = 300;
+        const drawing = canvas.getContext('2d');
+        drawing.strokeRect(10, 10, 200, 280);
+        return canvas.toDataURL('image/png').split(',')[1];
+    });
+    await page.route('**/api/v2/workshop/positions/20/visual?*', route => {
+        const url = new URL(route.request().url());
+        requests.push({ detail: url.searchParams.get('detail') === 'true',
+            authorization: route.request().headers().authorization });
+        return route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') });
+    });
+
+    await page.goto('/workshop/tasks');
+    const task = selected(page);
+    await expect(task.getByLabel('Repères de la position')).toHaveText('1 pièce · ALU · 1010 × 2100 mm');
+    await expect(task.getByText('Gamme aluminium de recette', { exact: true })).toBeHidden();
+    await task.getByRole('button', { name: 'Voir le croquis et les caractéristiques' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Position ALU-RECETTE' });
+    await expect(sheet.getByRole('img', { name: 'Croquis coté de la position ALU-RECETTE' })).toBeVisible();
+    expect(requests.map(request => request.detail)).toEqual([false]);
+
+    await sheet.getByRole('button', { name: 'Coupes et détails', exact: true }).click();
+    const image = sheet.getByRole('img', { name: 'Coupes et détails de la position ALU-RECETTE' });
+    await expect.poll(() => image.evaluate(element => element.naturalWidth)).toBe(220);
+    await sheet.getByRole('button', { name: 'Agrandir', exact: true }).click();
+    await expect(sheet.getByText('Gamme aluminium de recette', { exact: true })).toBeVisible();
+    expect(await sheet.evaluate(dialog =>
+        dialog.scrollWidth === dialog.clientWidth && dialog.scrollHeight === dialog.clientHeight
+        && [...dialog.querySelectorAll('button, dd, dt, .position-sheet-viewer img')].every(element => {
+            const rect = element.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0
+                && rect.right <= innerWidth && rect.bottom <= innerHeight;
+        }),
+    )).toBe(true);
+    expect(requests).toEqual([
+        { detail: false, authorization: 'Bearer synthetic-operator-a' },
+        { detail: true, authorization: 'Bearer synthetic-operator-a' },
+    ]);
+    await page.screenshot({path: test.info().outputPath('coupes-aluminium-recette-locale.png')});
+    await sheet.getByRole('button', { name: 'Croquis', exact: true }).click();
+    await expect(sheet.getByRole('img', { name: 'Croquis coté de la position ALU-RECETTE' })).toBeVisible();
+    expect(state.commands).toEqual([]);
+});

@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft } from 'lucide-react';
 import mmgLogo from '../assets/mmg-make-metal.webp';
@@ -12,10 +12,39 @@ const positionTypes = {
     NEGOCE: 'Négoce',
 };
 
-export default function WorkshopOperatorPositionSheet({ dialogRef, position, visualUrl }) {
+export default function WorkshopOperatorPositionSheet({ dialogRef, position, visualUrl, visualStatus, loadVisual }) {
     const titleId = useId();
     const viewerId = useId();
     const [enlarged, setEnlarged] = useState(false);
+    const [showDetails, setShowDetails] = useState(false);
+    const [details, setDetails] = useState(null);
+    const [retry, setRetry] = useState(0);
+    const detailsSource = showDetails ? position.details_visual_url : null;
+    const displayedDetails = details?.source === detailsSource ? details : null;
+
+    useEffect(() => {
+        if (!detailsSource) return undefined;
+        const controller = new AbortController();
+        let blobUrl;
+        loadVisual(detailsSource, controller.signal).then(image => {
+            if (controller.signal.aborted) return;
+            blobUrl = URL.createObjectURL(image);
+            setDetails({ source: detailsSource, url: blobUrl });
+        }).catch(() => {
+            if (!controller.signal.aborted) setDetails({ source: detailsSource, failed: true });
+        });
+        return () => {
+            controller.abort();
+            if (blobUrl) URL.revokeObjectURL(blobUrl);
+        };
+    }, [detailsSource, loadVisual, retry]);
+
+    function showView(toDetails) {
+        if (toDetails === showDetails) return;
+        setDetails(null);
+        setEnlarged(false);
+        setShowDetails(toDetails);
+    }
 
     const reference = position.reference || position.id;
     const workshop = workshopMaterials.find(material => material.code === position.material);
@@ -37,7 +66,7 @@ export default function WorkshopOperatorPositionSheet({ dialogRef, position, vis
     ].filter(([, value]) => value != null && value !== '');
 
     return createPortal(
-        <dialog ref={dialogRef} className="operator-position-sheet" aria-labelledby={titleId} onClose={() => setEnlarged(false)}>
+        <dialog ref={dialogRef} className="operator-position-sheet" aria-labelledby={titleId} onClose={() => { setEnlarged(false); setShowDetails(false); setDetails(null); }}>
             <div className="position-sheet-layout">
                 <header className="position-sheet-header">
                     <img className="position-sheet-brand" src={mmgLogo} alt="MMG Make Metal" />
@@ -50,18 +79,33 @@ export default function WorkshopOperatorPositionSheet({ dialogRef, position, vis
                     </button>
                 </header>
                 <div className="position-sheet-content">
-                    <section className="position-sheet-panel position-sheet-drawing" aria-label="Croquis coté">
+                    <section className="position-sheet-panel position-sheet-drawing" aria-label={detailsSource ? "Coupes et détails" : "Croquis coté"}>
                         <div className="position-sheet-drawing-bar">
-                            <h3>Croquis coté</h3>
-                            <div className="position-sheet-controls" role="group" aria-label="Affichage du croquis">
+                            <h3>{detailsSource ? 'Coupes et détails' : 'Croquis coté'}</h3>
+                            {position.details_visual_url && <div className="position-sheet-views" role="group" aria-label="Vue technique">
+                                <button className="position-sheet-button" type="button" aria-controls={viewerId}
+                                    aria-pressed={!detailsSource} onClick={() => showView(false)}>Croquis</button>
+                                <button className="position-sheet-button" type="button" aria-controls={viewerId}
+                                    aria-pressed={Boolean(detailsSource)} onClick={() => showView(true)}>Coupes et détails</button>
+                            </div>}
+                            {(visualUrl || detailsSource) && <div className="position-sheet-controls" role="group" aria-label="Affichage du croquis">
                                 <button className="position-sheet-button" type="button" aria-controls={viewerId}
                                     aria-pressed={!enlarged} onClick={() => setEnlarged(false)}>Vue entière</button>
                                 <button className="position-sheet-button" type="button" aria-controls={viewerId}
                                     aria-pressed={enlarged} onClick={() => setEnlarged(true)}>Agrandir</button>
-                            </div>
+                            </div>}
                         </div>
                         <div className="position-sheet-viewer" id={viewerId} data-enlarged={enlarged}>
-                            {visualUrl && <img src={visualUrl} alt={`Croquis coté de la position ${reference}`} />}
+                            {detailsSource ? displayedDetails?.url ?
+                                <img src={displayedDetails.url} alt={`Coupes et détails de la position ${reference}`} /> :
+                                <div className="position-sheet-visual-feedback">
+                                    {displayedDetails?.failed ? <>
+                                        <p role="alert">Coupes et détails indisponibles.</p>
+                                        <button className="position-sheet-button" type="button"
+                                            onClick={() => { setDetails(null); setRetry(value => value + 1); }}>Réessayer</button>
+                                    </> : <p role="status">Chargement des coupes et détails…</p>}
+                                </div> : visualUrl ? <img src={visualUrl} alt={`Croquis coté de la position ${reference}`} /> :
+                                <div className="position-sheet-visual-feedback"><p>{visualStatus}</p></div>}
                         </div>
                     </section>
                     <section className="position-sheet-panel position-sheet-properties" aria-label="Caractéristiques">

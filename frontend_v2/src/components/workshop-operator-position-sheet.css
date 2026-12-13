@@ -120,15 +120,28 @@
   padding: clamp(12px, 1.4dvh, 20px) clamp(18px, 1.25vw, 32px);
   border-bottom: 1px solid var(--divider);
 }
-.position-sheet-controls { display: flex; flex-wrap: wrap; gap: .5rem; }
-.position-sheet-controls .position-sheet-button {
+.position-sheet-views {
+  order: 1;
+  flex-basis: 100%;
+}
+.position-sheet-visual-feedback {
+  display: grid;
+  height: 100%;
+  justify-items: center;
+  align-content: center;
+  gap: .75rem;
+  padding: 1rem;
+  text-align: center;
+}
+.position-sheet-controls, .position-sheet-views { display: flex; flex-wrap: wrap; gap: .5rem; }
+:is(.position-sheet-controls, .position-sheet-views) .position-sheet-button {
   border-color: var(--accent);
   background: var(--accent-wash);
   color: var(--accent-ink);
   font-size: clamp(17px, .92vw, 24px);
 }
-.position-sheet-controls .position-sheet-button:hover { background: #d0e5f2; }
-.position-sheet-controls .position-sheet-button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+:is(.position-sheet-controls, .position-sheet-views) .position-sheet-button:hover { background: #d0e5f2; }
+:is(.position-sheet-controls, .position-sheet-views) .position-sheet-button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .position-sheet-viewer {
   --plan-gutter: clamp(12px, 1.35dvh, 20px);
   position: relative;

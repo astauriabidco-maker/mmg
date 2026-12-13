@@ -84,7 +84,8 @@ class AtelierCrop(Request):
 
 class AtelierVisualSelection(Request):
     position_id: StrictInt = Field(gt=0)
-    crop: AtelierCrop | None
+    crop: AtelierCrop | None = None
+    detail_crop: AtelierCrop | None = None
 
 
 class AtelierVisualReview(Request):
@@ -223,7 +224,7 @@ def tasks(mine: bool = True, db: Session = Depends(get_db), current_user: dict =
 
 
 @router.get("/positions/{position_id}/visual")
-def atelier_visual(position_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def atelier_visual(position_id: int, detail: bool = False, db: Session = Depends(get_db), current_user: dict = Depends(view)):
     user = service.actor(db, current_user)
     position = db.get(models.Order, position_id)
     if position is None or position.workshop_batch is None:
@@ -232,7 +233,7 @@ def atelier_visual(position_id: int, db: Session = Depends(get_db), current_user
         stations = service.station_codes(user)
         if not any(task.station in stations and service.own_task(user, task) for task in service.operations(db, position_id)):
             raise HTTPException(403, "Visuel réservé à votre affectation.")
-    selection = service.atelier_visual_selection(position)
+    selection = service.atelier_visual_selection(position, detail=detail)
     if selection is None:
         raise HTTPException(404, "Aucun visuel approuvé pour l’atelier.")
     source_id, index, margins = selection
@@ -376,7 +377,15 @@ async def bureau_transmit(order_id: int, payload: BureauTransmitAction, db: Sess
 @router.patch("/orders/{order_id}/atelier-visuals")
 async def review_released_visuals(order_id: int, payload: AtelierVisualReview, db: Session = Depends(get_db),
                                   current_user: dict = Depends(view)):
-    return await mutate(db, lambda: service.review_released_visuals(db, order_id, payload.model_dump(), current_user))
+    data = {"expected_revision": payload.expected_revision, "selections": []}
+    for item in payload.selections:
+        selection = {"position_id": item.position_id}
+        for field in ("crop", "detail_crop"):
+            if field in item.model_fields_set:
+                crop = getattr(item, field)
+                selection[field] = crop.model_dump() if crop is not None else None
+        data["selections"].append(selection)
+    return await mutate(db, lambda: service.review_released_visuals(db, order_id, data, current_user))
 
 
 @router.get("/resources")

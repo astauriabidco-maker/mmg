@@ -358,7 +358,13 @@ function WorkshopProductionTasksPage() {
 <section aria-label="Fiche technique de la position" className="operator-technical-panel">
 <header className="operator-technical-head"><div><p><strong>{stationLabel(selected)}</strong> · Commande {selected.order_reference}</p><h2><small>Position</small> {selected.position_reference}</h2></div><div className="operator-status"><WorkshopSignalBadges signals={signalsFor(selected)}/></div></header>
 <div className="operator-plan"><WorkshopPositionCard key={selected.id} position={{...selected,reference:selected.position_reference,id:selected.position_id}} showOperations={false} prominent visualOnly /></div>
-<dl className="operator-technical-tiles"><div><dt>Système / gamme</dt><dd>{selected.system_type || 'Non renseigné'}</dd></div><div><dt>Couleur</dt><dd>{selected.color || 'Non renseignée'}</dd></div><div><dt>Ouverture / point de vue</dt><dd>{selected.bureau_spec?.opening || 'Non renseignée'}</dd></div><div><dt>Quantité · {selected.material === 'VOLET_ROULANT' ? 'atelier' : 'matière'} · dimensions (mm)</dt><dd>{selected.quantity} · {workshopCodeLabel(selected.material) || '—'} · {selected.width ?? '—'} × {selected.height ?? '—'}</dd></div></dl>
+<p className="operator-position-summary" aria-label="Repères de la position">
+    {[
+        selected.quantity != null ? selected.quantity + (selected.quantity > 1 ? ' pièces' : ' pièce') : null,
+        workshopCodeLabel(selected.material),
+        selected.width != null || selected.height != null ? `${selected.width ?? '—'} × ${selected.height ?? '—'} mm` : null,
+    ].filter(Boolean).join(' · ')}
+</p>
 <section aria-label="Consignes du bureau" className="operator-bureau-note"><AlertTriangle aria-hidden="true"/><div><h3>Consignes du bureau</h3><p>{selected.bureau_spec?.instructions || selected.order_notes || 'Aucune consigne complémentaire.'}</p><small>Date attendue : {formatDate(selected.due_date)} · Révision {selected.revision ?? '—'}</small></div><Button onClick={()=>detailsDrawer.current?.showModal()}>Détails</Button></section>
 {next && <section aria-label="Relais vers le poste suivant" className="operator-next"><span><strong>Poste suivant · {stationLabel(next)}</strong> · {relayOwner(next)||'Sans opérateur'} · {relayStatus(next)} · {next.available_quantity} pièce(s) disponible(s)</span>{canGoToNext && <Button disabled={disabled} onClick={()=>{setStation('');setTeam('');selectOperation(next.id);}}>Passer au poste suivant</Button>}</section>}
 </section>
