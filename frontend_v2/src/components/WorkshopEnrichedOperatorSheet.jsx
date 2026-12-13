@@ -3,10 +3,11 @@ import { createPortal } from 'react-dom';
 import mmgLogo from '../assets/mmg-make-metal.webp';
 import { workshopCodeLabel } from '../utils/workshopCoordination';
 import './workshop-enriched-operator-sheet.css';
+import { PvcCharacteristics, PvcPlanNote, PvcPlans } from './WorkshopPvcProductionSheet';
 
 const numberFormat = new Intl.NumberFormat('fr-FR');
 
-function Drawing({ area, title, direction, source, open, loadVisual, onZoom }) {
+function Drawing({ area, title, direction, source, open, loadVisual, onZoom, note }) {
     const [image, setImage] = useState(null);
     const [failed, setFailed] = useState(false);
     const [retry, setRetry] = useState(0);
@@ -31,17 +32,18 @@ function Drawing({ area, title, direction, source, open, loadVisual, onZoom }) {
     }, [source, open, loadVisual, retry]);
 
     const url = image?.source === source && !failed ? image.url : null;
-    return <figure className={'drawing ' + area}>
-        <figcaption>
+    const visual = url ? <img src={url} alt={title} onError={() => setFailed(true)} /> :
+        <div className="drawing-status" role={failed ? 'alert' : 'status'}>
+            {failed ? <><span>Visuel indisponible.</span><button type="button" onClick={() => setRetry(value => value + 1)}>Réessayer</button></> : 'Chargement du visuel…'}
+        </div>;
+    return <figure className={'drawing ' + area + (note ? ' pvc-drawing' : '')}>
+        <figcaption className={note ? 'panel-heading' : undefined}>
             <div className="drawing-name"><strong>{title}</strong>{direction && <span>{direction}</span>}</div>
             <button type="button" disabled={!url} onClick={() => onZoom({ title, url })}>
                 {area === 'front' ? 'Agrandir le croquis' : 'Agrandir ' + title.replace('Coupe ', '')}
             </button>
         </figcaption>
-        {url ? <img src={url} alt={title} onError={() => setFailed(true)} /> :
-            <div className="drawing-status" role={failed ? 'alert' : 'status'}>
-                {failed ? <><span>Visuel indisponible.</span><button type="button" onClick={() => setRetry(value => value + 1)}>Réessayer</button></> : 'Chargement du visuel…'}
-            </div>}
+        {note ? <div className="plan-content">{visual}{note}</div> : visual}
     </figure>;
 }
 
@@ -59,7 +61,7 @@ function SpecGroup({ title, rows, parts = false }) {
 export default function WorkshopEnrichedOperatorSheet({ dialogRef, position, open, close, loadVisual, titleId }) {
     const zoomDialog = useRef(null);
     const [zoom, setZoom] = useState(null);
-    const { specs, views } = position.operator_sheet;
+    const { specs, views, pvc } = position.operator_sheet;
     const type = { FABRICATION: 'Fabrication', ACCESSORY: 'Accessoire', ACCESSOIRE: 'Accessoire', NEGOCE: 'Négoce' }[position.position_type];
     const summary = [
         position.quantity == null ? null : numberFormat.format(position.quantity) + (position.quantity === 1 ? ' pièce' : ' pièces'),
@@ -72,12 +74,24 @@ export default function WorkshopEnrichedOperatorSheet({ dialogRef, position, ope
         zoomDialog.current?.showModal();
     }
     const planView = position.bureau_spec?.opening?.match(/\bvue (?:extérieure|intérieure)\b/i)?.[0];
-    const hardware = specs.hardware.map(item => {
+    const hardware = (specs.hardware ?? []).map(item => {
         const match = item.match(/^(\d+\s*×)\s*(.+)$/);
         return match ? [match[1], match[2]] : ['—', item];
     });
 
-    return createPortal(<dialog ref={dialogRef} aria-labelledby={titleId} className="operator-position-sheet operator-enriched-sheet" onClose={close}>
+    const specHeader = <header className="spec-lead">
+        <h3 className="panel-title">Caractéristiques</h3>
+        {(position.width != null || position.height != null) && <>
+            <p className="dim-label">Largeur × hauteur</p>
+            <p className="dimensions">{dimensions.join(' × ')} <span>mm</span></p>
+        </>}
+        {summary && <p className="summary">{summary}</p>}
+    </header>;
+    const front = <Drawing area="front" title="Croquis coté" source={views.front} open={open}
+        loadVisual={loadVisual} onZoom={showZoom} note={pvc ? <PvcPlanNote data={pvc} /> : null} />;
+
+    return createPortal(<dialog ref={dialogRef} aria-labelledby={titleId} className={'operator-position-sheet operator-enriched-sheet' + (pvc ? ' operator-pvc-sheet' : '')}
+        onClose={event => { if (event.target === event.currentTarget) close(); }}>
         <div className="sheet">
             <header className="top">
                 <img className="brand" src={mmgLogo} alt="MMG Make Metal" />
@@ -87,23 +101,20 @@ export default function WorkshopEnrichedOperatorSheet({ dialogRef, position, ope
                 <button className="primary" type="button" autoFocus onClick={() => dialogRef.current?.close()}>Retour à la tâche</button>
             </header>
             <div className="workspace">
+                {pvc ? <>
+                    <PvcPlans data={pvc} drawing={front} />
+                    <PvcCharacteristics data={pvc} specs={specs} position={position} header={specHeader} Group={SpecGroup} />
+                </> : <>
                 <section className="blueprints" aria-label="Croquis et coupes">
                     <header className="panel-heading"><h3 className="panel-title">Croquis et coupes</h3>{planView && <span className="orientation">Plan en {planView}</span>}</header>
                     <div className="plans">
-                        <Drawing area="front" title="Croquis coté" source={views.front} open={open} loadVisual={loadVisual} onZoom={showZoom} />
+                        {front}
                         <Drawing area="horizontal" title="Coupe B–B" direction="Horizontale" source={views.horizontal} open={open} loadVisual={loadVisual} onZoom={showZoom} />
                         <Drawing area="vertical" title="Coupe A–A" direction="Verticale" source={views.vertical} open={open} loadVisual={loadVisual} onZoom={showZoom} />
                     </div>
                 </section>
                 <section className="specs" aria-label="Caractéristiques">
-                    <header className="spec-lead">
-                        <h3 className="panel-title">Caractéristiques</h3>
-                        {(position.width != null || position.height != null) && <>
-                            <p className="dim-label">Largeur × hauteur</p>
-                            <p className="dimensions">{dimensions.join(' × ')} <span>mm</span></p>
-                        </>}
-                        {summary && <p className="summary">{summary}</p>}
-                    </header>
+                    {specHeader}
                     <SpecGroup title="Configuration" rows={[
                         ['Système', position.system_type || specs.variant, position.system_type ? specs.variant : null],
                         ['Ouverture', specs.opening || position.bureau_spec?.opening],
@@ -120,7 +131,7 @@ export default function WorkshopEnrichedOperatorSheet({ dialogRef, position, ope
                         ['Préparation accessoire', position.bureau_spec?.accessory_preparation],
                         ['Consignes de fabrication', position.bureau_spec?.instructions],
                     ]} />
-                </section>
+                </section></>}
             </div>
         </div>
         <dialog ref={zoomDialog} className="drawing-zoom" aria-label={zoom?.title || 'Dessin agrandi'}>

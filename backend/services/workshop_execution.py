@@ -344,6 +344,8 @@ def atelier_position(position):
             part: f"/v2/workshop/positions/{position.id}/visual?part={part}&v={revision}"
             for part in sheet["views"]
         }}
+        if sheet.get("pvc"):
+            operator_sheet["pvc"] = sheet["pvc"]
     return {
         **({"operator_sheet": operator_sheet} if operator_sheet else {}),
         "reference": (position.position_reference if labels_checked and not contains_client_identity(position.position_reference, batch) else None) or f"POS-{position.id}",
