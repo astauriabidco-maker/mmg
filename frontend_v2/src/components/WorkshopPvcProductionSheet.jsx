@@ -53,7 +53,7 @@ export function PvcCharacteristics({ data, specs, position, header, Group }) {
             <button type="button" onClick={() => cutDialog.current?.showModal()}>Voir le débit</button>
             {data.fittings.length > 0 && <button type="button" onClick={() => fittingsDialog.current?.showModal()}>Ouvrir la nomenclature complète</button>}
         </div>
-        <dialog ref={cutDialog} className="drawing-zoom pvc-data-dialog" aria-label="Débit et cotes de feuillure">
+        <dialog ref={cutDialog} className="drawing-zoom pvc-data-dialog pvc-cut-dialog" aria-label="Débit et cotes de feuillure">
             <header className="panel-heading">
                 <div><h3 className="panel-title">Débit et cotes de feuillure</h3>
                     {data.profile_source && <p className="orientation">{data.profile_source}</p>}
