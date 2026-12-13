@@ -31,11 +31,23 @@ Couleur : RAL 7016
 """
 
 
-def pilot_pdf():
+SHUTTER_PDF = """Devis : MMG99000002-REC-VOLET
+Client : CLIENT FICTIF ATELIER
+Position : VR1 Quantite : 2
+Atelier : VOLET ROULANT
+Article : Volet roulant de recette
+Largeur : 1200 mm
+Hauteur : 1400 mm
+Systeme : Gamme de recette volet roulant
+Couleur : RAL 9016
+"""
+
+
+def pilot_pdf(content=STEEL_PDF):
     with fitz.open() as document:
         page = document.new_page(width=595, height=842)
         page.insert_text((40, 48), "DOCUMENT FICTIF - RECETTE TESTBED - NE PAS FABRIQUER", fontsize=10)
-        page.insert_text((40, 83), STEEL_PDF, fontsize=11)
+        page.insert_text((40, 83), content, fontsize=11)
         page.draw_rect(fitz.Rect(65, 212, 188, 360), width=2)
         page.draw_rect(fitz.Rect(71, 218, 182, 354), width=0.8)
         return document.tobytes()
@@ -51,6 +63,17 @@ def test_explicit_steel_on_position_does_not_change_other_materials():
     assert parse_workshop_pdf(pilot_pdf())["positions"][0]["material"] == "ACIER"
 
 
+def test_roller_shutter_routing_requires_an_explicit_atelier_for_each_position():
+    positions = parse_workshop_pdf(pdf_bytes(
+        "Position : P1 Quantite : 1\nFenetre PVC avec volet roulant\n900 x 1100 mm\n"
+        "Position : VR1 Quantite : 2\nAtelier : VOLET ROULANT\nTablier aluminium\n1200 x 1400 mm\n"
+        "Position : M1 Quantite : 1\nCadre 950 x 1200 mm\n"
+    ))["positions"]
+    assert [position["material"] for position in positions] == ["PVC", "VOLET_ROULANT", None]
+    assert parse_workshop_pdf(pilot_pdf(SHUTTER_PDF))["positions"][0]["material"] == "VOLET_ROULANT"
+    assert "VOLET_ROULANT" not in schemas.OrderCreate.model_json_schema()["properties"]["material"]["enum"]
+
+
 def test_steel_requires_its_own_workshop_route(db):
     data = payload()
     data["positions"][0]["material"] = "ACIER"
@@ -59,12 +82,23 @@ def test_steel_requires_its_own_workshop_route(db):
     assert "ACIER" not in schemas.OrderCreate.model_json_schema()["properties"]["material"]["enum"]
 
 
-def test_steel_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_path):
+@pytest.mark.parametrize(("material", "content", "station_labels"), [
+    ("ACIER", STEEL_PDF, [
+        ("DEBIT", "Débit ACIER"),
+        ("ASSEMBLAGE", "Assemblage / soudure ACIER"),
+        ("CONTROLE", "Contrôle ACIER"),
+    ]),
+    ("VOLET_ROULANT", SHUTTER_PDF, [
+        ("PREPARATION", "Préparation volet roulant"),
+        ("ASSEMBLAGE", "Assemblage volet roulant"),
+        ("CONTROLE", "Contrôle volet roulant"),
+    ]),
+])
+def test_pilot_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_path, material, content, station_labels):
     monkeypatch.setenv("WORKSHOP_IMPORT_DIR", str(tmp_path / "source-private"))
     stations = [
-        models.Station(code="ACIER_DEBIT", display_name="Débit ACIER", material="ACIER", order_index=10),
-        models.Station(code="ACIER_ASSEMBLAGE", display_name="Assemblage / soudure ACIER", material="ACIER", order_index=20),
-        models.Station(code="ACIER_CONTROLE", display_name="Contrôle ACIER", material="ACIER", order_index=30),
+        models.Station(code=f"{material}_{suffix}", display_name=label, material=material, order_index=index * 10)
+        for index, (suffix, label) in enumerate(station_labels, 1)
     ]
     db.add_all(stations)
     operator = db.query(models.User).filter_by(username="alice").one()
@@ -96,10 +130,10 @@ def test_steel_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_
         return response.json()
 
     preview = success(client.post("/v2/workshop-imports/preview", headers=office, files={
-        "file": ("dossier-fictif-acier.pdf", pilot_pdf(), "application/pdf"),
+        "file": ("dossier-fictif.pdf", pilot_pdf(content), "application/pdf"),
     }))
     position = preview["positions"][0]
-    assert position["material"] == "ACIER"
+    assert position["material"] == material
     draft = success(client.post("/v2/workshop-imports/confirm", headers=office, json={
         "reference": preview["reference"],
         "client_name": preview["client_name"],
@@ -108,22 +142,22 @@ def test_steel_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_
     }), 201)
     order_path = f"/v2/workshop/orders/{draft['id']}"
     assert success(client.get("/v2/workshop/tasks", headers=worker)) == []
-    reason = {"reference": position["reference"], "opening": "Cadre fixe, vue de face",
+    reason = {"reference": position["reference"], "opening": "Vue de face",
         "technical_document": "Plan de recette page 1", "atelier_crop": {"left": 0, "top": 0, "right": 0, "bottom": 0}}
     payload_transmit = {"expected_revision": draft["revision"], "review": {"positions": [reason]}, "authorized_and_visuals_checked": True}
     released = success(client.post(order_path + "/bureau-transmit", headers=office, json=payload_transmit))
-    plan_body = {"assigned_to": "alice", "expected_revision": released["revision"], "material": "ACIER"}
+    plan_body = {"assigned_to": "alice", "expected_revision": released["revision"], "material": material}
     plan = success(client.post(order_path + "/assignment-preview", headers=chief, json=plan_body))
     assert [row["station"] for row in plan["rows"]] == [station.code for station in stations]
     assert plan["can_assign"] and len(plan["free_task_ids"]) == 3
     success(client.patch(order_path + "/assign", headers=chief, json=plan_body))
     assigned = success(client.get("/v2/workshop/tasks", headers=worker))
-    assert len(assigned) == 3 and {task["material"] for task in assigned} == {"ACIER"}
-    assert operator_workshops(operator) == {Workshop.ACIER}
+    assert len(assigned) == 3 and {task["material"] for task in assigned} == {material}
+    assert operator_workshops(operator) == {Workshop(material)}
     ids = {task["station"]: task["id"] for task in assigned}
-    first = f"/v2/workshop/tasks/{ids['ACIER_DEBIT']}"
-    next_task = f"/v2/workshop/tasks/{ids['ACIER_ASSEMBLAGE']}"
-    final_task = f"/v2/workshop/tasks/{ids['ACIER_CONTROLE']}"
+    first = f"/v2/workshop/tasks/{ids[stations[0].code]}"
+    next_task = f"/v2/workshop/tasks/{ids[stations[1].code]}"
+    final_task = f"/v2/workshop/tasks/{ids[stations[2].code]}"
 
     assert client.post(next_task + "/start", headers=worker, json={"request_id": "early-start"}).status_code == 409
     success(client.post(first + "/start", headers=worker, json={"request_id": "start-debit"}))
@@ -140,7 +174,7 @@ def test_steel_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_
     for index, route in enumerate((first, next_task, final_task)):
         if index:
             success(client.post(route + "/start", headers=worker, json={"request_id": f"start-{index}"}))
-        report = {"request_id": f"steel-complete-{index}", "quantity": 2}
+        report = {"request_id": f"pilot-complete-{index}", "quantity": 2}
         completion = success(client.post(route + "/complete", headers=worker, json=report))
         assert completion["completed_quantity"] == 2
         assert success(client.post(route + "/complete", headers=worker, json=report)) == completion
@@ -171,5 +205,34 @@ def test_order_material_enum_upgrade_is_additive_on_postgres():
         conn.exec_driver_sql("INSERT INTO orders VALUES (2, 'ACIER')")
         assert conn.exec_driver_sql("SELECT id, material::text FROM orders ORDER BY id").all() == [(1, "PVC"), (2, "ACIER")]
         with Operations.context(MigrationContext.configure(conn)), pytest.raises(RuntimeError, match="relire les dossiers ACIER"):
+            migration.downgrade()
+    engine.dispose()
+
+
+def test_roller_shutter_order_material_is_additive_on_postgres():
+    host = os.environ.get("MMG_STEEL_PG_HOST")
+    if not host:
+        pytest.skip("PostgreSQL éphémère non fourni pour la migration VOLET ROULANT")
+    engine = sa.create_engine(sa.URL.create("postgresql+psycopg2", database="postgres",
+        query={"host": host, "port": "55472"}))
+    filename = Path(__file__).resolve().parents[1] / "backend/alembic/versions/p4e8f2a6b910_allow_roller_shutter_workshop_orders.py"
+    spec = importlib.util.spec_from_file_location("workshop_shutter_migration", filename)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE SCHEMA recipe_shutter")
+        conn.exec_driver_sql("SET LOCAL search_path TO recipe_shutter")
+        conn.exec_driver_sql("CREATE TYPE materialtype AS ENUM ('PVC', 'ALU', 'UNKNOWN', 'ACIER')")
+        conn.exec_driver_sql("CREATE TABLE orders (id int PRIMARY KEY, material materialtype)")
+        conn.exec_driver_sql("INSERT INTO orders VALUES (1, 'ACIER')")
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.upgrade()
+    with engine.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL search_path TO recipe_shutter")
+        conn.exec_driver_sql("INSERT INTO orders VALUES (2, 'VOLET_ROULANT')")
+        assert conn.exec_driver_sql("SELECT id, material::text FROM orders ORDER BY id").all() == [
+            (1, "ACIER"), (2, "VOLET_ROULANT"),
+        ]
+        with Operations.context(MigrationContext.configure(conn)), pytest.raises(RuntimeError, match="relire les dossiers VOLET_ROULANT"):
             migration.downgrade()
     engine.dispose()

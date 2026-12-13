@@ -157,6 +157,8 @@ def _dimensions(text):
 def _material_candidates(text):
     folded = _fold(text)
     candidates = []
+    if re.search(r"(?m)^[ 	]*(?:atelier|gamme atelier)[ 	]*:[ 	]*volet[ _-]+roulant[ 	]*$", folded):
+        candidates.append("VOLET_ROULANT")
     # The word « acier » alone may describe hardware or reinforcements on a PVC/ALU position.
     if re.search(r"(?m)^[ \t]*(?:matiere|materiau)[ \t]*:[ \t]*acier\b", folded):
         candidates.append("ACIER")
@@ -498,8 +500,8 @@ def parse_workshop_pdf(content: bytes) -> dict:
         if _bank_line(client):
             client = ""
         materials = _material_candidates(all_text)
-        # Steel must be identified on the position or explicitly confirmed by the Bureau.
-        default_material = materials[0] if len(materials) == 1 and materials[0] != "ACIER" else None
+        # Only the historical PVC/ALU materials are inferred from the whole document.
+        default_material = materials[0] if len(materials) == 1 and materials[0] in {"PVC", "ALU"} else None
         positions, crops, warnings = [], [], []
         seen = {}
         for page_index, (text, offsets) in enumerate(pages):

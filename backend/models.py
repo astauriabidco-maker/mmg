@@ -10,6 +10,7 @@ class MaterialType(str, enum.Enum):
     ALU = "ALU"
     UNKNOWN = "UNKNOWN"
     ACIER = "ACIER"
+    VOLET_ROULANT = "VOLET_ROULANT"
 
 class StationRange(str, enum.Enum):
     PVC = "PVC"

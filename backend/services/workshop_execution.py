@@ -547,7 +547,7 @@ def create_workshop_order(db, payload, current_user):
             fail("Quantité entière strictement positive requise", 422)
         material = p.get("material")
         if material not in WORKSHOP_MATERIALS:
-            fail("Matériau explicite PVC, ALU ou ACIER requis", 422)
+            fail("Matériau ou atelier explicitement confirmé requis", 422)
         w, h = p.get("width"), p.get("height")
         position_type = p.get("position_type", "FABRICATION")
         if position_type not in ("FABRICATION", "ACCESSORY"):
@@ -708,7 +708,7 @@ def order_assignment_plan(db, batch_id, username, expected_revision, material, c
     user = actor(db, current_user)
     require(db, user, "planning:assign", "PROD_EDIT")
     if material != "ALL" and material not in WORKSHOP_MATERIALS:
-        fail("Atelier invalide : choisissez Tous, PVC, ALU ou ACIER", 422)
+        fail("Périmètre atelier invalide", 422)
     batch = batch_by_id(db, batch_id, lock=lock)
     if batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS"):
         fail("Le dossier doit être diffusé et ouvert")

@@ -76,7 +76,10 @@ export const workshopMaterials = [
     { code: 'PVC', label: 'PVC' },
     { code: 'ALU', label: 'Aluminium' },
     { code: 'ACIER', label: 'Acier' },
+    { code: 'VOLET_ROULANT', label: 'Volet roulant' },
 ];
+
+export const workshopCodeLabel = code => code?.replaceAll('_', ' ');
 
 export function positionsForWorkshop(order,material='ALL') {
  return (order.positions||[]).filter(position=>material==='ALL'||position.material===material);

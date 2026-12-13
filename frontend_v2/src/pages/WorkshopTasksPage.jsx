@@ -11,6 +11,7 @@ import { WorkshopTechnicalDocumentsOperator } from '../components/WorkshopTechni
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
 import { isBlocked, isClosed, isRunning, operationCanStart, operationSignals, sortByAttention, workshopDay, urgencyClass } from '../utils/workshopSignals';
+import { workshopCodeLabel } from '../utils/workshopCoordination';
 import { productionSummary } from '../utils/workshopOverview';
 import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { userHasPermission } from '../utils/roleNavigation';
@@ -337,7 +338,7 @@ export default function WorkshopTasksPage() {
                         <h3>Commande {group.tasks[0].order_reference}</h3><div aria-label="Lots du chantier">{[...new Set(group.tasks.map(t=>t.station))].map(code=>{const members=group.tasks.filter(t=>t.station===code);return members.length>1&&<Button type="button" variant="secondary" key={code} disabled={pending||lotBusy||Boolean(attempt.current)} onClick={()=>{selectOperation(members[0].id);setDrawerView('lots');}}>Lot · {members[0].station_name||code} · {members.length} positions</Button>;})}</div>
                         {group.tasks.map(task => <button key={task.id} disabled={pending || lotBusy || Boolean(attempt.current)} aria-label={`${task.order_reference} / ${task.position_reference} ${stationLabel(task)} · ${relayStatus(task)} · ${task.completed_quantity || 0} / ${task.quantity} pièces · Affecté à : ${task.assigned_to || 'équipe'}`} aria-pressed={task.id === selectedId} onClick={() => { selectOperation(task.id); taskDrawer.current?.close(); }} className={`operator-task-choice ${urgencyClass(signalsFor(task))}`}>
                             <strong>{stationLabel(task)}</strong>
-                            <span>Position {task.position_reference} · {task.material || task.station?.split('_')[0]}</span>
+                            <span>Position {task.position_reference} · {workshopCodeLabel(task.material) || task.station?.split('_')[0]}</span>
                             <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />
                             <span>{task.completed_quantity || 0} / {task.quantity} pièces réalisées{task.machine_running && task.machine_name ? ` · ${task.machine_name}` : ''}</span>
                             {!finished(task) && <span className="operator-available">{available(task)} pièce(s) disponible(s)</span>}
@@ -350,7 +351,7 @@ export default function WorkshopTasksPage() {
 <section aria-label="Fiche technique de la position" className="operator-technical-panel">
 <header className="operator-technical-head"><div><p><strong>{stationLabel(selected)}</strong> · Commande {selected.order_reference}</p><h2><small>Position</small> {selected.position_reference}</h2></div><div className="operator-status"><WorkshopSignalBadges signals={signalsFor(selected)}/></div></header>
 <div className="operator-plan"><WorkshopPositionCard key={selected.id} position={{...selected,reference:selected.position_reference,id:selected.position_id}} showOperations={false} prominent visualOnly /></div>
-<dl className="operator-technical-tiles"><div><dt>Système / gamme</dt><dd>{selected.system_type || 'Non renseigné'}</dd></div><div><dt>Couleur</dt><dd>{selected.color || 'Non renseignée'}</dd></div><div><dt>Ouverture / point de vue</dt><dd>{selected.bureau_spec?.opening || 'Non renseignée'}</dd></div><div><dt>Quantité · matière · dimensions (mm)</dt><dd>{selected.quantity} · {selected.material || '—'} · {selected.width ?? '—'} × {selected.height ?? '—'}</dd></div></dl>
+<dl className="operator-technical-tiles"><div><dt>Système / gamme</dt><dd>{selected.system_type || 'Non renseigné'}</dd></div><div><dt>Couleur</dt><dd>{selected.color || 'Non renseignée'}</dd></div><div><dt>Ouverture / point de vue</dt><dd>{selected.bureau_spec?.opening || 'Non renseignée'}</dd></div><div><dt>Quantité · {selected.material === 'VOLET_ROULANT' ? 'atelier' : 'matière'} · dimensions (mm)</dt><dd>{selected.quantity} · {workshopCodeLabel(selected.material) || '—'} · {selected.width ?? '—'} × {selected.height ?? '—'}</dd></div></dl>
 <section aria-label="Consignes du bureau" className="operator-bureau-note"><AlertTriangle aria-hidden="true"/><div><h3>Consignes du bureau</h3><p>{selected.bureau_spec?.instructions || selected.order_notes || 'Aucune consigne complémentaire.'}</p><small>Date attendue : {formatDate(selected.due_date)} · Révision {selected.revision ?? '—'}</small></div><Button onClick={()=>detailsDrawer.current?.showModal()}>Détails</Button></section>
 {next && <section aria-label="Relais vers le poste suivant" className="operator-next"><span><strong>Poste suivant · {stationLabel(next)}</strong> · {relayOwner(next)||'Sans opérateur'} · {relayStatus(next)} · {next.available_quantity} pièce(s) disponible(s)</span>{canGoToNext && <Button disabled={disabled} onClick={()=>{setStation('');setTeam('');selectOperation(next.id);}}>Passer au poste suivant</Button>}</section>}
 </section>
