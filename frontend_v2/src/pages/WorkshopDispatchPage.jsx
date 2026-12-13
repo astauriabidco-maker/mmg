@@ -1,6 +1,7 @@
 import WorkshopStationAssignment from '../components/WorkshopStationAssignment';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import WorkshopBoard from '../components/WorkshopBoard';
+import { InternalActivitiesManager } from '../components/WorkshopInternalActivities';
 import WorkshopOrderAssignment from '../components/WorkshopOrderAssignment';
 import WorkshopOrderThumbnail from '../components/WorkshopOrderThumbnail';
 import WorkshopCoordination from '../components/WorkshopCoordination';
@@ -326,7 +327,7 @@ export default function WorkshopDispatchPage() {
         const updated = client.getQueryData(ordersKey)?.find(order => order.id === bureauOrder?.id);
         if (bureauMode && bureauOrder?.status === 'DRAFT' && updated?.status === 'TO_ASSIGN') setFeedback(releasedFeedback);
     };
-    const changeWorkspace = value => { if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer d’espace et les abandonner ?'))return; coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1); setWorkspace(value); setFeedback(''); setStatus('ALL'); setSignalFilter('ALL'); setSearch(''); };
+    const changeWorkspace = value => { if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer d’espace et les abandonner ?'))return; coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1); setWorkspace(value); if(material==='AUTRES')setMaterial('ALL'); setFeedback(''); setStatus('ALL'); setSignalFilter('ALL'); setSearch(''); };
 
     const openBureau = useMutation({
         mutationFn: async ({ order, control, technical, revision }) => ({ control, technical, revision, detail: (await api.get(`/v2/workshop/orders/${order.id}`, { params: { bureau: true } })).data }),
@@ -352,12 +353,21 @@ export default function WorkshopDispatchPage() {
         { title: bureauMode ? 'Transmis au chef d’atelier' : 'À répartir', description: bureauMode ? 'Le chef d’atelier organise les postes et affecte les opérateurs.' : 'Dossiers validés par le bureau.', items: filtered.filter(order => order.status === 'TO_ASSIGN') },
         { title: 'En atelier et historique', description: 'Suivi des dossiers affectés, en cours et terminés.', items: filtered.filter(order => !['DRAFT', 'TO_ASSIGN'].includes(order.status)) },
     ];
-    const materialControls=<div className="mmg-workshop-controls" role="group" aria-label="Atelier de destination">{[['ALL','Tous les ateliers'], ...workshopMaterials.map(({code})=>[code,'Atelier '+workshopCodeLabel(code)])].map(([value,label])=><Button key={value} variant={material===value?'primary':'secondary'} aria-label={label+' ('+ordersForWorkshop(orders,value).length+')'} aria-pressed={material===value} onClick={()=>{if(coordinationBusy||Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current&&!window.confirm('Des modifications ne sont pas enregistrées. Changer d’atelier et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1);setMaterial(value);}}>{value==='ALL'?'Tous':workshopCodeLabel(value)} ({ordersForWorkshop(orders,value).length})</Button>)}</div>;
+    const materialControls=<div className="mmg-workshop-controls" role="group" aria-label="Atelier de destination">{[['ALL','Tous les ateliers'], ...workshopMaterials.map(({code})=>[code,'Atelier '+workshopCodeLabel(code)]), ...(!bureauMode && canAssign ? [['AUTRES','Atelier AUTRES']] : [])].map(([value,label])=><Button key={value} variant={material===value?'primary':'secondary'} aria-label={value==='AUTRES'?label:label+' ('+ordersForWorkshop(orders,value).length+')'} aria-pressed={material===value} onClick={()=>{if(coordinationBusy||Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current&&!window.confirm('Des modifications ne sont pas enregistrées. Changer d’atelier et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1);setMaterial(value);}}>{value==='ALL'?'Tous':workshopCodeLabel(value)}{value!=='AUTRES' && ' ('+ordersForWorkshop(orders,value).length+')'}</Button>)}</div>;
     const headerActions=<div className="mmg-workshop-header-actions flex flex-wrap gap-2">{!bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); void client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>;
     const workspaceControls=canEdit && canViewAtelier && <div role="group" aria-label="Espace de travail" className="flex flex-wrap gap-2">
             <Button variant={bureauMode ? 'primary' : 'secondary'} aria-pressed={bureauMode} onClick={() => changeWorkspace('bureau')}>Préparation bureau</Button>
             <Button variant={!bureauMode ? 'primary' : 'secondary'} aria-pressed={!bureauMode} onClick={() => changeWorkspace('atelier')}>Répartition atelier</Button>
         </div>;
+    if (!bureauMode && canAssign && material === 'AUTRES') return <section aria-label="Atelier AUTRES"
+        className="mmg-chief-workspace space-y-4 rounded-xl bg-slate-50 p-4 md:p-6">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-2xl font-bold">Mon atelier · AUTRES</h2>
+            {materialControls}
+            {workspaceControls}
+        </header>
+        <InternalActivitiesManager user={user} />
+    </section>;
     return <section aria-labelledby="workshop-dispatch-title" data-mmg-office={bureauMode ? "preparation" : undefined} className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode?'mmg-chief-workspace':''} ${!bureauMode&&detailed?'mmg-detail-workspace':''}`}>
         <header className="flex flex-wrap items-start justify-between gap-4">
             <div><h2 id="workshop-dispatch-title" className="text-2xl font-bold">{bureauMode ? 'Préparation bureau' : detailed ? 'Répartition des commandes' : 'Mon atelier'}</h2>{(bureauMode||detailed)&&<p className="mt-2 text-sm text-slate-600">{bureauMode ? 'Importer le devis, contrôler le dossier et le transmettre au chef d’atelier.' : detailed ? 'Du dossier validé aux postes de fabrication.' : 'Recevoir les commandes, répartir le travail et coordonner les équipes.'}</p>}</div>

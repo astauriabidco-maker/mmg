@@ -1,4 +1,4 @@
-from sqlalchemy import Date, Column, Integer, String, Enum as SAEnum, DateTime, ForeignKey, Float, Boolean, Text, UniqueConstraint, Numeric, JSON, Index, CheckConstraint, LargeBinary
+from sqlalchemy import Date, Column, Integer, BigInteger, String, Enum as SAEnum, DateTime, ForeignKey, Float, Boolean, Text, UniqueConstraint, Numeric, JSON, Index, CheckConstraint, LargeBinary
 from sqlalchemy.orm import deferred, relationship
 from .database import Base
 from .core.time import utcnow
@@ -908,6 +908,48 @@ class WorkshopProductionGoal(Base):
     archived = Column(Boolean, nullable=False, default=False, server_default="false")
     created_by = Column(String(200), nullable=False)
     created_at = Column(DateTime, nullable=False, default=utcnow)
+
+
+class WorkshopInternalActivity(Base):
+    __tablename__ = "workshop_internal_activities"
+
+    id = Column(Integer, primary_key=True)
+    category = Column(String(40), nullable=False)
+    activity_type = Column(String(50), nullable=False)
+    title = Column(String(160), nullable=False)
+    instructions = Column(Text, nullable=False)
+    estimated_minutes = Column(Integer)
+    assignee_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    running_user_id = Column(Integer, ForeignKey("users.id"), unique=True)
+    status = Column(String(16), nullable=False)
+    active_since = Column(DateTime)
+    elapsed_ms = Column(BigInteger, nullable=False)
+    reason = Column(Text)
+    completed_at = Column(DateTime)
+    created_at = Column(DateTime, nullable=False)
+    revision = Column(Integer, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "(status = 'IN_PROGRESS' AND active_since IS NOT NULL AND running_user_id IS NOT NULL) "
+            "OR (status IN ('PENDING','PAUSED','BLOCKED','COMPLETED') AND active_since IS NULL AND running_user_id IS NULL)",
+            name="ck_workshop_activity_state",
+        ),
+        CheckConstraint("elapsed_ms >= 0", name="ck_workshop_activity_elapsed"),
+    )
+
+
+class WorkshopInternalActivityEvent(Base):
+    __tablename__ = "workshop_internal_activity_events"
+
+    id = Column(Integer, primary_key=True)
+    activity_id = Column(Integer, ForeignKey("workshop_internal_activities.id"), nullable=False, index=True)
+    request_id = Column(String(36), nullable=False, unique=True)
+    fingerprint = Column(String(64), nullable=False)
+    actor = Column(String(200), nullable=False)
+    action = Column(String(16), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+    response = Column(JSON, nullable=False)
 
 
 class WorkshopTechnicalDocument(Base):

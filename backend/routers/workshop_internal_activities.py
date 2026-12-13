@@ -1,0 +1,80 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import Session
+
+from ..core.security import get_current_user
+from ..database import get_db
+from ..services import workshop_execution as execution, workshop_internal_activities as activity
+
+router = APIRouter(prefix="/v2/workshop/internal-activities", tags=["Workshop internal activities"])
+ShortCode = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class Request(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+
+
+class CreateActivity(Request):
+    category: ShortCode
+    activity_type: ShortCode
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    instructions: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+    estimated_minutes: int | None = Field(default=None, gt=0, le=1440, strict=True)
+
+
+class VersionedAction(Request):
+    revision: int = Field(ge=1, strict=True)
+
+
+class Assignment(VersionedAction):
+    operator_id: int = Field(gt=0, strict=True)
+
+
+class ActivityAction(VersionedAction):
+    reason: Reason | None = None
+
+
+def current_actor(db: Session = Depends(get_db), identity: dict = Depends(get_current_user)):
+    return execution.actor(db, identity)
+
+
+def mutate(db, user, action, request, activity_id=None):
+    try:
+        return activity.perform(db, user, action, request.model_dump(mode="json"), activity_id)
+    except (IntegrityError, OperationalError) as error:
+        db.rollback()
+        raise HTTPException(409, "Modification concurrente. Rechargez l’activité avant de réessayer.") from error
+
+
+@router.get("/catalog")
+def catalog(db: Session = Depends(get_db), user=Depends(current_actor)):
+    return activity.catalog(db, user)
+
+
+@router.get("")
+def get_activities(mine: bool = True, db: Session = Depends(get_db), user=Depends(current_actor)):
+    return activity.listings(db, user, mine)
+
+
+@router.post("", status_code=201)
+def create(payload: CreateActivity, db: Session = Depends(get_db), user=Depends(current_actor)):
+    return mutate(db, user, "create", payload)
+
+
+@router.patch("/{activity_id}/assignment")
+def assign(activity_id: int, payload: Assignment, db: Session = Depends(get_db), user=Depends(current_actor)):
+    return mutate(db, user, "assign", payload, activity_id)
+
+
+@router.post("/{activity_id}/{action}")
+def act(activity_id: int, action: Literal["start", "pause", "block", "unblock", "complete"],
+        payload: ActivityAction, db: Session = Depends(get_db), user=Depends(current_actor)):
+    if action in ("pause", "block", "unblock") and not payload.reason:
+        raise HTTPException(422, "Renseignez le motif de cette action.")
+    return mutate(db, user, action, payload, activity_id)

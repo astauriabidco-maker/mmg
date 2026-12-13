@@ -64,7 +64,14 @@ def kiosk_operators(response: Response, db: Session = Depends(database.get_db), 
     counts = {}
     for label in labels.values():
         counts[label.casefold()] = counts.get(label.casefold(), 0) + 1
-    result = [{"id": user.id, "display_name": labels[user.id] if counts[labels[user.id].casefold()] == 1 else f"{labels[user.id]} ({user.username})"} for user in users if workshop is None or workshop in operator_workshops(user)]
+    internal_assignees = set()
+    if workshop is Workshop.AUTRES:
+        activity = models.WorkshopInternalActivity
+        internal_assignees = {operator_id for (operator_id,) in db.query(activity.assignee_id).filter(
+            activity.assignee_id.isnot(None), activity.status != "COMPLETED",
+        ).distinct()}
+    result = [{"id": user.id, "display_name": labels[user.id] if counts[labels[user.id].casefold()] == 1 else f"{labels[user.id]} ({user.username})"}
+              for user in users if workshop is None or workshop in operator_workshops(user) or user.id in internal_assignees]
     return sorted(result, key=lambda item: (item["display_name"].casefold(), item["id"]))
 
 

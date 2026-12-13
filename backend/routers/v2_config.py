@@ -351,6 +351,7 @@ def set_operator_access(
         if (
             db.query(models.WorkshopSession).filter_by(active_user_id=user_id).first()
             or db.query(models.WorkshopMachineCycle).filter_by(user_id=user_id, ended_at=None).first()
+            or db.query(models.WorkshopInternalActivity).filter_by(running_user_id=user_id).first()
         ):
             raise HTTPException(409, "Clôturez la session ou le cycle atelier avant de désactiver ce compte.")
     operator.is_active = payload.is_active

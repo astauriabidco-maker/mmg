@@ -2,7 +2,8 @@ import WorkshopOperatorLot from '../components/WorkshopOperatorLot';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { InternalActivitiesOperator } from '../components/WorkshopInternalActivities';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { API_BASE_URL, getAccessToken } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -55,6 +56,12 @@ function formatDate(value, withTime = false) {
 }
 
 export default function WorkshopTasksPage() {
+    const [params] = useSearchParams();
+    const { user } = useAuth();
+    return user?.kiosk && params.get("atelier") === "AUTRES" ? <InternalActivitiesOperator /> : <WorkshopProductionTasksPage />;
+}
+
+function WorkshopProductionTasksPage() {
     const { user, logout } = useAuth();
     const queryClient = useQueryClient();
     const navigate = useNavigate();

@@ -821,6 +821,11 @@ def assign_task(db, task_id, payload, current_user):
 
 
 def open_operator_session(db, task, user, now, responsible):
+    operator = db.query(m.User).filter_by(id=user.id).populate_existing().with_for_update().one()
+    if not operator.is_active:
+        fail("Utilisateur inactif ou inconnu", 403)
+    if db.query(m.WorkshopInternalActivity).filter_by(running_user_id=user.id).first():
+        fail("Cet opérateur a déjà un chronomètre actif sur une activité interne")
     if db.query(m.WorkshopSession).filter_by(active_user_id=user.id).first():
         fail("Cet opérateur a déjà une session active sur une autre opération")
     log = m.ProductionLog(order_id=task.order_id, station=task.station,
