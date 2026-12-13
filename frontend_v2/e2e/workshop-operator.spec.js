@@ -773,15 +773,27 @@ test('recherche référence et préparation accessoire restent accessibles sans 
  await session(page);const state=await mockWorkshop(page,[makeTask({bureau_spec:{opening:'À droite',accessory_preparation:'Préparation accessoire fictive',instructions:'Consigne fictive'}}),makeTask({id:102,position_reference:'AUTRE-POSITION'})]);await page.goto('/workshop/tasks');await page.getByLabel('Rechercher une référence',{exact:true}).fill('AUTRE-POSITION');await page.getByRole('button',{name:'Rechercher',exact:true}).click();await expect(page.locator('.operator-task-choice:visible')).toHaveCount(1);await page.locator('.operator-drawer-search input').fill('');await expect(page.locator('.operator-task-choice:visible')).toHaveCount(2);await page.getByRole('button',{name:'Fermer les fiches',exact:true}).click();await choose(page,'POS-TEST-A');await page.getByRole('button',{name:'Détails',exact:true}).click();await expect(page.getByRole('dialog',{name:'Consignes et suivi'})).toContainText('Préparation accessoire fictive');expect(state.commands).toEqual([]);
 });
 
-for (const viewport of [{ width: 2560, height: 1440 }, { width: 1920, height: 1080 }]) {
-    test(`le croquis B1 ouvre sa fiche sans défilement en ${viewport.width} × ${viewport.height}`, async ({ page }) => {
+const steelSheet = {
+    position_reference: 'B1', internal_order_reference: 'AT-10',
+    material: 'ACIER', quantity: 2, system_type: 'Gamme de recette acier', bureau_spec: { opening: 'Vue de face' },
+};
+const aluSheet = {
+    position_reference: 'BAT D', internal_order_reference: 'AT-3', material: 'ALU', quantity: 1,
+    width: 1010, height: 2100, system_type: 'Cortizo COR 70 INDUSTRIAL',
+    bureau_spec: { opening: 'Ouverture extérieure · DIN G · plan annexe en vue extérieure' },
+};
+for (const { viewport, position, dimensions, material, quantity } of [
+    { viewport: { width: 2560, height: 1440 }, position: steelSheet, dimensions: /900 × 1\s100\smm/, material: 'Acier', quantity: '2 pièces' },
+    { viewport: { width: 1920, height: 1080 }, position: steelSheet, dimensions: /900 × 1\s100\smm/, material: 'Acier', quantity: '2 pièces' },
+    { viewport: { width: 1024, height: 768 }, position: aluSheet, dimensions: /1\s010 × 2\s100\smm/, material: 'Aluminium', quantity: '1 pièce' },
+]) {
+    test(`le croquis ${position.position_reference} ouvre sa fiche sans défilement en ${viewport.width} × ${viewport.height}`, async ({ page }) => {
         await page.setViewportSize(viewport);
         await session(page);
-        const source = '/api/v2/workshop/positions/20/visual?v=recette-b1';
+        const source = '/api/v2/workshop/positions/20/visual?v=recette';
         const state = await mockWorkshop(page, [makeTask({
-            position_reference: 'B1', internal_order_reference: 'AT-10', status: 'IN_PROGRESS', active_operator: 'operator-a',
-            material: 'ACIER', quantity: 2, system_type: 'Gamme de recette acier', color: 'RAL 7016',
-            position_type: 'FABRICATION', visual_url: source, bureau_spec: { opening: 'Vue de face' },
+            ...position, status: 'IN_PROGRESS', active_operator: 'operator-a',
+            color: 'RAL 7016', position_type: 'FABRICATION', visual_url: source,
         })]);
         const png = await page.evaluate(() => {
             const canvas = document.createElement('canvas');
@@ -808,31 +820,41 @@ for (const viewport of [{ width: 2560, height: 1440 }, { width: 1920, height: 10
         await page.goto('/workshop/tasks');
         const trigger = selected(page).getByRole('button', { name: 'Voir le croquis et les caractéristiques' });
         await trigger.locator('img').click();
-        const sheet = page.getByRole('dialog', { name: 'Position B1' });
+        const sheet = page.getByRole('dialog', { name: `Position ${position.position_reference}` });
         await expect(sheet).toBeVisible();
-        await expect(sheet.getByText('Fiche technique · AT-10 · ACIER')).toBeVisible();
-        for (const value of ['2 pièces', 'Acier', 'RAL 7016', 'Gamme de recette acier', 'Fabrication', 'Vue de face']) {
+        await expect(sheet.getByText(`Fiche technique · ${position.internal_order_reference} · ${position.material}`)).toBeVisible();
+        for (const value of [quantity, material, 'RAL 7016', position.system_type, 'Fabrication', position.bureau_spec.opening]) {
             await expect(sheet.getByText(value, { exact: true })).toBeVisible();
         }
-        await expect(sheet.locator('.position-sheet-dimensions')).toHaveText(/900 × 1\s100\smm/);
-        const plan = sheet.getByRole('img', { name: 'Croquis coté de la position B1' });
+        await expect(sheet.locator('.position-sheet-dimensions')).toHaveText(dimensions);
+        const plan = sheet.getByRole('img', { name: `Croquis coté de la position ${position.position_reference}` });
         await expect.poll(() => plan.evaluate(image => image.naturalWidth)).toBe(750);
         expect(visualAuthorization).toBe('Bearer synthetic-operator-a');
 
         for (const view of ['Vue entière', 'Agrandir']) {
             await sheet.getByRole('button', { name: view }).click();
             await expect(sheet.getByRole('button', { name: view })).toHaveAttribute('aria-pressed', 'true');
-            expect(await sheet.evaluate(dialog => {
+            const geometry = await sheet.evaluate(dialog => {
                 const fits = element => {
                     const { x, y, right, bottom } = element.getBoundingClientRect();
                     return x >= 0 && y >= 0 && right <= innerWidth && bottom <= innerHeight;
                 };
-                const drawing = dialog.querySelector('.position-sheet-drawing').getBoundingClientRect();
-                const properties = dialog.querySelector('.position-sheet-properties').getBoundingClientRect();
-                return dialog.scrollWidth === dialog.clientWidth && dialog.scrollHeight === dialog.clientHeight
-                    && drawing.right < properties.left && drawing.bottom === properties.bottom
-                    && [...dialog.querySelectorAll('button, dd, .position-sheet-viewer img')].every(fits);
-            })).toBe(true);
+                const drawing = dialog.querySelector('.position-sheet-drawing');
+                const properties = dialog.querySelector('.position-sheet-properties');
+                const buttons = [...dialog.querySelectorAll('button')];
+                return {
+                    overflow: [dialog.scrollWidth - dialog.clientWidth, dialog.scrollHeight - dialog.clientHeight],
+                    bothPanelsVisible: fits(drawing) && fits(properties)
+                        && drawing.getBoundingClientRect().right < properties.getBoundingClientRect().left
+                        && drawing.getBoundingClientRect().bottom === properties.getBoundingClientRect().bottom,
+                    controlsVisible: buttons.every(button => fits(button) && button.getBoundingClientRect().height >= 54),
+                    contentVisible: [...dialog.querySelectorAll('dd,dt,.position-sheet-dimensions,.position-sheet-viewer img')].every(fits),
+                };
+            });
+            expect(geometry.overflow, 'La fiche ne déborde pas de la fenêtre').toEqual([0, 0]);
+            expect(geometry.bothPanelsVisible).toBe(true);
+            expect(geometry.controlsVisible).toBe(true);
+            expect(geometry.contentVisible).toBe(true);
         }
         await sheet.getByRole('button', { name: 'Vue entière' }).click();
         if (viewport.width === 2560) await page.screenshot({ path: test.info().outputPath('fiche-B1-synthetique.png') });
