@@ -19,135 +19,82 @@
 .operator-enriched-sheet button { font: inherit; }
 .operator-enriched-sheet button:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .operator-enriched-sheet ::selection { background: #d4e9f8; color: var(--ink); }
-.operator-enriched-sheet .sheet {
-    min-height: 100dvh;
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    gap: 28px;
-    padding: 38px 56px 40px;
-}
-.operator-enriched-sheet .top {
-    display: flex;
-    align-items: center;
-    gap: 40px;
-    border-bottom: 1px solid var(--line);
-    padding-bottom: 25px;
-}
-.operator-enriched-sheet .brand { width: 252px; height: auto; display: block; mix-blend-mode: multiply; }
-.operator-enriched-sheet .identity { border-left: 1px solid var(--line); padding-left: 40px; }
+
+.operator-enriched-sheet .top { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.operator-enriched-sheet .brand { height: auto; display: block; mix-blend-mode: multiply; }
+.operator-enriched-sheet .identity { border-left: 1px solid var(--line); }
 .operator-enriched-sheet .sheet-title, .operator-enriched-sheet .panel-title, .operator-enriched-sheet h3, .operator-enriched-sheet p, .operator-enriched-sheet dl, .operator-enriched-sheet figure { margin: 0; }
-.operator-enriched-sheet .sheet-title { font-size: 58px; font-weight: 700; line-height: 1.05; letter-spacing: -.025em; }
-.operator-enriched-sheet .subtitle { margin-top: 9px; font-size: 25px; color: var(--muted); font-weight: 600; }
+.operator-enriched-sheet .sheet-title { font-weight: 700; line-height: 1.05; letter-spacing: -.025em; }
+.operator-enriched-sheet .subtitle { color: var(--muted); font-weight: 600; }
 .operator-enriched-sheet .top .primary { margin-left: auto; }
 .operator-enriched-sheet button {
     border: 1px solid var(--accent);
     border-radius: 8px;
-    min-height: 52px;
-    padding: 10px 24px;
     background: var(--accent-wash);
     color: var(--accent-strong);
     cursor: pointer;
-    font-size: 20px;
     font-weight: 700;
     line-height: 1.15;
 }
 .operator-enriched-sheet button:hover { background: #d4e9f8; }
-.operator-enriched-sheet .primary {
-    min-height: 58px;
-    background: var(--accent);
-    color: #fff;
-    font-size: 22px;
-}
+.operator-enriched-sheet .primary { background: var(--accent); color: #fff; }
 .operator-enriched-sheet .primary:hover { background: var(--accent-strong); }
-.operator-enriched-sheet .workspace {
-    display: grid;
-    grid-template-columns: minmax(0, 1.63fr) minmax(0, 1fr);
-    gap: 30px;
-    min-height: 0;
-}
-.operator-enriched-sheet .blueprints, .operator-enriched-sheet .specs {
-    border: 1px solid var(--line);
-    border-radius: 14px;
+.operator-enriched-sheet .workspace { display: grid; min-height: 0; }
+.operator-enriched-sheet .technical, .operator-enriched-sheet .specs {
     min-width: 0;
     min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: 14px;
     background: var(--surface);
 }
-.operator-enriched-sheet .blueprints {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-}
+.operator-enriched-sheet .technical { position: relative; overflow: clip; }
 .operator-enriched-sheet .panel-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 18px;
-    padding: 23px 28px 21px;
+    gap: 12px;
+    padding: clamp(8px, 1.4dvh, 23px) clamp(12px, 1.7vw, 28px);
     border-bottom: 1px solid var(--rule);
 }
-.operator-enriched-sheet .panel-title { font-size: 32px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+.operator-enriched-sheet .panel-title { font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
 .operator-enriched-sheet .orientation { font-size: 20px; font-weight: 600; color: var(--muted); }
-.operator-enriched-sheet .plans {
+.operator-enriched-sheet .drawing {
     display: grid;
-    grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
-    grid-template-rows: minmax(0, .93fr) minmax(0, 1.07fr);
-    grid-template-areas: "front vertical" "horizontal vertical";
-    min-height: 0;
-    background: var(--paper);
-    padding: 8px;
-    border-radius: 0 0 14px 14px;
-}
-.operator-enriched-sheet .drawing { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
-.operator-enriched-sheet .front { grid-area: front; }
-.operator-enriched-sheet .vertical { grid-area: vertical; border-left: 1px solid var(--rule); }
-.operator-enriched-sheet .horizontal { grid-area: horizontal; border-top: 1px solid var(--rule); }
-.operator-enriched-sheet .drawing figcaption {
+    grid-template-rows: auto minmax(0, 1fr);
     min-width: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 15px;
-    padding: 13px 22px 10px;
+    min-height: 0;
 }
+.operator-enriched-sheet .drawing figcaption { flex-wrap: wrap; }
 .operator-enriched-sheet .drawing-name { display: flex; flex-wrap: wrap; column-gap: 13px; row-gap: 3px; align-items: baseline; }
-.operator-enriched-sheet .drawing-name strong { font-size: 26px; font-weight: 730; letter-spacing: -.015em; }
-.operator-enriched-sheet .drawing-name span { font-size: 19px; font-weight: 600; color: var(--muted); }
+.operator-enriched-sheet .drawing-name strong { font-weight: 730; letter-spacing: -.015em; }
+.operator-enriched-sheet .drawing-name span { font-size: clamp(13px, 1.4dvh, 19px); font-weight: 600; color: var(--muted); }
 .operator-enriched-sheet .drawing img {
     display: block;
     width: 100%;
     height: 100%;
     min-height: 0;
     object-fit: contain;
-    padding: 4px 14px 16px;
+    padding: clamp(8px, 1.4dvh, 22px);
 }
-.operator-enriched-sheet .specs { display: flex; flex-direction: column; padding: 25px 31px 24px; }
-.operator-enriched-sheet .spec-lead { border-bottom: 1px solid var(--line); padding-bottom: 19px; }
-.operator-enriched-sheet .dim-label { font-size: 21px; color: var(--muted); font-weight: 650; margin-top: 22px; }
+.operator-enriched-sheet .specs { display: flex; flex-direction: column; }
+.operator-enriched-sheet .spec-lead { border-bottom: 1px solid var(--line); }
+.operator-enriched-sheet .dim-label, .operator-enriched-sheet .summary { color: var(--muted); font-weight: 650; }
 .operator-enriched-sheet .dimensions {
     letter-spacing: -.025em;
-    font-size: 59px;
     line-height: 1.08;
-    margin-top: 5px;
     color: var(--accent-strong);
     font-weight: 750;
     font-variant-numeric: tabular-nums;
 }
-.operator-enriched-sheet .dimensions span { font-size: 27px; letter-spacing: 0; }
-.operator-enriched-sheet .summary { font-size: 21px; font-weight: 620; color: var(--muted); margin-top: 9px; }
-.operator-enriched-sheet .group { padding-top: 23px; }
-.operator-enriched-sheet .group + .group { border-top: 1px solid var(--line); margin-top: 19px; }
-.operator-enriched-sheet .group h3 { font-size: 29px; font-weight: 700; line-height: 1.1; letter-spacing: -.018em; margin-bottom: 9px; }
-.operator-enriched-sheet .spec-row {
-    display: grid;
-    grid-template-columns: minmax(0, 28%) minmax(0, 1fr);
-    column-gap: 13px;
-    align-items: baseline;
-    padding: 11px 0;
-}
+.operator-enriched-sheet .dimensions span { letter-spacing: 0; }
+.operator-enriched-sheet .group + .group { border-top: 1px solid var(--line); }
+.operator-enriched-sheet .group h3 { font-weight: 700; line-height: 1.1; letter-spacing: -.018em; }
+.operator-enriched-sheet .spec-row { display: grid; align-items: baseline; }
 .operator-enriched-sheet .spec-row + .spec-row { border-top: 1px solid var(--rule); }
-.operator-enriched-sheet .spec-row dt, .operator-enriched-sheet .spec-row dd { margin: 0; font-size: 24px; line-height: 1.21; }
+.operator-enriched-sheet .spec-row dt, .operator-enriched-sheet .spec-row dd { margin: 0; }
 .operator-enriched-sheet .spec-row dt { font-weight: 650; color: var(--muted); }
 .operator-enriched-sheet .spec-row dd { font-weight: 710; overflow-wrap: anywhere; }
-.operator-enriched-sheet .spec-row small { display: block; font-size: 20px; font-weight: 550; color: var(--muted); line-height: 1.24; margin-top: 4px; }
+.operator-enriched-sheet .spec-row small { display: block; font-weight: 550; color: var(--muted); }
 .operator-enriched-sheet .parts .spec-row { grid-template-columns: 63px minmax(0, 1fr); }
 .operator-enriched-sheet .parts dt { font-variant-numeric: tabular-nums; color: var(--accent-strong); }
 .operator-enriched-sheet .drawing-zoom {
@@ -164,29 +111,7 @@
 .operator-enriched-sheet .drawing-zoom::backdrop { background: rgba(15,35,48,.48); }
 .operator-enriched-sheet .drawing-zoom[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .operator-enriched-sheet .drawing-zoom .panel-heading { background: var(--surface); }
-.operator-enriched-sheet .drawing-zoom img { display: block; width: 100%; height: 100%; padding: 16px 25px; object-fit: contain; }
-@media (min-width: 1750px) and (min-height: 1100px) { .operator-enriched-sheet .sheet { height: 100dvh; } }
-@media (max-width: 1749px), (max-height: 1099px) {
-    .operator-enriched-sheet .sheet { padding: 27px 30px; gap: 23px; }
-    .operator-enriched-sheet .plans { min-height: 970px; }
-    .operator-enriched-sheet .top { gap: 27px; }
-    .operator-enriched-sheet .identity { padding-left: 27px; }
-    .operator-enriched-sheet .brand { width: 188px; }
-    .operator-enriched-sheet .sheet-title { font-size: 47px; }
-    .operator-enriched-sheet .specs { padding-inline: 23px; }
-    .operator-enriched-sheet .drawing figcaption { flex-wrap: wrap; }
-}
-@media (max-width: 1050px) {
-    .operator-enriched-sheet .workspace { grid-template-columns: minmax(0, 1fr); }
-    .operator-enriched-sheet .top { flex-wrap: wrap; }
-    .operator-enriched-sheet .specs { grid-row: 2; }
-}
-@media (max-width: 650px) {
-    .operator-enriched-sheet .sheet { padding: 18px 14px; }
-    .operator-enriched-sheet .plans { grid-template-columns: 1fr; grid-template-rows: 430px 700px 470px; grid-template-areas: "front" "vertical" "horizontal"; }
-    .operator-enriched-sheet .vertical { border-left: 0; border-top: 1px solid var(--rule); }
-    .operator-enriched-sheet .sheet-title { font-size: 42px; }
-}
+.operator-enriched-sheet .drawing-zoom > img { display: block; width: 100%; height: 100%; padding: 16px 25px; object-fit: contain; }
 .operator-enriched-sheet .drawing-status {
     display: grid;
     place-content: center;
@@ -203,4 +128,111 @@
     position: fixed;
     inset: 0;
     margin: auto;
+}
+.operator-enriched-sheet .sheet {
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(min-content, 1fr);
+    gap: clamp(10px, 1.9dvh, 28px);
+    padding: clamp(12px, 2.4dvh, 38px) clamp(14px, 2.2vw, 56px);
+}
+.operator-enriched-sheet .top {
+    gap: clamp(12px, 1.6vw, 40px);
+    padding-bottom: clamp(10px, 1.5dvh, 25px);
+}
+.operator-enriched-sheet .brand { width: clamp(94px, 11vw, 252px); }
+.operator-enriched-sheet .identity { min-width: 0; padding-left: clamp(12px, 1.6vw, 40px); overflow-wrap: anywhere; }
+.operator-enriched-sheet .sheet-title { font-size: clamp(28px, 4.1dvh, 58px); }
+.operator-enriched-sheet .subtitle { margin-top: clamp(3px, .7dvh, 9px); font-size: clamp(14px, 1.8dvh, 25px); }
+.operator-enriched-sheet button {
+    min-height: clamp(44px, 3.9dvh, 56px);
+    padding: 6px clamp(10px, 1.2vw, 24px);
+    font-size: clamp(14px, 1.55dvh, 22px);
+}
+.operator-enriched-sheet .primary {
+    min-height: clamp(44px, 4.2dvh, 58px);
+    font-size: clamp(14px, 1.65dvh, 22px);
+}
+.operator-enriched-sheet .workspace {
+    grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
+    gap: clamp(12px, 1.2vw, 30px);
+}
+.operator-enriched-sheet .technical .drawing {
+    position: absolute;
+    inset: 0;
+    background: var(--paper);
+}
+.operator-enriched-sheet .technical .drawing figcaption {
+    min-height: clamp(54px, 5.2dvh, 75px);
+    gap: 8px 12px;
+    padding: clamp(6px, .9dvh, 13px) clamp(9px, 1.1vw, 27px);
+}
+.operator-enriched-sheet .technical .drawing .drawing-name strong,
+.operator-enriched-sheet .panel-title { font-size: clamp(19px, 2.3dvh, 33px); }
+.operator-enriched-sheet .specs {
+    grid-row: auto;
+    padding: clamp(11px, 1.75dvh, 25px) clamp(12px, 1.25vw, 31px);
+}
+.operator-enriched-sheet .spec-lead { padding-bottom: clamp(7px, 1.1dvh, 17px); }
+.operator-enriched-sheet .dim-label { margin-top: clamp(5px, 1.4dvh, 19px); font-size: clamp(13px, 1.55dvh, 21px); }
+.operator-enriched-sheet .dimensions { margin-top: 3px; font-size: clamp(31px, 4.1dvh, 59px); }
+.operator-enriched-sheet .dimensions span { font-size: clamp(16px, 1.9dvh, 27px); }
+.operator-enriched-sheet .summary { margin-top: clamp(4px, .6dvh, 9px); font-size: clamp(13px, 1.55dvh, 21px); }
+.operator-enriched-sheet .group { padding-top: clamp(6px, 1.05dvh, 16px); }
+.operator-enriched-sheet .group + .group { margin-top: clamp(4px, .8dvh, 12px); }
+.operator-enriched-sheet .group h3 {
+    margin-bottom: clamp(3px, .5dvh, 8px);
+    font-size: clamp(16px, 2dvh, 29px);
+}
+.operator-enriched-sheet .spec-row {
+    grid-template-columns: minmax(0, 29%) minmax(0, 1fr);
+    column-gap: clamp(7px, .55vw, 13px);
+    padding-block: clamp(2px, .4dvh, 6px);
+}
+.operator-enriched-sheet .spec-row dt,
+.operator-enriched-sheet .spec-row dd { font-size: clamp(14px, 1.62dvh, 23px); line-height: 1.15; }
+.operator-enriched-sheet .spec-row dt { overflow-wrap: anywhere; }
+.operator-enriched-sheet .spec-row small {
+    margin-top: clamp(1px, .28dvh, 4px);
+    font-size: clamp(12.5px, 1.4dvh, 20px);
+    line-height: 1.15;
+}
+.operator-enriched-sheet .specs-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: clamp(8px, 1dvh, 12px);
+    margin-top: auto;
+    padding-top: clamp(8px, 1.4dvh, 16px);
+}
+@media (min-width: 861px) and (max-width: 1450px) and (max-height: 900px) {
+    .operator-enriched-sheet .workspace { grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); }
+    .operator-enriched-sheet .spec-row small { display: inline; }
+    .operator-enriched-sheet .spec-row small::before { content: " · "; white-space: pre; }
+}
+@media (max-width: 860px) {
+    .operator-enriched-sheet .workspace { grid-template-columns: minmax(0, 1fr); }
+    .operator-enriched-sheet .technical { min-height: min(515px, 65dvh); }
+}
+@media (max-width: 520px) {
+    .operator-enriched-sheet .identity { border-left: 0; padding-left: 0; }
+}
+
+.operator-enriched-sheet .cut-drawings {
+    display: grid;
+    grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+}
+.operator-enriched-sheet .cut-drawings .drawing + .drawing { border-left: 1px solid var(--rule); }
+.operator-enriched-sheet .cut-drawings .drawing-name strong { font-size: clamp(18px, 2.2dvh, 31px); }
+.operator-enriched-sheet .cuts-dialog .panel-heading { flex-wrap: wrap; }
+@media (max-width: 860px) {
+    .operator-enriched-sheet .top { flex-wrap: wrap; }
+}
+@media (max-width: 650px) {
+    .operator-enriched-sheet .cut-drawings {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1.15fr) minmax(0, .85fr);
+    }
+    .operator-enriched-sheet .cut-drawings .drawing + .drawing { border-left: 0; border-top: 1px solid var(--rule); }
 }
