@@ -1,26 +1,8 @@
 
 .operator-pvc-sheet .technical, .operator-pvc-sheet .specs { min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-.operator-pvc-sheet .technical { display: grid; grid-template-rows: minmax(0, 440px) minmax(0, 1fr); overflow: clip; }
-.operator-pvc-sheet .plan-content { min-height: 0; display: grid; grid-template-columns: 1.05fr .95fr; align-items: center; gap: 24px; padding: 8px 36px 13px 23px; }
-.operator-pvc-sheet .plan-content img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
-.operator-pvc-sheet .work-note {
-    display: grid;
-    gap: 10px;
-    justify-self: center;
-    width: min(100%, 470px);
-    padding: 23px 26px;
-    margin-right: 95px;
-    color: var(--ink);
-    background: #edf5f9;
-    border: 1px solid #b5c9d6;
-    border-radius: 12px;
-}
-.operator-pvc-sheet .work-note h4 { font-size: 24px; line-height: 1.15; }
-.operator-pvc-sheet .work-note .placement { color: var(--accent-strong); font-size: 34px; font-weight: 750; line-height: 1.1; letter-spacing: -.016em; }
-.operator-pvc-sheet .work-note p { font-size: 20px; font-weight: 600; line-height: 1.3; }
-.operator-pvc-sheet .cut { min-height: 0; min-width: 0; padding: 0 27px 19px; border-top: 1px solid var(--line); }
-.operator-pvc-sheet .cut .panel-heading { padding-inline: 0; border: 0; }
-.operator-pvc-sheet .cut .panel-heading p { color: var(--muted); font-size: 19px; font-weight: 610; }
+.operator-pvc-sheet .technical { display: grid; grid-template-rows: minmax(0, 1fr); overflow: clip; }
+.operator-pvc-sheet .cut { min-height: 0; min-width: 0; padding: 18px 27px 25px; overflow: auto; }
+.operator-pvc-sheet .pvc-data-dialog .orientation { margin-top: 6px; }
 .operator-pvc-sheet table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .operator-pvc-sheet thead { background: #e8f1f7; color: var(--accent-strong); }
 .operator-pvc-sheet thead th { text-align: left; font-weight: 700; }
@@ -35,34 +17,35 @@
 .operator-pvc-sheet .cut :is(th,td):nth-child(6) { white-space: nowrap; }
 .operator-pvc-sheet .cut .table-section th { background: #e8f1f7; border-top: 1px solid #c5d5df; border-bottom: 1px solid #c5d5df; color: var(--ink); text-align: left; }
 .operator-pvc-sheet .parts-layout .parts-configuration { grid-column: 1 / -1; color: var(--muted); font-size: 20px; font-weight: 650; }
-.operator-pvc-sheet .specs-actions { margin-top: 15px; }
+.operator-pvc-sheet .specs-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 13px; }
 .operator-pvc-sheet .specs-actions button { min-height: 52px; }
 .operator-pvc-sheet .parts-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; padding: 27px; align-items: start; }
 .operator-pvc-sheet .parts-layout td, .operator-pvc-sheet .parts-layout th { padding-block: 10px; white-space: nowrap; }
 .operator-pvc-sheet .parts-layout :is(td,th):nth-child(4) { text-align: right; }
 @media (max-width: 1899px), (max-height: 1209px) {
-    .operator-pvc-sheet .technical { grid-template-rows: 425px auto; }
-    .operator-pvc-sheet .work-note { margin-right: 0; }
     .operator-pvc-sheet .parts-layout td, .operator-pvc-sheet .parts-layout th { white-space: normal; }
 }
 @media (max-width: 1200px) {
     .operator-pvc-sheet .parts-layout { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 720px) {
-    .operator-pvc-sheet .plan-content { padding-inline: 14px; gap: 10px; }
-    .operator-pvc-sheet .work-note { padding: 12px; }
     .operator-pvc-sheet .cut { overflow-x: auto; padding-inline: 12px; }
     .operator-pvc-sheet .cut table { min-width: 680px; }
 }
 .operator-pvc-sheet .workspace { grid-template-columns: minmax(0, 1.59fr) minmax(0, 1fr); }
-.operator-pvc-sheet .pvc-drawing { grid-area: auto; background: #fff; }
+.operator-pvc-sheet .pvc-drawing { grid-area: auto; background: #fff; border-radius: 14px; }
 .operator-pvc-sheet .pvc-drawing figcaption { min-height: 71px; padding: 13px 27px; }
 .operator-pvc-sheet .pvc-drawing .drawing-name strong { font-size: 33px; }
-.operator-pvc-sheet .plan-content img { padding: 0; }
-.operator-pvc-sheet .work-note h4 { margin: 0; font-weight: 700; }
-.operator-pvc-sheet .group { padding-top: 19px; }
-.operator-pvc-sheet .group + .group { margin-top: 15px; }
-.operator-pvc-sheet .spec-row { padding-block: 8px; }
+.operator-pvc-sheet .pvc-drawing img { padding: 22px 27px; }
+.operator-pvc-sheet .group { padding-top: 16px; }
+.operator-pvc-sheet .group + .group { margin-top: 12px; }
+.operator-pvc-sheet .spec-row { padding-block: 6px; }
 .operator-pvc-sheet .spec-row dt, .operator-pvc-sheet .spec-row dd { font-size: 23px; line-height: 1.18; }
-.operator-pvc-sheet .pvc-fittings { height: auto; max-height: 95dvh; }
-@media (max-width: 1200px) { .operator-pvc-sheet .workspace { grid-template-columns: minmax(0, 1fr); } }
+.operator-pvc-sheet .pvc-data-dialog { height: auto; max-height: 95dvh; }
+@media (max-width: 1200px) {
+    .operator-pvc-sheet .workspace { grid-template-columns: minmax(0, 1fr); }
+    .operator-pvc-sheet .technical { height: min(620px, 70dvh); }
+}
+@media (min-width: 1201px) and (max-height: 1099px) {
+    .operator-pvc-sheet .technical { min-height: 570px; }
+}

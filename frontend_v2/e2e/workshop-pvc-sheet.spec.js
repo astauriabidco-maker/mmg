@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64');
 const visual = '/v2/workshop/positions/20/visual';
 
-test('PVC operator sees croquis, all 14 dimensions and cut lines, and specs without scrolling at 2560 × 1440', async ({page}) => {
+test('PVC operator sees the full croquis, with cut lines in a separate dialog and no scrolling at 2560 × 1440', async ({page}) => {
     await page.setViewportSize({width: 2560, height: 1440});
     await page.addInitScript(() => {
         for (const [key, value] of Object.entries({
@@ -60,7 +60,8 @@ test('PVC operator sees croquis, all 14 dimensions and cut lines, and specs with
     await expect(sheet.getByRole('img',{name:'Croquis coté',exact:true})).toBeVisible();
     await expect(sheet.getByText('À 400 mm du haut')).toBeVisible();
     await expect(sheet.getByText('311 × 1242 mm par vitrage')).toBeVisible();
-    await expect(sheet.locator('.cut tbody tr:not(.table-section)')).toHaveCount(14);
+    await expect(sheet.getByRole('table', {name:'Cotes de feuillure et débit PVC'})).toBeHidden();
+    await expect(sheet.getByRole('button',{name:'Voir le débit',exact:true})).toBeVisible();
     expect(requested).toEqual(['front']);
     const check = await sheet.evaluate(el => {
         const checkOverflow = node => [node.scrollWidth - node.clientWidth,node.scrollHeight - node.clientHeight];
@@ -70,10 +71,21 @@ test('PVC operator sees croquis, all 14 dimensions and cut lines, and specs with
                 const b=node.getBoundingClientRect();
                 return b.width<=0||b.height<=0||b.left<0||b.top<0||b.right>innerWidth||b.bottom>innerHeight;
             }).map(el => el.textContent||el.alt);
-        return {sheet:checkOverflow(el), cut:checkOverflow(el.querySelector('.cut')),
-            specs:checkOverflow(el.querySelector('.specs')), technical:checkOverflow(el.querySelector('.technical')),outside};
+        return {sheet:checkOverflow(el), specs:checkOverflow(el.querySelector('.specs')), technical:checkOverflow(el.querySelector('.technical')),outside};
     });
-    expect(check).toEqual({sheet:[0,0],cut:[0,0],specs:[0,0],technical:[0,0],outside:[]});
+    expect(check).toEqual({sheet:[0,0],specs:[0,0],technical:[0,0],outside:[]});
+    const croquis = sheet.getByRole('img',{name:'Croquis coté',exact:true});
+    expect((await croquis.boundingBox()).height).toBeGreaterThan(950);
+    await sheet.getByRole('button',{name:'Voir le débit',exact:true}).click();
+    const cutDialog = page.getByRole('dialog',{name:'Débit et cotes de feuillure',exact:true});
+    await expect(cutDialog.locator('tbody tr:not(.table-section)')).toHaveCount(14);
+    expect(await cutDialog.evaluate(el => {
+        const content = el.querySelector('.cut');
+        return el.scrollHeight === el.clientHeight && el.scrollWidth === el.clientWidth &&
+            content.scrollHeight === content.clientHeight && content.scrollWidth === content.clientWidth;
+    })).toBe(true);
+    await cutDialog.getByRole('button',{name:'Revenir à la fiche'}).click();
+    await expect(croquis).toBeVisible();
     await sheet.getByRole('button',{name:'Ouvrir la nomenclature complète'}).click();
     const parts = page.getByRole('dialog',{name:'Nomenclature · position P1'});
     await expect(parts.locator('tbody tr')).toHaveCount(38);

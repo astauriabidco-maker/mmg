@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import mmgLogo from '../assets/mmg-make-metal.webp';
 import { workshopCodeLabel } from '../utils/workshopCoordination';
 import './workshop-enriched-operator-sheet.css';
-import { PvcCharacteristics, PvcPlanNote, PvcPlans } from './WorkshopPvcProductionSheet';
+import { PvcCharacteristics } from './WorkshopPvcProductionSheet';
 
 const numberFormat = new Intl.NumberFormat('fr-FR');
 
-function Drawing({ area, title, direction, source, open, loadVisual, onZoom, note }) {
+function Drawing({ area, title, direction, source, open, loadVisual, onZoom, fullPlan = false }) {
     const [image, setImage] = useState(null);
     const [failed, setFailed] = useState(false);
     const [retry, setRetry] = useState(0);
@@ -36,14 +36,14 @@ function Drawing({ area, title, direction, source, open, loadVisual, onZoom, not
         <div className="drawing-status" role={failed ? 'alert' : 'status'}>
             {failed ? <><span>Visuel indisponible.</span><button type="button" onClick={() => setRetry(value => value + 1)}>Réessayer</button></> : 'Chargement du visuel…'}
         </div>;
-    return <figure className={'drawing ' + area + (note ? ' pvc-drawing' : '')}>
-        <figcaption className={note ? 'panel-heading' : undefined}>
+    return <figure className={'drawing ' + area + (fullPlan ? ' pvc-drawing' : '')}>
+        <figcaption className={fullPlan ? 'panel-heading' : undefined}>
             <div className="drawing-name"><strong>{title}</strong>{direction && <span>{direction}</span>}</div>
             <button type="button" disabled={!url} onClick={() => onZoom({ title, url })}>
                 {area === 'front' ? 'Agrandir le croquis' : 'Agrandir ' + title.replace('Coupe ', '')}
             </button>
         </figcaption>
-        {note ? <div className="plan-content">{visual}{note}</div> : visual}
+        {visual}
     </figure>;
 }
 
@@ -88,7 +88,7 @@ export default function WorkshopEnrichedOperatorSheet({ dialogRef, position, ope
         {summary && <p className="summary">{summary}</p>}
     </header>;
     const front = <Drawing area="front" title="Croquis coté" source={views.front} open={open}
-        loadVisual={loadVisual} onZoom={showZoom} note={pvc ? <PvcPlanNote data={pvc} /> : null} />;
+        loadVisual={loadVisual} onZoom={showZoom} fullPlan={Boolean(pvc)} />;
 
     return createPortal(<dialog ref={dialogRef} aria-labelledby={titleId} className={'operator-position-sheet operator-enriched-sheet' + (pvc ? ' operator-pvc-sheet' : '')}
         onClose={event => { if (event.target === event.currentTarget) close(); }}>
@@ -102,7 +102,7 @@ export default function WorkshopEnrichedOperatorSheet({ dialogRef, position, ope
             </header>
             <div className="workspace">
                 {pvc ? <>
-                    <PvcPlans data={pvc} drawing={front} />
+                    <section className="technical" aria-label="Croquis de la position">{front}</section>
                     <PvcCharacteristics data={pvc} specs={specs} position={position} header={specHeader} Group={SpecGroup} />
                 </> : <>
                 <section className="blueprints" aria-label="Croquis et coupes">

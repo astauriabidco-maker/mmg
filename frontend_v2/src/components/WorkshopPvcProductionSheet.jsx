@@ -21,35 +21,11 @@ function TableBody({ fields, rows, title }) {
     </tbody>;
 }
 
-export function PvcPlanNote({ data }) {
-    if (!data.note && !data.note_position && !data.note_detail) return null;
-    return <aside className="work-note">
-        {data.note && <h4>{data.note}</h4>}
-        {data.note_position && <p className="placement">{data.note_position}</p>}
-        {data.note_detail && <p>{data.note_detail}</p>}
-    </aside>;
-}
-
-export function PvcPlans({ data, drawing }) {
-    return <section className="technical" aria-label="Croquis et débit">
-        {drawing}
-        <section className="cut" aria-label="Débit et cotes de feuillure">
-            <header className="panel-heading">
-                <h3 className="panel-title">Débit et cotes de feuillure</h3>
-                {data.profile_source && <p>{data.profile_source}</p>}
-            </header>
-            <table aria-label="Cotes de feuillure et débit PVC">
-                <TableHead fields={cutColumns} />
-                {data.measurements.length > 0 && <TableBody fields={cutColumns} rows={data.measurements} title="Cotes de feuillure" />}
-                <TableBody fields={cutColumns} rows={data.cuts} title="Débit des profils et renforts" />
-            </table>
-        </section>
-    </section>;
-}
-
 export function PvcCharacteristics({ data, specs, position, header, Group }) {
+    const cutDialog = useRef(null);
     const fittingsDialog = useRef(null);
     const midpoint = Math.ceil(data.fittings.length / 2);
+    const glazingNote = [data.note || 'Consigne vitrage', data.note_position || data.note_detail, data.note_position ? data.note_detail : null];
     return <section className="specs" aria-label="Caractéristiques">
         {header}
         <Group title="Configuration" rows={[
@@ -62,6 +38,7 @@ export function PvcCharacteristics({ data, specs, position, header, Group }) {
         <Group title="Vitrage" rows={[
             ['Double vitrage', specs.glazing || specs.glazing_detail, specs.glazing ? specs.glazing_detail : null],
             ['Performances', specs.performance || data.window_performance, specs.performance ? data.window_performance : null],
+            glazingNote,
         ]} />
         <Group title="Ferrage et ventilation" rows={[
             ['Ferrage', data.hardware_group || data.hardware_detail, data.hardware_group ? data.hardware_detail : null],
@@ -72,9 +49,27 @@ export function PvcCharacteristics({ data, specs, position, header, Group }) {
             ['Préparation accessoire', position.bureau_spec?.accessory_preparation],
             ['Consignes de fabrication', position.bureau_spec?.instructions],
         ]} />
-        {data.fittings.length > 0 && <>
-            <div className="specs-actions"><button type="button" onClick={() => fittingsDialog.current?.showModal()}>Ouvrir la nomenclature complète</button></div>
-            <dialog ref={fittingsDialog} className="drawing-zoom pvc-fittings" aria-label={'Nomenclature · position ' + position.reference}>
+        <div className="specs-actions">
+            <button type="button" onClick={() => cutDialog.current?.showModal()}>Voir le débit</button>
+            {data.fittings.length > 0 && <button type="button" onClick={() => fittingsDialog.current?.showModal()}>Ouvrir la nomenclature complète</button>}
+        </div>
+        <dialog ref={cutDialog} className="drawing-zoom pvc-data-dialog" aria-label="Débit et cotes de feuillure">
+            <header className="panel-heading">
+                <div><h3 className="panel-title">Débit et cotes de feuillure</h3>
+                    {data.profile_source && <p className="orientation">{data.profile_source}</p>}
+                </div>
+                <form method="dialog"><button className="primary" type="submit">Revenir à la fiche</button></form>
+            </header>
+            <div className="cut">
+                <table aria-label="Cotes de feuillure et débit PVC">
+                    <TableHead fields={cutColumns} />
+                    {data.measurements.length > 0 && <TableBody fields={cutColumns} rows={data.measurements} title="Cotes de feuillure" />}
+                    <TableBody fields={cutColumns} rows={data.cuts} title="Débit des profils et renforts" />
+                </table>
+            </div>
+        </dialog>
+        {data.fittings.length > 0 &&
+            <dialog ref={fittingsDialog} className="drawing-zoom pvc-data-dialog" aria-label={'Nomenclature · position ' + position.reference}>
                 <header className="panel-heading"><h3 className="panel-title">Nomenclature · position {position.reference}</h3>
                     <form method="dialog"><button className="primary" type="submit">Revenir à la fiche</button></form>
                 </header>
@@ -87,6 +82,6 @@ export function PvcCharacteristics({ data, specs, position, header, Group }) {
                         </table>)}
                 </div>
             </dialog>
-        </>}
+        }
     </section>;
 }
