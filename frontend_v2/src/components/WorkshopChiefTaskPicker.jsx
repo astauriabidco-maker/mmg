@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import Button from './ui/Button';
+import WorkshopAvailablePieces from './WorkshopAvailablePieces';
 import { canAssignTogether, relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { isBlocked } from '../utils/workshopSignals';
 
@@ -81,7 +82,11 @@ export default function WorkshopChiefTaskPicker({ positions, firstPositionId, op
                     <button type="button" className="mmg-chief-task-choice"
                         aria-label={`Choisir ${stationLabel(task)}`} aria-pressed={task.id === currentTask?.id}
                         data-blocked={isBlocked(task.status) || undefined} onClick={() => chooseTask(task.id)}>
-                        <span><strong>{stationLabel(task)}</strong><small>{relayStatus(task)} · {ownerLabel(task)}</small></span>
+                        <span>
+                            <strong>{stationLabel(task)}</strong>
+                            <small>{relayStatus(task)} · {ownerLabel(task)}</small>
+                            <WorkshopAvailablePieces operation={task} />
+                        </span>
                         <ArrowRight size={17} aria-hidden="true" />
                     </button>
                 </li>)}</ul>

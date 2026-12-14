@@ -19,6 +19,7 @@ import { ClipboardList, Layers, ListTodo, Plus, RefreshCw, Search, X, SlidersHor
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { userHasAnyRole, userHasPermission, userHasRole } from '../utils/roleNavigation';
+import WorkshopAvailablePieces from '../components/WorkshopAvailablePieces';
 import WorkshopPositionCard, { workshopStatusLabel } from '../components/WorkshopPositionCard';
 import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
 import { isClosed, orderSignals, sortByAttention, workshopDay } from '../utils/workshopSignals';
@@ -139,8 +140,11 @@ function SingleAssignmentForm({ operation, resources, disabled, onSaved, current
         {!eligible && <p className="text-sm text-amber-800">Choisissez un opérateur habilité pour ce poste ou retirez l’affectation.</p>}
         <ErrorMessage error={mutation.error} />
         {staleAssignment && <Alert tone="warning">L’affectation a changé depuis vos choix. <Button variant="quiet" onClick={()=>{setDirty(false);setAssignmentBase(null);mutation.reset();}}>Recharger l’affectation</Button></Alert>}
-        <Button variant={guided ? 'primary' : 'secondary'} type="submit" disabled={disabled || !dirty || staleAssignment || !eligible || mutation.isPending}>{mutation.isPending ? 'Affectation en cours…' : 'Enregistrer l’affectation'}</Button>
-        <Button variant="quiet" type="button" disabled={!dirty||mutation.isPending} onClick={()=>{setDirty(false);setAssignmentBase(null);mutation.reset();}}>Annuler mes choix</Button>
+        <div className="flex flex-wrap items-center gap-2">
+            <WorkshopAvailablePieces operation={operation} />
+            <Button variant={guided ? 'primary' : 'secondary'} type="submit" disabled={disabled || !dirty || staleAssignment || !eligible || mutation.isPending}>{mutation.isPending ? 'Affectation en cours…' : 'Enregistrer l’affectation'}</Button>
+            <Button variant="quiet" type="button" disabled={!dirty||mutation.isPending} onClick={()=>{setDirty(false);setAssignmentBase(null);mutation.reset();}}>Annuler mes choix</Button>
+        </div>
         {mutation.isSuccess && <span role="status" className="ml-3 text-sm text-emerald-700">Affectation enregistrée</span>}
     </form>;
 }
@@ -561,7 +565,7 @@ export default function WorkshopDispatchPage() {
                     <summary>Position {position.reference} · {position.quantity} unité(s) · {position.width ?? '—'} × {position.height ?? '—'} mm</summary>
                     {renderTechnical(position, <div className="p-4">{(position.operations || []).map(operation =>
                         <details key={operation.id} open={['ISSUE','BLOCKED'].includes(operation.status)||undefined} className="mmg-coordination-operation">
-                            <summary>{stationLabel(operation)} · {relayStatus(operation)}<span>{relayOwner(operation) || 'Sans opérateur'} · {operation.completed_quantity || 0} / {operation.quantity ?? position.quantity} réalisées · {Math.max(0,(operation.quantity ?? position.quantity)-(operation.completed_quantity || 0))} restantes</span></summary>
+                            <summary>{stationLabel(operation)} · {relayStatus(operation)}<span>{relayOwner(operation) || 'Sans opérateur'} · {operation.completed_quantity || 0} / {operation.quantity ?? position.quantity} réalisées · {Math.max(0,(operation.quantity ?? position.quantity)-(operation.completed_quantity || 0))} restantes</span><WorkshopAvailablePieces operation={operation} /></summary>
                             {renderTask(operation)}
                         </details>
                     )}</div>)}

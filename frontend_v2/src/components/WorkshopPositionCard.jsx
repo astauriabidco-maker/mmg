@@ -3,6 +3,7 @@ import api from '../services/api';
 import { operationSignals, urgencyClass } from '../utils/workshopSignals';
 import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { workshopCodeLabel } from '../utils/workshopCoordination';
+import WorkshopAvailablePieces from './WorkshopAvailablePieces';
 import WorkshopSignalBadges from './WorkshopSignalBadges';
 import WorkshopOperatorPositionSheet from './WorkshopOperatorPositionSheet';
 import WorkshopEnrichedOperatorSheet from './WorkshopEnrichedOperatorSheet';
@@ -37,7 +38,10 @@ function OperationDisclosure({operation,position,compact,children}) {
     useEffect(()=>{if(['ISSUE','BLOCKED'].includes(operation.status))setOpen(true);},[operation.status]);
     if(!compact)return <>{children}</>;
     return <details className={compact?'mmg-detail-operation':'mmg-bureau-unfolded'} open={!compact||open} onToggle={event=>setOpen(event.currentTarget.open)}>
-        {compact&&<summary><strong>{stationLabel(operation)}</strong><span>{relayOwner(operation)||'Sans opérateur'} · {relayStatus(operation)}</span><span>{operation.completed_quantity||0} / {operation.quantity??position.quantity} réalisées · {Math.max(0,Number(operation.quantity??position.quantity??0)-Number(operation.completed_quantity||0))} restantes</span>{['ISSUE','BLOCKED'].includes(operation.status)&&<span className="mmg-detail-blocked">{operation.issue_notes||'Blocage à vérifier'}</span>}</summary>}
+        {compact&&<summary><strong>{stationLabel(operation)}</strong><span>{relayOwner(operation)||'Sans opérateur'} · {relayStatus(operation)}</span><span className="grid justify-items-start gap-1">
+            <span>{operation.completed_quantity||0} / {operation.quantity??position.quantity} réalisées · {Math.max(0,Number(operation.quantity??position.quantity??0)-Number(operation.completed_quantity||0))} restantes</span>
+            <WorkshopAvailablePieces operation={operation} />
+        </span>{['ISSUE','BLOCKED'].includes(operation.status)&&<span className="mmg-detail-blocked">{operation.issue_notes||'Blocage à vérifier'}</span>}</summary>}
         {children}
     </details>;
 }

@@ -1418,6 +1418,30 @@ test('chef ALU : partage de 10 pièces entre deux opérateurs habilités', async
 });
 
 
+test('chef ALU : les pièces disponibles sont distinctes du reste à produire', async ({page}) => {
+    await page.setViewportSize({width:1024,height:768});
+    const orders = makeOrders();
+    const position = orders[0].positions[0];
+    position.quantity = 10;
+    const cut = {...position.operations[0], station_name:'Débit ALU', quantity:10, completed_quantity:5};
+    position.operations = [cut,
+        {...cut, id:925, station:'NEXT', station_name:'Usinage ALU', completed_quantity:0, available_quantity:5},
+        {...cut, id:926, station:'FIT', station_name:'Assemblage ALU', completed_quantity:0, available_quantity:0},
+    ];
+    const state = await mockWorkshop(page, {coordination:true, permissions:chiefPermissions, orders, stations:['CUT'], heading:'Mon atelier · ALU'});
+    await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:'Affecter les tâches'}).click();
+    const detail = page.getByRole('region',{name:'Dossier à organiser'});
+    await expect(detail.getByRole('button',{name:'Choisir Usinage ALU'})).toContainText('5 pièces disponibles');
+    await expect(detail.getByRole('button',{name:'Choisir Assemblage ALU'})).toContainText('0 pièce disponible');
+    await expect(detail.getByRole('button',{name:'Choisir Débit ALU'})).not.toContainText('disponible');
+    await detail.getByRole('button',{name:'Choisir Usinage ALU'}).click();
+    const form = detail.getByRole('form',{name:'Affectation Usinage ALU'});
+    await expect(form.getByText('5 pièces disponibles',{exact:true})).toBeVisible();
+    await expect(form.getByRole('button',{name:'Enregistrer l’affectation'})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
+    expect(state.writes).toEqual([]);
+});
+
 test('bureau : le débit terminé est distinct du chantier en cours', async ({page}) => {
     const [order, draft] = makeOrders();
     order.status = 'IN_PROGRESS';
