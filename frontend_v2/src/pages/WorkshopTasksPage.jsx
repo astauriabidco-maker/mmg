@@ -14,7 +14,7 @@ import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
 import { isBlocked, isClosed, isRunning, operationCanStart, operationSignals, sortByAttention, workshopDay, urgencyClass } from '../utils/workshopSignals';
 import { workshopCodeLabel } from '../utils/workshopCoordination';
 import { productionSummary } from '../utils/workshopOverview';
-import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
+import { canStartInLot, lotPositions, relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { userHasPermission } from '../utils/roleNavigation';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
@@ -39,6 +39,8 @@ const actionPermissions = { start: 'planning:start', pause: 'planning:pause', co
 const pauseReasons = ['Pause prévue', 'Changement d’outil', 'Réglage du poste', 'Consigne du chef', 'Autre pause'];
 const blockingReasons = ['Pièce manquante', 'Matière manquante', 'Panne machine', 'Défaut qualité', 'Consigne technique à préciser', 'Sécurité au poste', 'Autre blocage'];
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3';
+const pieceCount = quantity => quantity + (quantity > 1 ? ' pièces' : ' pièce');
+
 
 function errorText(error) {
     const detail = error?.response?.data?.detail;
@@ -302,11 +304,14 @@ function WorkshopProductionTasksPage() {
         scrapQuantity.trim() !== '' && Number.isInteger(Number(scrapQuantity)) && Number(scrapQuantity) >= 0 && Number(quantity) + Number(scrapQuantity) > 0 &&
         Number(quantity) + Number(scrapQuantity) <= (selected ? available(selected) : 0) &&
         (Number(scrapQuantity) === 0 || Boolean(scrapReason.trim()));
+    const startLabel = myShare
+        ? (myShare.active_seconds > 0 || myShare.completed_quantity > 0 || myShare.scrap_quantity > 0 ? 'Reprendre ma part' : 'Démarrer ma part')
+        : (selected?.status === 'PAUSED' ? 'Reprendre' : 'Démarrer');
     const primary = !selected || selected.active_lot || terminal || blocked ? null : ownMachine ? { action: 'machine-stop', label: 'Terminer le cycle machine' } :
         ownActive ? { action: 'complete', label: 'Déclarer une quantité terminée' } :
         canJoin ? { action: 'join', label: 'Rejoindre la tâche' } :
         (!running(selected) || selected.split_assignment) && !assignedParticipant && !ownOtherActive && available(selected) > 0 ?
-            { action: 'start', label: selected.status === 'PAUSED' ? 'Reprendre' : 'Démarrer' } : null;
+            { action: 'start', label: startLabel } : null;
     const openReport = () => { setDialog('complete'); setQuantity(''); setScrapQuantity('0'); setScrapReason(''); };
 
     useEffect(() => {
@@ -361,14 +366,31 @@ function WorkshopProductionTasksPage() {
                         {[['ready', 'À faire'], ['waiting', 'En attente'], ['done', 'Terminées'], ['all', 'Toutes les tâches']].map(([value, label]) => <button type="button" key={value} aria-pressed={taskView === value} onClick={() => setTaskView(value)}>{label} ({filteredTasks.filter(task => inView(task, value)).length})</button>)}
                     </div>
                     {orderGroups.map(group => ({...group, tasks:group.tasks.filter(task=>!referenceSearch.trim()||`${task.order_reference} ${task.position_reference}`.toLocaleLowerCase().includes(referenceSearch.trim().toLocaleLowerCase()))})).filter(group=>group.tasks.length).map(group => <div key={group.key} className="operator-order-group">
-                        <h3>Commande {group.tasks[0].order_reference}</h3><div aria-label="Lots du chantier">{[...new Set(group.tasks.map(t=>t.station))].map(code=>{const members=group.tasks.filter(t=>t.station===code);return members.length>1&&<Button type="button" variant="secondary" key={code} disabled={pending||lotBusy||Boolean(attempt.current)} onClick={()=>{selectOperation(members[0].id);setDrawerView('lots');}}>Lot · {members[0].station_name||code} · {members.length} positions</Button>;})}</div>
-                        {group.tasks.map(task => <button key={task.id} disabled={pending || lotBusy || Boolean(attempt.current)} aria-label={`${task.order_reference} / ${task.position_reference} ${stationLabel(task)} · ${relayStatus(task)} · ${task.completed_quantity || 0} / ${task.quantity} pièces · Affecté à : ${task.assigned_to || 'équipe'}`} aria-pressed={task.id === selectedId} onClick={() => { selectOperation(task.id); taskDrawer.current?.close(); }} className={`operator-task-choice ${urgencyClass(signalsFor(task))}`}>
-                            <strong>{stationLabel(task)}</strong>
-                            <span>Position {task.position_reference} · {workshopCodeLabel(task.material) || task.station?.split('_')[0]}</span>
-                            <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />
-                            <span>{task.completed_quantity || 0} / {task.quantity} pièces réalisées{task.machine_running && task.machine_name ? ` · ${task.machine_name}` : ''}</span>
-                            {!myFinished(task) && <span className="operator-available">{task.my_quantity_share ? task.my_quantity_share.remaining_quantity + ' pièce(s) dans votre part' : available(task) + ' pièce(s) disponible(s)'}</span>}
-                        </button>)}
+                        <h3>Commande {group.tasks[0].order_reference}</h3>
+                        <div aria-label="Lots du chantier">{[...new Set(group.tasks.map(task => task.station))].map(code => {
+                            const anchor = group.tasks.find(task => task.station === code);
+                            const members = lotPositions(tasks, anchor);
+                            if (members.length < 2) return null;
+                            const ready = members.filter(canStartInLot).length;
+                            const active = members.some(task => task.active_lot?.operator === user?.username);
+                            const label = active ? 'Lot en cours' : ready ? 'Lot' : 'Voir le lot';
+                            return <Button type="button" variant="secondary" key={code} disabled={pending || lotBusy || Boolean(attempt.current)}
+                                onClick={() => { selectOperation(anchor.id); setDrawerView('lots'); }}>
+                                {label} · {stationLabel(anchor)}{!active && ready > 0 && ` · ${ready} position${ready === 1 ? ' prête' : 's prêtes'}`}
+                            </Button>;
+                        })}</div>
+                        {group.tasks.map(task => {
+                            const share = task.my_quantity_share;
+                            const assignment = share ? 'Votre part : ' + pieceCount(share.quantity) : 'Affecté à : ' + (task.assigned_to || 'équipe');
+                            return <button key={task.id} disabled={pending || lotBusy || Boolean(attempt.current)} aria-label={`${task.order_reference} / ${task.position_reference} ${stationLabel(task)} · ${relayStatus(task)} · ${task.completed_quantity || 0} / ${task.quantity} pièces · ${assignment}`} aria-pressed={task.id === selectedId} onClick={() => { selectOperation(task.id); taskDrawer.current?.close(); }} className={`operator-task-choice ${urgencyClass(signalsFor(task))}`}>
+                                <strong>{stationLabel(task)}</strong>
+                                <span>Position {task.position_reference} · {workshopCodeLabel(task.material) || task.station?.split('_')[0]}</span>
+                                <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />
+                                <span>{task.completed_quantity || 0} / {task.quantity} pièces réalisées{task.machine_running && task.machine_name ? ` · ${task.machine_name}` : ''}</span>
+                                {share ? <span className="operator-available">{assignment}{share.remaining_quantity > 0 && share.remaining_quantity !== share.quantity && ' · ' + share.remaining_quantity + (share.remaining_quantity === 1 ? ' restante' : ' restantes')}</span>
+                                    : !myFinished(task) && <span className="operator-available">{available(task)} pièce(s) disponible(s)</span>}
+                            </button>;
+                        })}
                     </div>)}
                 </section></dialog>
 
@@ -398,12 +420,12 @@ function WorkshopProductionTasksPage() {
 <section className="operator-production-pane" aria-label="Production et actions">
 <section aria-label="Bilan de production" className="operator-production-summary">{[[summary.good,'Pièces bonnes','operator-good'],[summary.remaining,'Restantes à faire','operator-remaining'],[summary.scrap,'Rebuts cumulés','operator-scrap']].map(([count,label,style])=><div key={label} className={style}><span>{label}</span><strong>{count}</strong></div>)}</section>
 <div className="operator-operation-progress"><progress aria-label={myShare ? 'Avancement de votre part' : 'Avancement de l’opération'} value={summary.good} max={Math.max(1,Number(displayedQuantity)||1)}/><span>{summary.good} / {displayedQuantity} · {displayedQuantity>0?Math.round(summary.good/displayedQuantity*100):0} %</span></div>
-{myShare && <p className="operator-action-help"><strong>Votre part · {myShare.quantity} pièce(s)</strong> · Position entière {selected.completed_quantity || 0} / {selected.quantity} bonnes</p>}
 {bureauChanged && !dialog && <Alert tone="warning" announcement="assertive"><p>Consignes modifiées : vérifiez la priorité et la date avant de poursuivre.</p><Button onClick={()=>setBureauChanged(false)}>Consignes relues</Button></Alert>}
 <section aria-label="Prochaine action" className="operator-primary-zone">
 {blocked && <div className="operator-block-state" role="alert"><strong>Opération bloquée · contrôle du chef requis</strong><p>{selected.issue_notes || 'Le chef d’atelier doit lever ce blocage avant reprise.'}</p></div>}
 {selected.machine_running && <p className="operator-machine-notice">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Aucune pièce validée automatiquement.</p>}{!blocked && <p className="operator-action-help">{terminal ? (myShare ? 'Votre part est terminée.' : 'Cette opération est terminée.') : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Cycle autonome : terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Votre temps de participation est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le plan et les consignes.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : selected.active_lot ? 'Position dans un lot · suivi dans Mes fiches.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>}
-{blocked ? <Button disabled className="operator-main-action operator-blocked-action"><Ban aria-hidden="true"/>En attente du contrôle du chef</Button> : primary ? <Button busy={pending} className="operator-main-action" disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}><Play aria-hidden="true"/>{primary.label}</Button> : <Button className="operator-main-action" disabled={disabled || !selected.active_lot} onClick={()=>{setDrawerView('lots');taskDrawer.current?.showModal();}}>{selected.active_lot ? 'Ouvrir le lot en cours' : terminal ? (myShare ? 'Part terminée' : 'Opération terminée') : ownOtherActive ? (selected.status==='PAUSED'?'Reprendre':'Démarrer') : ownParticipation ? 'Participation en cours' : 'En attente de disponibilité'}</Button>}
+{myShare && <p className="operator-action-help"><strong>Votre part · {pieceCount(myShare.quantity)}</strong> · Position entière {selected.completed_quantity || 0} / {selected.quantity} bonnes</p>}
+{blocked ? <Button disabled className="operator-main-action operator-blocked-action"><Ban aria-hidden="true"/>En attente du contrôle du chef</Button> : primary ? <Button busy={pending} className="operator-main-action" disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}><Play aria-hidden="true"/>{primary.label}</Button> : <Button className="operator-main-action" disabled={disabled || !selected.active_lot} onClick={()=>{setDrawerView('lots');taskDrawer.current?.showModal();}}>{selected.active_lot ? 'Ouvrir le lot en cours' : terminal ? (myShare ? 'Part terminée' : 'Opération terminée') : ownOtherActive ? startLabel : ownParticipation ? 'Participation en cours' : 'En attente de disponibilité'}</Button>}
 </section><div className="operator-cycle-pause">
 {selected.autonomous_allowed && !selected.split_assignment ? <Button className="operator-machine-action" disabled={disabled || !ownActive || activePeople > 1 || !can('planning:start')} onClick={() => { setDialog('machine-start'); setMachineName(''); }}><Cog aria-hidden="true"/>Lancer un cycle autonome</Button> : <Button disabled>Cycle autonome non prévu</Button>}
 <Button className="operator-pause" disabled={disabled || !ownActive || !can('planning:pause')} onClick={() => { setDialog('pause'); setReason(''); }}><Pause aria-hidden="true"/>Pause avec motif</Button>
@@ -434,7 +456,7 @@ function WorkshopProductionTasksPage() {
 
 <dialog ref={detailsDrawer} className="operator-details-dialog" aria-label="Consignes et suivi"><div className="operator-dialog-heading"><h2>Consignes et suivi</h2><Button onClick={()=>detailsDrawer.current?.close()}>Fermer les détails</Button></div>                        <dl className="operator-detail-specs">{Object.entries({accessory_preparation:'Préparation accessoire',instructions:'Consignes de fabrication'}).map(([field,label])=>selected.bureau_spec?.[field]&&<div key={field}><dt>{label}</dt><dd>{selected.bureau_spec[field]}</dd></div>)}{selected.order_notes&&<div><dt>Consignes de la commande</dt><dd>{selected.order_notes}</dd></div>}{selected.last_scrap&&<div><dt>Dernier rebut</dt><dd>{selected.last_scrap.reason} · {selected.last_scrap.by}</dd></div>}</dl><div className="operator-support-grid">
                         <section aria-label="Consignes du bureau" className="operator-guidance">
-                            <h3 className="text-lg font-bold">Consignes du bureau</h3><section className="operator-followup"><h4>Affectation et priorité du poste</h4><p>Affecté à : {selected.assigned_to || 'équipe'} · Équipe : {selected.team || 'Sans équipe'} · Priorité opération : {selected.priority ?? '—'}</p></section>
+                            <h3 className="text-lg font-bold">Consignes du bureau</h3><section className="operator-followup"><h4>Affectation et priorité du poste</h4><p>{myShare ? 'Votre part : ' + pieceCount(myShare.quantity) : 'Affecté à : ' + (selected.assigned_to || 'équipe') + ' · Équipe : ' + (selected.team || 'Sans équipe')} · Priorité opération : {selected.priority ?? '—'}</p></section>
                             
                             <section className="operator-followup"><h4>Priorité, date et révision</h4>                            <dl className="flex flex-wrap gap-5">
                                 <div><dt>Priorité commande</dt><dd className="text-xl font-bold">{selected.order_priority ?? 'Non renseignée'}</dd></div>
