@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown } from 'lucide-react';
+import Button from './ui/Button';
 import { canAssignTogether, relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { isBlocked } from '../utils/workshopSignals';
 
@@ -10,6 +11,25 @@ function suggestedTask(tasks, operators) {
         tasks.find(relayOwner) ||
         tasks.find(canAssignTogether) ||
         tasks[0];
+}
+
+export function ChiefAssignmentDisclosure({ label, defaultOpen = false, onOpen, hidden, children }) {
+    const [open, setOpen] = useState(defaultOpen);
+    const id = useId();
+    useEffect(() => { setOpen(defaultOpen); }, [defaultOpen]);
+
+    function toggle() {
+        if (!open) onOpen?.();
+        setOpen(!open);
+    }
+
+    return <div className="mmg-chief-secondary" hidden={hidden}>
+        <Button variant="secondary" aria-expanded={open} aria-controls={id} onClick={toggle}>
+            <span>{label}</span>
+            <ChevronDown size={18} aria-hidden="true" />
+        </Button>
+        <div id={id} hidden={!open}>{children}</div>
+    </div>;
 }
 
 export default function WorkshopChiefTaskPicker({ positions, firstPositionId, operators, renderTask, renderPosition }) {
@@ -77,14 +97,10 @@ export default function WorkshopChiefTaskPicker({ positions, firstPositionId, op
                 )}
             </div>
         </div>
-        {technicalPositions.map(item => <details key={item.id} className="mmg-chief-secondary" hidden={item.id !== position.id}
-            onToggle={event => {
-                if (event.target === event.currentTarget && event.currentTarget.open) {
-                    setVisitedPositions(ids => ids.includes(item.id) ? ids : [...ids, item.id]);
-                }
-            }}>
-            <summary>Fiche technique et options de la position</summary>
+        {technicalPositions.map(item => <ChiefAssignmentDisclosure key={item.id}
+            label="Fiche technique et options de la position" hidden={item.id !== position.id}
+            onOpen={() => setVisitedPositions(ids => ids.includes(item.id) ? ids : [...ids, item.id])}>
             {visitedPositions.includes(item.id) && renderPosition(item)}
-        </details>)}
+        </ChiefAssignmentDisclosure>)}
     </div>;
 }

@@ -5,7 +5,7 @@ import { InternalActivitiesManager } from '../components/WorkshopInternalActivit
 import WorkshopOrderAssignment from '../components/WorkshopOrderAssignment';
 import WorkshopOrderThumbnail from '../components/WorkshopOrderThumbnail';
 import WorkshopCoordination from '../components/WorkshopCoordination';
-import WorkshopChiefTaskPicker from '../components/WorkshopChiefTaskPicker';
+import WorkshopChiefTaskPicker, { ChiefAssignmentDisclosure } from '../components/WorkshopChiefTaskPicker';
 import { positionsForWorkshop, ordersForWorkshop, materialsForOrder, workshopLabel, positionSummary, orderGuidance, assignmentFingerprint, workshopMaterials, workshopCodeLabel, workshopForStations } from '../utils/workshopCoordination';
 import WorkshopTechnicalRevision from '../components/WorkshopTechnicalRevision';
 import Button from '../components/ui/Button';
@@ -13,9 +13,9 @@ import IconButton from '../components/ui/IconButton';
 import Input from '../components/ui/Input';
 import FormField from '../components/ui/FormField';
 import Alert from '../components/ui/Alert';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, Search, X, SlidersHorizontal } from 'lucide-react';
+import { ClipboardList, Layers, ListTodo, Plus, RefreshCw, Search, X, SlidersHorizontal } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { userHasAnyRole, userHasPermission, userHasRole } from '../utils/roleNavigation';
@@ -82,12 +82,11 @@ function AssignmentForm({ operation, resources, disabled, onSaved, currentUserna
                 {!eligible && <option value={draft.assigned_to} disabled>{draft.assigned_to} (habilitation à vérifier)</option>}
                 {operators.map(operator => <option key={operator.username} value={operator.username}>{operator.full_name || operator.username}</option>)}
             </select></FormField>{currentUsername && operators.some(operator=>operator.username===currentUsername) && <Button variant="quiet" disabled={draft.assigned_to===currentUsername} onClick={()=>change('assigned_to',currentUsername)}>Me l’attribuer</Button>}</div>
-            {guided ? <details className="mmg-chief-secondary">
-                <summary>Options avancées</summary>
+            {guided ? <ChiefAssignmentDisclosure label="Options avancées">
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">{advancedFields}
                     <p className="text-sm sm:col-span-2">Le cycle autonome est réservé aux opérations qui peuvent se poursuivre sans opérateur.</p>
                 </div>
-            </details> : advancedFields}
+            </ChiefAssignmentDisclosure> : advancedFields}
         </fieldset>
         {!guided && <p className="text-xs text-slate-500">À réserver aux opérations qui peuvent se poursuivre sans présence humaine. Les temps opérateur et machine seront comptés séparément.</p>}
         {guided && !disabled && !operators.length && <p>Aucun opérateur habilité pour ce poste.</p>}
@@ -276,21 +275,24 @@ function OrderDialog({ order, canEdit, onClose, onSaved }) {
     </dialog>;
 }
 
-function ChiefAssignmentModes({ single, grouped, advanced }) {
+function ChiefAssignmentModes({ single, grouped, order }) {
     const [mode, setMode] = useState('single');
+    const panelId = useId();
+    const actions = [
+        { id: 'single', label: 'Affecter une tâche', Icon: ListTodo, content: single },
+        { id: 'grouped', label: 'Affecter plusieurs positions', Icon: Layers, content: grouped },
+        { id: 'order', label: 'Affecter par commande', Icon: ClipboardList, content: order },
+    ];
     return <div className="mmg-chief-assignment-modes">
         <div className="mmg-chief-assignment-switch" role="group" aria-label="Mode d’affectation">
-            <Button variant={mode === 'single' ? 'primary' : 'secondary'} aria-pressed={mode === 'single'}
-                onClick={() => setMode('single')}>Affecter une tâche</Button>
-            <Button variant={mode === 'grouped' ? 'primary' : 'secondary'} aria-pressed={mode === 'grouped'}
-                onClick={() => setMode('grouped')}>Affecter plusieurs positions</Button>
+            {actions.map(({ id, label, Icon }) => <Button key={id}
+                variant={mode === id ? 'primary' : 'secondary'} aria-pressed={mode === id}
+                aria-controls={panelId + id} onClick={() => setMode(id)}>
+                <Icon size={20} aria-hidden="true" />
+                <span>{label}</span>
+            </Button>)}
         </div>
-        <div hidden={mode !== 'single'}>{single}</div>
-        <div hidden={mode !== 'grouped'}>{grouped}</div>
-        <details className="mmg-chief-secondary">
-            <summary>Affectation par commande</summary>
-            {advanced}
-        </details>
+        {actions.map(({ id, content }) => <div key={id} id={panelId + id} hidden={mode !== id}>{content}</div>)}
     </div>;
 }
 
@@ -471,7 +473,7 @@ export default function WorkshopDispatchPage() {
             const stationAssignment = canOrganize && <WorkshopStationAssignment guided={guided}
                 order={guided ? {...order, positions} : order} operators={operators} disabled={unavailable}
                 onSaved={refresh} onDirtyChange={(dirty,busy)=>trackDirty('station-lot-'+order.id,dirty,busy)} />;
-            const orderAssignment = canOrganize && <WorkshopOrderAssignment order={order} materialScope={guided ? material : 'ALL'}
+            const orderAssignment = canOrganize && <WorkshopOrderAssignment guided={guided} order={order} materialScope={guided ? material : 'ALL'}
                 operators={operators} disabled={unavailable} onSaved={refresh}
                 onDirtyChange={(dirty,busy)=>trackDirty('order-'+order.id,dirty,busy)} />;
             const renderTechnical = (position, children) => (
@@ -498,17 +500,16 @@ export default function WorkshopDispatchPage() {
                 const blocked = ['ISSUE','BLOCKED'].includes(operation.status);
                 return <>
                     {assignment}
-                    <details className="mmg-chief-secondary" open={blocked || undefined}>
-                        <summary>{blocked ? 'Traiter le blocage' : 'Suivi et blocage'}</summary>
+                    <ChiefAssignmentDisclosure label={blocked ? 'Traiter le blocage' : 'Suivi et blocage'} defaultOpen={blocked}>
                         {management}
-                    </details>
+                    </ChiefAssignmentDisclosure>
                 </>;
             };
             if (guided) {
                 const picker = <WorkshopChiefTaskPicker positions={positions} firstPositionId={targetPositionId}
                     operators={operators} renderTask={renderTask} renderPosition={renderTechnical} />;
                 return canOrganize
-                    ? <ChiefAssignmentModes single={picker} grouped={stationAssignment} advanced={orderAssignment} />
+                    ? <ChiefAssignmentModes single={picker} grouped={stationAssignment} order={orderAssignment} />
                     : picker;
             }
             return <div>{stationAssignment}{orderAssignment}{positions.map(position =>

@@ -5,7 +5,7 @@ import Button from './ui/Button';
 import Alert from './ui/Alert';
 import {materialsForOrder,workshopLabel,workshopCodeLabel} from '../utils/workshopCoordination';
 
-export default function WorkshopOrderAssignment({order,operators,disabled,onSaved,onDirtyChange,materialScope='ALL'}) {
+export default function WorkshopOrderAssignment({order,operators,disabled,onSaved,onDirtyChange,materialScope='ALL',guided=false}) {
  const [username,setUsername]=useState('');const [materialFilter,setMaterial]=useState('ALL');const material=materialScope==='ALL'?materialFilter:materialScope;const [plan,setPlan]=useState(null);
  const [notice,setNotice]=useState('');const [uncertain,setUncertain]=useState(false);
  const preview=useMutation({mutationFn:async()=> (await api.post('/v2/workshop/orders/'+order.id+'/assignment-preview',{assigned_to:username,expected_revision:order.revision,material})).data,onSuccess:setPlan});
@@ -17,7 +17,7 @@ export default function WorkshopOrderAssignment({order,operators,disabled,onSave
  function reset(){setUsername('');setPlan(null);preview.reset();assignment.reset();setNotice('');}
  function changed(action){action();setPlan(null);preview.reset();assignment.reset();setNotice('');}
  const error=assignment.error||preview.error;const detail=error?.response?.data?.detail;
- return <details className="mmg-order-assignment"><summary>Confier cette commande à un opérateur</summary><form aria-label="Affectation de la commande entière" onSubmit={event=>{event.preventDefault();if(!disabled&&!busy&&!uncertain&&username)preview.mutate();}}>
+ const form = <form aria-label="Affectation de la commande entière" onSubmit={event=>{event.preventDefault();if(!disabled&&!busy&&!uncertain&&username)preview.mutate();}}>
   <h4>{workshopLabel(order)}</h4><p>Attribue les postes encore libres au même opérateur. Les affectations existantes, les postes actifs et les quantités sont conservés. Aucun démarrage automatique.</p>
   <fieldset disabled={disabled||busy||uncertain}><label>Opérateur de la commande<select value={username} onChange={event=>changed(()=>setUsername(event.target.value))}><option value="">Choisir un opérateur</option>{operators.map(operator=><option key={operator.username} value={operator.username}>{operator.full_name||operator.username}</option>)}</select></label>
   {materialScope === 'ALL' ? <label>Périmètre d’affectation<select value={material} onChange={event=>changed(()=>setMaterial(event.target.value))}><option value="ALL">Commande entière · tous les ateliers</option>{materialsForOrder(order).map(value=><option key={value} value={value}>Uniquement l’atelier {workshopCodeLabel(value)}</option>)}</select></label> : <p>Affectation limitée à l’atelier {workshopCodeLabel(materialScope)}.</p>}</fieldset>
@@ -30,5 +30,7 @@ export default function WorkshopOrderAssignment({order,operators,disabled,onSave
   {uncertain&&<Button type="button" variant="secondary" onClick={()=>window.location.reload()}>Recharger la page et vérifier les affectations</Button>}
   {error&&<Alert tone="error">{typeof detail==='string'?detail:'Vérification impossible. Réessayez sans modifier les affectations existantes.'}</Alert>}
   {notice&&<p role="status">{notice}</p>}
- </form></details>;
+ </form>;
+ if(guided)return <div className="mmg-order-assignment mmg-chief-order-assignment">{form}</div>;
+ return <details className="mmg-order-assignment"><summary>Confier cette commande à un opérateur</summary>{form}</details>;
 }
