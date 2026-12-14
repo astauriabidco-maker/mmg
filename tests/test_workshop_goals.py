@@ -97,12 +97,12 @@ def test_api_validates_and_shares_without_operator_write_access(db):
     from fastapi.testclient import TestClient
     from backend.routers.v2_workshop import router
     from backend.database import get_db
-    from backend.core.security import get_current_user
+    from backend.core.security import get_current_user, get_pvc_dispatch_user
     order = released(db)
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_current_user] = lambda: ADMIN
+    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ADMIN
     body = dict(request_id="api-goal", label="Garde-corps fictifs", operator="alice",
                 station="PVC_DEBIT", position_ids=[order["positions"][0]["id"]],
                 target_quantity=4, starts_on="2026-12-04", period="week")
@@ -111,12 +111,12 @@ def test_api_validates_and_shares_without_operator_write_access(db):
         result = client.post("/v2/workshop/production-goals", json=body)
         assert result.status_code == 201
         assert client.post("/v2/workshop/production-goals", json=body).json() == result.json()
-        app.dependency_overrides[get_current_user] = lambda: ALICE
+        app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
         rows = client.get("/v2/workshop/production-goals").json()
         assert rows[0]["label"] == "Garde-corps fictifs"
         assert rows[0]["ends_on"] == "2026-12-10"
         assert client.post("/v2/workshop/production-goals", json=body).status_code == 403
         goal_id = result.json()["id"]
         assert client.post(f"/v2/workshop/production-goals/{goal_id}/archive").status_code == 403
-        app.dependency_overrides[get_current_user] = lambda: BOB
+        app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: BOB
         assert client.get("/v2/workshop/production-goals").json() == []

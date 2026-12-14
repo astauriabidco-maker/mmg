@@ -3,7 +3,7 @@ import { ShieldCheck, ShieldAlert, Check, Plus, Trash2, X, Users, Eye, Settings2
 import api from '../services/api';
 import UserPinDialog from './UserPinDialog';
 import { useAuth } from '../context/AuthContext';
-import { PLIAGE_LEAD_ROLE, userHasAnyRole } from '../utils/roleNavigation';
+import { PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE, SCOPED_WORKSHOP_ROLES, userHasAnyRole } from '../utils/roleNavigation';
 
 const PLIAGE_STATION = 'AUTRES_PLIAGE';
 
@@ -73,6 +73,12 @@ const ROLE_FALLBACKS = {
         description: 'Crée et affecte les tâches de pliage, suit les temps et lève les blocages de ce poste.',
         permissions: [],
     },
+    [PVC_PLIAGE_LEAD_ROLE]: {
+        label: 'Chef PVC et Responsable Pliage',
+        scope: 'PVC et AUTRES · Pliage',
+        description: 'Répartit les commandes PVC et pilote les activités du poste Pliage dans AUTRES.',
+        permissions: [],
+    },
     SUPER_ADMIN: { label: 'Super admin', scope: 'Système', description: 'Accès complet à toute la plateforme.', permissions: ['*'] },
     ADMIN: { label: 'Administrateur', scope: 'Système', description: 'Administration complète des modules, profils et données.', permissions: ['*'] },
     MANAGER: { label: 'Manager opérationnel', scope: 'Pilotage', description: 'Pilote ventes, atelier, stock et production.', permissions: [] },
@@ -129,7 +135,7 @@ export default function RBACMatrix() {
         send_invite: false,
     };
     const [newUserForm, setNewUserForm] = useState(emptyUserForm);
-    const pliageForm = newUserForm.role === PLIAGE_LEAD_ROLE;
+    const pliageForm = SCOPED_WORKSHOP_ROLES.includes(newUserForm.role);
     const pliageStation = stations.find(station => station.code === PLIAGE_STATION && station.material === 'AUTRES');
     const [createdAccess, setCreatedAccess] = useState(null);
     const [applyingPreset, setApplyingPreset] = useState(null);
@@ -222,7 +228,7 @@ export default function RBACMatrix() {
     };
 
     const selectPrimaryRole = (role) => {
-        if (role === PLIAGE_LEAD_ROLE) {
+        if (SCOPED_WORKSHOP_ROLES.includes(role)) {
             setNewUserForm({
                 ...newUserForm, role, accessType: 'BUREAU', additional_roles: [], station_codes: [PLIAGE_STATION],
                 access_mode: 'EMAIL', pin: '', send_invite: false,
@@ -368,8 +374,8 @@ export default function RBACMatrix() {
     const selectedPermissionCodes = new Set(selectedPermissions.map(permission => permission.code));
     const userHasRole = (user, roleName) => user?.role === roleName || (user?.additional_roles || []).includes(roleName);
     const selectedUsers = users.filter(user => userHasRole(user, selectedRole?.name));
-    const assignableUsers = selectedRole?.name === PLIAGE_LEAD_ROLE ? [] :
-        users.filter(user => selectedRole?.name && user.role !== PLIAGE_LEAD_ROLE && !userHasRole(user, selectedRole.name));
+    const assignableUsers = SCOPED_WORKSHOP_ROLES.includes(selectedRole?.name) ? [] :
+        users.filter(user => selectedRole?.name && !SCOPED_WORKSHOP_ROLES.includes(user.role) && !userHasRole(user, selectedRole.name));
     const selectedGroupedPermissions = selectedPermissions.reduce((acc, permission) => {
         if (!acc[permission.module]) acc[permission.module] = [];
         acc[permission.module].push(permission);
@@ -565,7 +571,7 @@ export default function RBACMatrix() {
                                 <p className="text-xs font-bold text-slate-500">Le rôle principal garde l’écran d’accueil.</p>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-                                {roles.filter(role => role.name !== newUserForm.role && role.name !== PLIAGE_LEAD_ROLE).map(role => {
+                                {roles.filter(role => role.name !== newUserForm.role && !SCOPED_WORKSHOP_ROLES.includes(role.name)).map(role => {
                                     const preset = ROLE_PRESETS.find(item => item.name === role.name) || ROLE_FALLBACKS[role.name];
                                     const checked = (newUserForm.additional_roles || []).includes(role.name);
                                     return (
@@ -599,6 +605,7 @@ export default function RBACMatrix() {
                             {pliageForm && <p className="text-sm font-bold text-slate-800">
                                 {pliageStation ? 'AUTRES · Pliage' : 'Créez le poste Pliage dans la gamme AUTRES pour activer ce profil.'}
                             </p>}
+                            {newUserForm.role === PVC_PLIAGE_LEAD_ROLE && <p className="text-sm font-bold text-slate-800">PVC · Tous les postes</p>}
                             {!pliageForm && stations.map(station => (
                                 <label key={station.code} className={`rounded-xl border px-3 py-2 flex items-center gap-3 cursor-pointer ${newUserForm.station_codes.includes(station.code) ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}>
                                     <input
@@ -731,7 +738,7 @@ export default function RBACMatrix() {
                                                     {existingUser.invitation_status || 'ACTIVE'}
                                                 </span>
                                                 {existingUser.is_active === false && <span className="whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">Compte désactivé</span>}
-                                                {canManagePermissions && (existingUser.role === PLIAGE_LEAD_ROLE || (existingUser.role === 'OPERATOR' &&
+                                                {canManagePermissions && (SCOPED_WORKSHOP_ROLES.includes(existingUser.role) || (existingUser.role === 'OPERATOR' &&
                                                     (existingUser.additional_roles || []).every(role => role === 'DEBIT_OPERATOR'))) && (
                                                     <button type="button" disabled={operatorAccessSaving !== null}
                                                         onClick={() => setOperatorAccess(existingUser)}
@@ -819,7 +826,7 @@ export default function RBACMatrix() {
                                     </p>
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    {canManagePermissions && selectedPreset && !['ADMIN', 'SUPER_ADMIN', PLIAGE_LEAD_ROLE].includes(selectedRole.name) && (
+                                    {canManagePermissions && selectedPreset && !['ADMIN', 'SUPER_ADMIN', ...SCOPED_WORKSHOP_ROLES].includes(selectedRole.name) && (
                                         <button
                                             type="button"
                                             onClick={() => applyPreset(selectedPreset)}
@@ -830,7 +837,7 @@ export default function RBACMatrix() {
                                             Remettre à niveau
                                         </button>
                                     )}
-                                    {canManagePermissions && !['ADMIN', 'SUPER_ADMIN', PLIAGE_LEAD_ROLE].includes(selectedRole.name) && (
+                                    {canManagePermissions && !['ADMIN', 'SUPER_ADMIN', ...SCOPED_WORKSHOP_ROLES].includes(selectedRole.name) && (
                                         <button
                                             type="button"
                                             onClick={() => deleteRole(selectedRole.id)}
@@ -860,8 +867,9 @@ export default function RBACMatrix() {
                                             <div className="p-5 bg-emerald-50 text-emerald-800 font-bold">
                                                 Ce profil dispose d’un accès complet automatiquement. La matrice ne limite pas ce rôle.
                                             </div>
-                                        ) : selectedRole.name === PLIAGE_LEAD_ROLE ? (
+                                        ) : SCOPED_WORKSHOP_ROLES.includes(selectedRole.name) ? (
                                             <div className="p-5 font-semibold text-slate-700">
+                                                {selectedRole.name === PVC_PLIAGE_LEAD_ROLE && 'Répartir et suivre les commandes de l’atelier PVC. '}
                                                 Créer, affecter et suivre les tâches du poste Pliage et lever leurs blocages.
                                             </div>
                                         ) : Object.keys(selectedGroupedPermissions).length > 0 ? (
@@ -1016,7 +1024,7 @@ export default function RBACMatrix() {
                             {roles.map(role => (
                                 <th key={role.id} className="p-4 text-center font-black text-sm text-slate-700 min-w-[120px] relative group">
                                     {role.name}
-                                    {canManagePermissions && !['ADMIN', 'SUPER_ADMIN', PLIAGE_LEAD_ROLE].includes(role.name) && (
+                                    {canManagePermissions && !['ADMIN', 'SUPER_ADMIN', ...SCOPED_WORKSHOP_ROLES].includes(role.name) && (
                                         <button onClick={() => deleteRole(role.id)} className="absolute top-2 right-2 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">
                                             <Trash2 className="w-4 h-4" />
                                         </button>
@@ -1050,7 +1058,7 @@ export default function RBACMatrix() {
                                             return (
                                                 <td key={role.id} className="p-4 text-center border-r border-slate-100">
                                                     <button 
-                                                        disabled={isAdmin || role.name === PLIAGE_LEAD_ROLE || !canManagePermissions}
+                                                        disabled={isAdmin || SCOPED_WORKSHOP_ROLES.includes(role.name) || !canManagePermissions}
                                                         onClick={() => togglePermission(role.id, perm.id, hasPerm)}
                                                         className={`w-8 h-8 rounded-lg flex items-center justify-center mx-auto transition-all ${
                                                             hasPerm 

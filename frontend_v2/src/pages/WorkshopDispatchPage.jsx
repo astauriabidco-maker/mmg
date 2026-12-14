@@ -52,14 +52,14 @@ function ErrorMessage({ error, showConflictDetail = false }) {
     return <Alert tone="error">{status === 409 && !showConflictDetail ? 'Ce dossier a été modifié au bureau. Rechargez la version actuelle avant de réessayer.' : status === 403 ? 'Vous ne disposez pas du droit nécessaire pour cette action.' : typeof detail === 'string' ? detail : 'Action impossible. Vérifiez la connexion puis réessayez.'}</Alert>;
 }
 
-function AssignmentForm({ expectedRevision, ...props }) {
+function AssignmentForm({ expectedRevision, scopedPVC = false, ...props }) {
     const { operation, resources, disabled, onSaved, onDirtyChange } = props;
     const [splitRequested, setSplitRequested] = useState(false);
     const [modeLocked, setModeLocked] = useState(false);
     const drafts = useRef({});
     const split = operation.split_assignment || splitRequested;
     const operators = (resources?.operators || []).filter(operator => (operator.stations || []).includes(operation.station));
-    const canSplit = !disabled && operators.length > 1 && Number(operation.quantity) - Number(operation.completed_quantity || 0) > 1;
+    const canSplit = !scopedPVC && !disabled && operators.length > 1 && Number(operation.quantity) - Number(operation.completed_quantity || 0) > 1;
     const track = mode => (dirty, busy) => {
         drafts.current[mode] = {dirty, busy};
         const choices = Object.values(drafts.current);
@@ -79,7 +79,7 @@ function AssignmentForm({ expectedRevision, ...props }) {
         </div>}
         {(canSplit || splitRequested || operation.split_assignment) && <div hidden={!split}>
             <WorkshopQuantityAssignment operation={operation} operators={operators} expectedRevision={expectedRevision}
-                disabled={disabled} onSaved={onSaved} onDirtyChange={track('split')} />
+                disabled={disabled || scopedPVC} onSaved={onSaved} onDirtyChange={track('split')} />
         </div>}
     </>;
 }
@@ -343,12 +343,12 @@ function ChiefAssignmentModes({ single, grouped, order }) {
     </div>;
 }
 
-export default function WorkshopDispatchPage() {
+export default function WorkshopDispatchPage({ scopedPVC = false, onScopedDraftChange }) {
     const { user } = useAuth();
     const client = useQueryClient();
-    const canView = ['PROD_VIEW', 'SALES_EDIT', 'PROD_EDIT', 'planning:assign'].some(permission => userHasPermission(user, permission));
-    const canEdit = userHasPermission(user, 'SALES_EDIT');
-    const canAssign = userHasPermission(user, 'planning:assign');
+    const canView = scopedPVC || ['PROD_VIEW', 'SALES_EDIT', 'PROD_EDIT', 'planning:assign'].some(permission => userHasPermission(user, permission));
+    const canEdit = !scopedPVC && userHasPermission(user, 'SALES_EDIT');
+    const canAssign = scopedPVC || userHasPermission(user, 'planning:assign');
     const canViewAtelier = ['PROD_VIEW', 'PROD_EDIT', 'planning:assign'].some(permission => userHasPermission(user, permission));
     const [workspace, setWorkspace] = useState(null);
     const [materialFilter,setMaterial]=useState('ALL');
@@ -398,9 +398,9 @@ export default function WorkshopDispatchPage() {
     const ordersQuery = useQuery({ queryKey: ordersKey, queryFn: async () => (await api.get('/v2/workshop/orders', { params: bureauMode ? { bureau: true } : undefined })).data, enabled: canView, refetchInterval: 5000, retry: 1 });
     const resourcesQuery = useQuery({ queryKey: ['workshop-resources'], queryFn: async () => (await api.get('/v2/workshop/resources')).data, enabled: canView && !bureauMode, refetchInterval: 30000, retry: 1 });
     const isChief = userHasRole(user, 'WORKSHOP_LEAD') && !userHasAnyRole(user, ['ADMIN', 'MANAGER', 'SUPER_ADMIN']);
-    const assignedWorkshop = !bureauMode && isChief ? workshopForStations(user?.stations, resourcesQuery.data?.stations) : null;
+    const assignedWorkshop = scopedPVC ? 'PVC' : !bureauMode && isChief ? workshopForStations(user?.stations, resourcesQuery.data?.stations) : null;
     const material = assignedWorkshop || materialFilter;
-    const guided = !bureauMode && !detailed && isChief && Boolean(assignedWorkshop || guideRequested);
+    const guided = scopedPVC || (!bureauMode && !detailed && isChief && Boolean(assignedWorkshop || guideRequested));
     const refresh = () => Promise.all([
         client.invalidateQueries({ queryKey: ['workshop-orders'] }),
         client.invalidateQueries({ queryKey: ['workshop-tasks'] }),
@@ -462,7 +462,7 @@ export default function WorkshopDispatchPage() {
             {value==='ALL'?'Tous':workshopCodeLabel(value)}{value!=='AUTRES' && ' ('+ordersForWorkshop(orders,value).length+')'}
         </Button>)}
     </div>;
-    const headerActions=<div className="mmg-workshop-header-actions flex flex-wrap gap-2">{!bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); void client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>;
+    const headerActions=<div className="mmg-workshop-header-actions flex flex-wrap gap-2">{!scopedPVC && !bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); void client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>;
     const guideToggle = !bureauMode && isChief && !assignedWorkshop && !detailed && <Button
         variant={guideRequested ? 'secondary' : 'primary'} onClick={() => {
             if (coordinationBusy || (coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))) return;
@@ -487,14 +487,16 @@ export default function WorkshopDispatchPage() {
             <div><h2 id="workshop-dispatch-title" className="text-2xl font-bold">{bureauMode ? 'Préparation bureau' : detailed ? 'Répartition des commandes' : material !== 'ALL' && guided ? `Mon atelier · ${workshopCodeLabel(material)}` : 'Mon atelier'}</h2>{(bureauMode||detailed)&&<p className="mt-2 text-sm text-slate-600">{bureauMode ? 'Importer le devis, contrôler le dossier et le transmettre au chef d’atelier.' : detailed ? 'Du dossier validé aux postes de fabrication.' : 'Recevoir les commandes, répartir le travail et coordonner les équipes.'}</p>}</div>
         {materialControls}
             {headerActions}
-            {!bureauMode&&!detailed&&<MobileWorkshopOptions>{!guided && materialControls}{headerActions}{workspaceControls}</MobileWorkshopOptions>}
+            {!scopedPVC&&!bureauMode&&!detailed&&<MobileWorkshopOptions>{!guided && materialControls}{headerActions}{workspaceControls}</MobileWorkshopOptions>}
         </header>
+        {material === 'PVC' && resourcesQuery.data?.pvc_responsibles?.length > 0 &&
+            <p className="text-sm font-bold text-slate-800">Responsable PVC : {resourcesQuery.data.pvc_responsibles.join(', ')}</p>}
         {!guided&&material!=='ALL'&&<p className="text-sm text-slate-600">Positions {workshopCodeLabel(material)} uniquement. Les commandes mixtes conservent leur référence commune ; le périmètre d’affectation est choisi séparément.</p>}
         {bureauMode&&<div className="mmg-workshop-controls" role="group" aria-label="Affichage bureau"><Button variant={bureauLayout==='liste'?'primary':'secondary'} aria-pressed={bureauLayout==='liste'} onClick={()=>setBureauLayout('liste')}>Liste</Button><Button variant={bureauLayout==='kanban'?'primary':'secondary'} aria-pressed={bureauLayout==='kanban'} onClick={()=>setBureauLayout('kanban')}>Kanban</Button></div>}
         {workspaceControls}
-        {guided ? <details className="mmg-chief-secondary mmg-chief-goals"><summary>Objectifs de production</summary>
+        {!scopedPVC && (guided ? <details className="mmg-chief-secondary mmg-chief-goals"><summary>Objectifs de production</summary>
             <WorkshopProductionGoals orders={workshopOrders} compact />
-        </details> : <WorkshopProductionGoals bureau={bureauMode && canEdit} orders={orders} compact={!bureauMode&&!detailed} />}
+        </details> : <WorkshopProductionGoals bureau={bureauMode && canEdit} orders={orders} compact={!bureauMode&&!detailed} />)}
         {bureauMode && <section aria-label="Parcours bureau" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-sm">
             <ol className="flex flex-wrap gap-x-6 gap-y-2"><li>1. Importer le devis</li><li>2. Contrôler le dossier technique</li><li>3. Transmettre au chef d’atelier</li></ol>
             <p className="text-slate-600">La répartition des opérateurs et des postes est réalisée ensuite par le chef d’atelier.</p>
@@ -512,7 +514,10 @@ export default function WorkshopDispatchPage() {
                 <option value="ALL">Tous les signaux</option><option value="late">En retard</option><option value="risk">Risque de retard</option><option value="blocked">Avec un blocage</option><option value="overrun">Estimation dépassée</option><option value="today">À échéance aujourd’hui</option><option value="priority">Prioritaires</option><option value="done">Terminées</option>
             </select></FormField>
         </div>}
-        {!bureauMode && !detailed && <WorkshopCoordination key={material + (guided ? '-guide' : '')} material={material} guided={guided} viewToggle={guideToggle} orders={workshopOrders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={(value,busy=false)=>{coordinationDirty.current=value;setCoordinationBusy(busy);}} renderDetails={(order, trackDirty, targetPositionId)=>{
+        {!bureauMode && !detailed && <WorkshopCoordination key={material + (guided ? '-guide' : '')} material={material} guided={guided} hidePersonalTasks={scopedPVC} viewToggle={guideToggle} orders={workshopOrders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={(value,busy=false)=>{
+        coordinationDirty.current=value;setCoordinationBusy(busy);
+        if (onScopedDraftChange) onScopedDraftChange(previous => previous.dirty === value && previous.busy === busy ? previous : { dirty: value, busy });
+    }} renderDetails={(order, trackDirty, targetPositionId)=>{
             const positions = positionsForWorkshop(order, material);
             const canOrganize = canAssign && ['TO_ASSIGN', 'ASSIGNED', 'IN_PROGRESS'].includes(order.status);
             const unavailable = ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError;
@@ -525,7 +530,7 @@ export default function WorkshopDispatchPage() {
                 onDirtyChange={(dirty,busy)=>trackDirty('order-'+order.id,dirty,busy)} />;
             const renderTechnical = (position, children) => (
                 <WorkshopPositionCard position={position} order={order} day={day} showOperations={false}>
-                    {order.status !== 'DRAFT' && <WorkshopTechnicalDocumentsOperator positionId={position.id} username={user?.username} />}
+                    {!scopedPVC && order.status !== 'DRAFT' && <WorkshopTechnicalDocumentsOperator positionId={position.id} username={user?.username} />}
                     {canOrganize && <WorkshopPositionAssignment position={position} revision={order.revision} operators={operators}
                         disabled={unavailable} onDirtyChange={(dirty,busy)=>trackDirty('position-'+position.id,dirty,busy)} onSaved={refresh} />}
                     {children}
@@ -533,9 +538,10 @@ export default function WorkshopDispatchPage() {
             );
             const renderTask = operation => {
                 const completed = ['IN_PROGRESS','COMPLETED','DONE','CANCELLED'].includes(operation.status);
-                const assignment = <AssignmentForm guided={guided} operation={operation} expectedRevision={order.revision} resources={resourcesQuery.data} currentUsername={user?.username}
+                const assignment = <AssignmentForm guided={guided} scopedPVC={scopedPVC} operation={operation} expectedRevision={order.revision} resources={resourcesQuery.data} currentUsername={user?.username}
                     onDirtyChange={(dirty,busy)=>trackDirty('assignment-'+operation.id,dirty,busy)}
                     disabled={!canOrganize || unavailable || completed} onSaved={refresh} />;
+                if (scopedPVC) return assignment;
                 const management = <>
                     <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user,'PROD_EDIT')} canAssign={canAssign}
                         onDirtyChange={(dirty,busy)=>trackDirty('timer-'+operation.id,dirty,busy)} onSaved={refresh} />

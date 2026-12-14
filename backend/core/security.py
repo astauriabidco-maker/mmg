@@ -47,6 +47,8 @@ from .. import models
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 PLIAGE_LEAD_ROLE = "WORKSHOP_PLIAGE_LEAD"
+PVC_PLIAGE_LEAD_ROLE = "WORKSHOP_PVC_PLIAGE_LEAD"
+SCOPED_WORKSHOP_ROLES = frozenset({PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE})
 PLIAGE_STATION_CODE = "AUTRES_PLIAGE"
 
 
@@ -55,10 +57,10 @@ def is_pliage_station(station):
 
 
 def valid_pliage_scope(user):
-    return (user.role == PLIAGE_LEAD_ROLE and not user.secondary_roles
+    return (user.role in SCOPED_WORKSHOP_ROLES and not user.secondary_roles
             and len(user.stations) == 1 and is_pliage_station(user.stations[0]))
 
-def authenticate_token(token: str, db: Session, *, allow_pliage: bool = False) -> dict:
+def authenticate_token(token: str, db: Session, *, scoped_roles=()) -> dict:
     """Décode le JWT et vérifie que l'utilisateur existe encore et est actif."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -74,17 +76,22 @@ def authenticate_token(token: str, db: Session, *, allow_pliage: bool = False) -
         str(payload.get("cv", "")), _credential_version(user.pin_hash)
     ):
         raise HTTPException(status_code=401, detail="Session expirée après réinitialisation")
-    scoped_user = PLIAGE_LEAD_ROLE in user.role_names
-    scoped_token = payload.get("role") == PLIAGE_LEAD_ROLE or PLIAGE_LEAD_ROLE in (payload.get("roles") or [])
+    scoped_user = SCOPED_WORKSHOP_ROLES.intersection(user.role_names)
+    scoped_token = SCOPED_WORKSHOP_ROLES.intersection([payload.get("role"), *(payload.get("roles") or [])])
     if scoped_user != scoped_token:
         raise HTTPException(401, "Session expirée après modification du profil")
-    if scoped_user and (not allow_pliage or not valid_pliage_scope(user)):
-        raise HTTPException(403, "Accès réservé à AUTRES · Pliage")
+    if scoped_user and (user.role not in scoped_roles or not valid_pliage_scope(user)):
+        area = "PVC et AUTRES · Pliage" if user.role == PVC_PLIAGE_LEAD_ROLE else "AUTRES · Pliage"
+        raise HTTPException(403, f"Accès réservé à {area}")
     return payload
 
 
 def get_internal_activity_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    return authenticate_token(token, db, allow_pliage=True)
+    return authenticate_token(token, db, scoped_roles=SCOPED_WORKSHOP_ROLES)
+
+
+def get_pvc_dispatch_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    return authenticate_token(token, db, scoped_roles=(PVC_PLIAGE_LEAD_ROLE,))
 
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
@@ -131,7 +138,7 @@ def roles_have_permission(db: Session, role_names: list[str], permission_code: s
     )
 
 def get_permissions_for_roles(db: Session, role_names: list[str]) -> list[str]:
-    if PLIAGE_LEAD_ROLE in role_names:
+    if SCOPED_WORKSHOP_ROLES.intersection(role_names):
         return []
     if any(role_name in ["ADMIN", "SUPER_ADMIN"] for role_name in role_names):
         return ["*"]

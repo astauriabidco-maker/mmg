@@ -10,7 +10,7 @@ import { relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopOrderThumbnail from './WorkshopOrderThumbnail';
 import './workshop-coordination.css';
 
-export default function WorkshopCoordination({orders,resources,user,canAssign,stale,loading,resourcesPending,onDirtyChange,renderDetails,material='ALL',guided=false,viewToggle}) {
+export default function WorkshopCoordination({orders,resources,user,canAssign,stale,loading,resourcesPending,onDirtyChange,renderDetails,material='ALL',guided=false,viewToggle,hidePersonalTasks=false}) {
     const [pane,setPane]=useState('received');
     const [layout,setLayout]=useState(guided ? 'liste' : 'kanban');
     const scopedOrders=orders.map(order=>({...order,positions:positionsForWorkshop(order,material)}));
@@ -73,7 +73,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         {(!guided || pane !== 'dispatch') && <div className="mmg-coordination-filters">
             <label><span>Rechercher un dossier ou une position</span><input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Référence du devis, position…" /></label>
             <details className="mmg-coordination-extra-filters" open={pane==='team'||undefined}><summary>Filtres complémentaires</summary><div><label>Équipe des tâches<select value={team} onChange={event=>setTeam(event.target.value)}><option value="ALL">Toutes les équipes</option>{teams.map(name=><option key={name}>{name}</option>)}</select></label>
-            <label>Dossiers<select value={scope} onChange={event=>setScope(event.target.value)}><option value="OPEN">Dossiers ouverts</option><option value="ALL">Inclure l’historique</option></select></label><Link className="mmg-coordination-link" to="/workshop/tasks" onClick={event=>{if(dirty&&!window.confirm('Des modifications ne sont pas enregistrées. Ouvrir vos tâches et les abandonner ?'))event.preventDefault();}}>Mes tâches personnelles <ArrowRight size={16} aria-hidden="true" /></Link>{guided && pane === 'received' && layoutControls}</div></details>
+            <label>Dossiers<select value={scope} onChange={event=>setScope(event.target.value)}><option value="OPEN">Dossiers ouverts</option><option value="ALL">Inclure l’historique</option></select></label>{!hidePersonalTasks && <Link className="mmg-coordination-link" to="/workshop/tasks" onClick={event=>{if(dirty&&!window.confirm('Des modifications ne sont pas enregistrées. Ouvrir vos tâches et les abandonner ?'))event.preventDefault();}}>Mes tâches personnelles <ArrowRight size={16} aria-hidden="true" /></Link>}{guided && pane === 'received' && layoutControls}</div></details>
         </div>}
         {pane!=='dispatch'&&<div className="mmg-coordination-focus" role="group" aria-label="Travail à traiter">{focusOptions.map(([value,label])=><button type="button" key={value} aria-pressed={focus===value} onClick={()=>setFocus(value)}>{label} <span>{matchingOrders.filter(order=>value==='ALL'||orderGuidance(order).kind===value).length}</span></button>)}</div>}
         {loading&&<p role="status">Chargement des dossiers de l’atelier…</p>}

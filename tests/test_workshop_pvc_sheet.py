@@ -3,7 +3,7 @@ import fitz
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.core.security import get_current_user
+from backend.core.security import get_current_user, get_pvc_dispatch_user
 from backend.database import get_db
 from backend.routers.v2_workshop import router
 from backend.services import workshop_execution as workshop
@@ -34,7 +34,7 @@ def test_pvc_sheet_uses_only_bound_source_drawing_and_shares_cut_data(db, monkey
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_current_user] = lambda: identity[0]
+    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
     client = TestClient(app)
     endpoint = f'/v2/workshop/orders/{order["id"]}/positions/{position["id"]}/operator-sheet'
     front = {"x0": 52, "y0": 183, "x1": 239, "y1": 279}

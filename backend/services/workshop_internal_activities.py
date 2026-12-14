@@ -61,7 +61,7 @@ def pliage_available(db):
 
 
 def catalog(db, user):
-    scoped = user.role == security.PLIAGE_LEAD_ROLE
+    scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if not scoped:
         execution.require(db, user, "planning:assign", "PROD_EDIT")
     has_pliage = scoped or pliage_available(db)
@@ -97,7 +97,7 @@ def snapshot(activity, assignee, now):
 
 
 def listings(db, user, mine):
-    scoped = user.role == security.PLIAGE_LEAD_ROLE
+    scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if not scoped:
         if mine:
             execution.require(db, user, "PROD_VIEW")
@@ -127,7 +127,7 @@ def prior_event(db, request_id, fingerprint):
 
 
 def perform(db, user, action, payload, activity_id=None):
-    scoped = user.role == security.PLIAGE_LEAD_ROLE
+    scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if scoped:
         if action in OPERATOR_ACTIONS or (action == "create" and payload["category"] != "folding"):
             execution.fail("Cette action ne relève pas du responsable Pliage.", 403)

@@ -1,4 +1,7 @@
 export const PLIAGE_LEAD_ROLE = 'WORKSHOP_PLIAGE_LEAD';
+export const PVC_PLIAGE_LEAD_ROLE = 'WORKSHOP_PVC_PLIAGE_LEAD';
+export const SCOPED_WORKSHOP_ROLES = [PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE];
+export const PVC_HOME = '/atelier/pvc';
 export const PLIAGE_HOME = '/atelier/pliage';
 
 const STOCK_HOME_ROLES = new Set(['MAGASINIER', 'CHEF_STOCK']);
@@ -83,6 +86,7 @@ export function shouldUseStockMobile() {
 
 export function getDefaultPathForUser(user) {
     const roles = getUserRoles(user);
+    if (roles.includes(PVC_PLIAGE_LEAD_ROLE)) return PVC_HOME;
     if (roles.includes(PLIAGE_LEAD_ROLE)) return PLIAGE_HOME;
     if (roles.some(role => MANAGER_ROLES.has(role))) return '/manager';
     if (roles.includes('WORKSHOP_LEAD') && userHasPermission(user, 'PROD_VIEW')) return '/manager?view=workshop-dispatch';

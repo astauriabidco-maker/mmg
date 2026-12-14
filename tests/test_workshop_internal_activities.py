@@ -18,7 +18,7 @@ from backend.database import get_db
 from backend.main import login_for_access_token
 from backend.routers import v2_config, v2_stock, v2_workshop, workshop_internal_activities, workshop_kiosk
 from backend.services import workshop_internal_activities as activity
-from test_workshop_execution import ALICE, action, assign, db, reject, released  # noqa: F401
+from test_workshop_execution import ALICE, action, assign, create, db, payload, reject, released  # noqa: F401
 
 
 PATH = "/v2/workshop/internal-activities"
@@ -254,3 +254,81 @@ def test_pliage_lead_can_manage_only_pliage_for_qualified_operators(db):
     db.get(m.User, lead_id).stations = []
     db.commit()
     assert api.get(PATH + "?mine=false", headers=lead).status_code == 403
+
+
+def test_pvc_pliage_lead_sees_only_pvc_positions_and_can_assign(db):
+    app = FastAPI()
+    for router in (v2_config.router, v2_stock.router, v2_workshop.router, workshop_internal_activities.router):
+        app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    api = TestClient(app)
+
+    def bearer(username, role):
+        return {"Authorization": "Bearer " + security.create_access_token({"sub": username, "role": role})}
+
+    admin = bearer("bureau", "ADMIN")
+    db.add_all([
+        m.Role(name=security.PVC_PLIAGE_LEAD_ROLE),
+        m.Station(code=security.PLIAGE_STATION_CODE, display_name="Pliage", material="AUTRES", order_index=10),
+    ])
+    db.commit()
+    account = {"username": "momo-recette", "first_name": "MOMO", "role": security.PVC_PLIAGE_LEAD_ROLE,
+               "access_mode": "EMAIL", "pin": "recette-synthetique", "send_invite": False,
+               "station_codes": [security.PLIAGE_STATION_CODE]}
+    response = api.post("/v2/config/users", headers=admin, json=account)
+    assert response.status_code == 200, response.text
+    lead = bearer(account["username"], account["role"])
+
+    pvc = payload()["positions"][0]
+    alu = {**pvc, "reference": "ALU réservé", "material": "ALU"}
+    mixed = released(db, payload(source_id="mixed", reference="RECETTE-MIXTE", positions=[pvc, alu]))
+    other = released(db, payload(source_id="alu", reference="RECETTE-ALU", positions=[alu]))
+    create(db, payload(source_id="draft", reference="RECETTE-PVC-BROUILLON"))
+    db.commit()
+    pvc_id = next(item for item in mixed["positions"] if item["material"] == "PVC")["id"]
+    alu_id = next(item for item in mixed["positions"] if item["material"] == "ALU")["id"]
+    pvc_task = db.query(m.Planning).filter_by(order_id=pvc_id, station="PVC_DEBIT").one()
+    alu_task = db.query(m.Planning).filter_by(order_id=alu_id, station="ALU_DEBIT").one()
+
+    orders = api.get("/v2/workshop/orders", headers=lead)
+    assert orders.status_code == 200, orders.text
+    assert [entry["reference"] for entry in orders.json()] == ["RECETTE-MIXTE"]
+    assert [position["id"] for position in orders.json()[0]["positions"]] == [pvc_id]
+    assert "client_name" not in orders.json()[0]
+    resources = api.get("/v2/workshop/resources", headers=lead).json()
+    assert resources["pvc_responsibles"] == ["MOMO"]
+    assert {u["username"] for u in resources["operators"]} == {"alice", "bob"}
+    assert all(station["material"] == "PVC" for station in resources["stations"])
+    assert api.get("/v2/workshop/resources", headers=admin).json()["pvc_responsibles"] == ["MOMO"]
+    for forbidden in ("/v2/stock/products", "/v2/workshop/orders?bureau=true", "/v2/workshop/tasks",
+                      f"/v2/workshop/orders/{other['id']}"):
+        assert api.get(forbidden, headers=lead).status_code == 403
+    assert api.get(f"/v2/workshop/positions/{alu_id}/visual", headers=lead).status_code == 404
+
+    catalog = api.get(PATH + "/catalog", headers=lead).json()
+    assert [category["code"] for category in catalog["categories"]] == ["folding"]
+    send(api, "POST", "", lead, CREATE, expected=403)
+    send(api, "POST", "", lead,
+         {**CREATE, "category": "folding", "activity_type": "folding", "title": "Lot de pliage fictif"}, expected=201)
+
+    revision = orders.json()[0]["revision"]
+    assignment = {"assigned_to": "alice", "expected_revision": revision, "material": "PVC"}
+    preview = f"/v2/workshop/orders/{mixed['id']}/assignment-preview"
+    assert api.post(preview, headers=lead, json={**assignment, "material": "ALL"}).status_code == 403
+    assert api.post(f"/v2/workshop/orders/{other['id']}/assignment-preview", headers=lead,
+                    json=assignment).status_code == 404
+    assert api.patch(f"/v2/workshop/tasks/{alu_task.id}/assign", headers=lead, json={"assigned_to": "alu"}).status_code == 404
+    assert api.patch(f"/v2/workshop/positions/{alu_id}/assign", headers=lead,
+                     json={"assigned_to": "alu", "expected_revision": revision}).status_code == 404
+    lot = {"task_ids": [alu_task.id], "assigned_to": "alu", "station": "ALU_DEBIT", "expected_revision": revision}
+    assert api.post(f"/v2/workshop/orders/{mixed['id']}/station-assignment-preview", headers=lead, json=lot).status_code == 403
+    positive_plan = api.post(preview, headers=lead, json=assignment)
+    assert positive_plan.status_code == 200 and positive_plan.json()["can_assign"], positive_plan.text
+    assert {row["material"] for row in positive_plan.json()["rows"]} == {"PVC"}
+    pvc_lot = {**lot, "task_ids": [pvc_task.id], "assigned_to": "alice", "station": "PVC_DEBIT"}
+    assert api.post(f"/v2/workshop/orders/{mixed['id']}/station-assignment-preview", headers=lead,
+                    json=pvc_lot).status_code == 200
+    ok = api.patch(f"/v2/workshop/tasks/{pvc_task.id}/assign", headers=lead, json={"assigned_to": "alice"})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["assigned_to"] == "alice"
+    assert db.get(m.Planning, alu_task.id).assigned_to is None

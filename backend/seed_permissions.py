@@ -30,6 +30,7 @@ def seed_permissions():
             {"name": "QUALITY_CONTROLLER", "description": "Contrôle qualité atelier"},
             {"name": "WORKSHOP_LEAD", "description": "Chef d'équipe atelier"},
             {"name": security.PLIAGE_LEAD_ROLE, "description": "Responsable Pliage dans AUTRES"},
+            {"name": security.PVC_PLIAGE_LEAD_ROLE, "description": "Chef PVC et responsable Pliage dans AUTRES"},
         ]
         for role_data in default_roles:
             existing_role = db.query(models.Role).filter_by(name=role_data["name"]).first()

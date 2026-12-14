@@ -132,6 +132,7 @@ async function mockWorkshop(page, options = {}) {
             operators: state.operatorResources || [{ username: 'synthetic-cut', full_name: 'Opérateur débit fictif', stations: ['CUT'] },
                 { username: 'synthetic-helper', full_name: 'Aide débit fictif', stations: ['CUT'] },
                 { username: 'synthetic-fit', full_name: 'Opérateur montage fictif', stations: ['FIT'] }], teams: [],
+            pvc_responsibles: state.pvcResponsibles || [],
         }); }
         if (path === '/v2/workshop/positions/911/visual' || path.endsWith('/atelier-suggestion')) {
             state.visualHeaders = request.headers();
@@ -198,6 +199,11 @@ async function mockWorkshop(page, options = {}) {
             state.writes.push({ path }); if (state.releaseFailure) return json({ detail: 'Transmission indisponible' }, 503); state.orders[1].status = 'TO_ASSIGN';
             return json(state.orders[1]);
         }
+        if (state.pvcResponsibles && path === '/v2/workshop/internal-activities/catalog') return json({
+            categories: [{ code: 'folding', label: 'Pliage', types: [{ code: 'folding', label: 'Pliage de pièces' }] }],
+            operators: [],
+        });
+        if (state.pvcResponsibles && path === '/v2/workshop/internal-activities' && request.method() === 'GET') return json([]);
         return json({ detail: 'API hors du scénario synthétique' }, 404);
     });
     await page.goto('/manager?view=workshop-dispatch');
@@ -1465,4 +1471,30 @@ test('bureau : le débit terminé est distinct du chantier en cours', async ({pa
     await expect(page.getByRole('article',{name:'Dossier bureau AT-SYN-901',exact:true}).getByText('Débit terminé',{exact:true})).toBeVisible();
     await expect(page.getByRole('article',{name:'Dossier bureau AT-SYN-PARTIEL',exact:true}).getByText('Débit terminé')).toHaveCount(0);
     expect(state.writes).toEqual([]);
+});
+
+
+test('MOMO responsable PVC et Pliage peut affecter une tâche dans son espace PVC', async ({ page }, info) => {
+    const orders = makeOrders().slice(0, 1);
+    orders[0].positions = [{ ...orders[0].positions[0], material: 'PVC' }];
+    const state = await mockWorkshop(page, {
+        orders, coordination: true, guided: true, permissions: [], roles: ['WORKSHOP_PVC_PLIAGE_LEAD'],
+        stations: ['AUTRES_PLIAGE'], heading: 'Mon atelier · PVC', pvcResponsibles: ['MOMO'],
+        operatorResources: [{ username: 'operateur-pvc', full_name: 'Opérateur PVC fictif', stations: ['CUT'] }],
+    });
+    await expect(page).toHaveURL(/\/atelier\/pvc$/);
+    await expect(page.getByText('Responsable PVC : MOMO')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Atelier de destination' })).toHaveCount(0);
+    await page.goto('/stock');
+    await expect(page).toHaveURL(/\/atelier\/pvc$/);
+    await page.getByRole('article', { name: 'Dossier reçu AT-SYN-901' }).getByRole('button', { name: 'Affecter les tâches' }).click();
+    const form = page.getByRole('form', { name: 'Affectation Débit', exact: true });
+    await form.getByLabel('Opérateur autorisé').selectOption('operateur-pvc');
+    await form.getByRole('button', { name: 'Enregistrer l’affectation' }).click();
+    await expect(form.getByRole('status')).toContainText('Affectation enregistrée');
+    expect(state.writes[0].body.assigned_to).toBe('operateur-pvc');
+    await page.screenshot({path: info.outputPath('momo-affectation-pvc.png'), fullPage: true});
+    await page.getByRole('button', { name: 'AUTRES · Pliage', exact: true }).click();
+    await expect(page).toHaveURL(/\/atelier\/pliage$/);
+    await expect(page.getByText('Créer une tâche de pliage')).toBeVisible();
 });

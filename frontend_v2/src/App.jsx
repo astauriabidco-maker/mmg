@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import VisualFoundation from './components/VisualFoundation';
 import FloatingInsightAssistant from './components/FloatingInsightAssistant';
-import { getDefaultManagerView, getDefaultPathForUser, PLIAGE_HOME, PLIAGE_LEAD_ROLE, userHasAnyRole, userHasRole } from './utils/roleNavigation';
+import { getDefaultManagerView, getDefaultPathForUser, PLIAGE_HOME, PLIAGE_LEAD_ROLE, PVC_HOME, PVC_PLIAGE_LEAD_ROLE, userHasAnyRole, userHasRole } from './utils/roleNavigation';
 
 const WorkshopKioskPage = lazy(() => import('./pages/WorkshopKioskPage'));
 const Login = lazy(() => import('./pages/Login'));
@@ -12,6 +12,7 @@ const OperatorDashboard = lazy(() => import('./pages/OperatorDashboard'));
 const WorkshopTasksPage = lazy(() => import('./pages/WorkshopTasksPage'));
 const WorkshopPliagePage = lazy(() => import('./components/WorkshopInternalActivities')
     .then(module => ({ default: module.WorkshopPliagePage })));
+const WorkshopPvcPliagePage = lazy(() => import('./pages/WorkshopPvcPliagePage'));
 const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard'));
 const CRMWorkspacePage = lazy(() => import('./pages/CRMWorkspacePage'));
 const SaleDetailPage = lazy(() => import('./pages/SaleDetailPage'));
@@ -76,6 +77,15 @@ const DefaultDashboardRedirect = () => {
 
 function UserRoutes({ children }) {
     const { user } = useAuth();
+    if (userHasRole(user, PVC_PLIAGE_LEAD_ROLE)) {
+        return (
+            <Routes>
+                <Route path={PVC_HOME} element={<WorkshopPvcPliagePage workshop="PVC" />} />
+                <Route path={PLIAGE_HOME} element={<WorkshopPvcPliagePage workshop="PLIAGE" />} />
+                <Route path="*" element={<Navigate to={PVC_HOME} replace />} />
+            </Routes>
+        );
+    }
     if (!userHasRole(user, PLIAGE_LEAD_ROLE)) return children;
     return (
         <Routes>

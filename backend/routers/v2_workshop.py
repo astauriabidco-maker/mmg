@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from ..core.security import get_current_user
+from ..core.security import get_current_user, get_pvc_dispatch_user
 from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..core.websocket import manager
 from ..database import get_db
@@ -27,6 +27,13 @@ logger = logging.getLogger(__name__)
 def view(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     user = service.actor(db, current_user)
     service.require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
+    return current_user
+
+
+def dispatch_view(db: Session = Depends(get_db), current_user: dict = Depends(get_pvc_dispatch_user)):
+    user = service.actor(db, current_user)
+    if not service.pvc_lead(user):
+        service.require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
     return current_user
 
 
@@ -220,7 +227,7 @@ async def mutate(db, call):
 
 
 @router.get("/orders")
-def orders(bureau: bool = False, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def orders(bureau: bool = False, db: Session = Depends(get_db), current_user: dict = Depends(dispatch_view)):
     return service.list_orders(db, current_user, bureau=bureau)
 
 
@@ -235,12 +242,15 @@ def tasks(mine: bool = True, db: Session = Depends(get_db), current_user: dict =
 
 
 @router.get("/positions/{position_id}/visual")
-def atelier_visual(position_id: int, detail: bool = False, part: operator_sheets.SheetPart | None = None, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def atelier_visual(position_id: int, detail: bool = False, part: operator_sheets.SheetPart | None = None, db: Session = Depends(get_db), current_user: dict = Depends(dispatch_view)):
     user = service.actor(db, current_user)
     position = db.get(models.Order, position_id)
     if position is None or position.workshop_batch is None:
         raise HTTPException(404, "Visuel atelier introuvable.")
-    if not service.dispatcher(db, user):
+    if service.pvc_lead(user):
+        if not service.pvc_position(position):
+            raise HTTPException(404, "Visuel atelier introuvable.")
+    elif not service.dispatcher(db, user):
         stations = service.station_codes(user)
         if not any(task.station in stations and service.own_task(user, task) for task in service.operations(db, position_id)):
             raise HTTPException(403, "Visuel réservé à votre affectation.")
@@ -421,7 +431,7 @@ async def review_released_visuals(order_id: int, payload: AtelierVisualReview, d
 
 
 @router.get("/resources")
-def resources(db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def resources(db: Session = Depends(get_db), current_user: dict = Depends(dispatch_view)):
     return service.resources(db, current_user)
 
 
@@ -439,28 +449,28 @@ async def release(order_id: int, db: Session = Depends(get_db), current_user: di
 
 @router.post("/orders/{order_id}/assignment-preview")
 def preview_order_assignment(order_id: int, payload: OrderAssignment, db: Session = Depends(get_db),
-                             current_user: dict = Depends(view)):
+                             current_user: dict = Depends(dispatch_view)):
     return service.preview_order_assignment(db, order_id, payload.assigned_to, payload.expected_revision,
                                             payload.material, current_user)
 
 
 @router.patch("/orders/{order_id}/assign")
 async def assign_order(order_id: int, payload: OrderAssignment, db: Session = Depends(get_db),
-                       current_user: dict = Depends(view)):
+                       current_user: dict = Depends(dispatch_view)):
     return await mutate(db, lambda: service.assign_order(
         db, order_id, payload.assigned_to, payload.expected_revision, payload.material, current_user))
 
 
 @router.patch("/positions/{position_id}/assign")
 async def assign_position(position_id: int, payload: PositionAssignment, db: Session = Depends(get_db),
-                          current_user: dict = Depends(view)):
+                          current_user: dict = Depends(dispatch_view)):
     return await mutate(db, lambda: service.assign_position(
         db, position_id, payload.assigned_to, payload.expected_revision, current_user))
 
 
 @router.patch("/tasks/{task_id}/assign")
 async def assign(task_id: int, payload: Assignment, db: Session = Depends(get_db),
-                 current_user: dict = Depends(view)):
+                 current_user: dict = Depends(dispatch_view)):
     return await mutate(db, lambda: service.assign_task(
         db, task_id, payload.model_dump(exclude_unset=True), current_user))
 
@@ -598,11 +608,11 @@ class LotFinish(Action):
 from ..services import workshop_lots
 
 @router.post("/orders/{order_id}/station-assignment-preview")
-def preview_station_lot(order_id: int, payload: StationSelection, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def preview_station_lot(order_id: int, payload: StationSelection, db: Session = Depends(get_db), current_user: dict = Depends(dispatch_view)):
     return workshop_lots.assignment_plan(db, order_id, payload.model_dump(), current_user)[0]
 
 @router.patch("/orders/{order_id}/station-assignment")
-async def assign_station_lot(order_id: int, payload: StationAssignment, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+async def assign_station_lot(order_id: int, payload: StationAssignment, db: Session = Depends(get_db), current_user: dict = Depends(dispatch_view)):
     return await mutate(db, lambda: workshop_lots.assign(db, order_id, payload.model_dump(), current_user))
 
 @router.post("/task-lots/start")
