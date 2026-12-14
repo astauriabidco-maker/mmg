@@ -21,7 +21,7 @@ import Input from '../components/ui/Input';
 import FormField from '../components/ui/FormField';
 import Alert from '../components/ui/Alert';
 import './workshop-operator-reference.css';
-import { Play, Pause, FileText, AlertTriangle, Ban, Cog, Search } from 'lucide-react';
+import { Play, Pause, FileText, AlertTriangle, Ban, Cog, Search, ArrowRight } from 'lucide-react';
 
 const running = task => isRunning(task.status);
 const finished = task => isClosed(task.status);
@@ -39,6 +39,18 @@ const actionPermissions = { start: 'planning:start', pause: 'planning:pause', co
 const pauseReasons = ['Pause prévue', 'Changement d’outil', 'Réglage du poste', 'Consigne du chef', 'Autre pause'];
 const blockingReasons = ['Pièce manquante', 'Matière manquante', 'Panne machine', 'Défaut qualité', 'Consigne technique à préciser', 'Sécurité au poste', 'Autre blocage'];
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3';
+
+const ownsRunningTask = (task, username) => running(task) && !task.machine_running &&
+    (owner(task) === username || task.active_operators?.some(person => person.username === username));
+
+function ongoingKioskWork(tasks, username) {
+    const lotMember = tasks.find(task => task.active_lot?.operator === username);
+    if (lotMember) return tasks.find(task => task.id === lotMember.active_lot.anchor_task_id &&
+        task.active_lot?.lot_id === lotMember.active_lot.lot_id) ?? lotMember;
+    return tasks.find(task => !task.active_lot && ownsRunningTask(task, username))
+        ?? tasks.find(task => task.machine_running && task.machine_operator === username);
+}
+
 
 
 function errorText(error) {
@@ -79,6 +91,7 @@ function WorkshopProductionTasksPage() {
     const [taskView, setTaskView] = useState('ready');
     const [team, setTeam] = useState(draft?.team ?? '');
     const [selectedId, setSelectedId] = useState(draft?.selectedId ?? null);
+    const [offerResume, setOfferResume] = useState(Boolean(user?.kiosk));
     const [dialog, setDialog] = useState(draft?.dialog ?? null);
     const [reason, setReason] = useState(draft?.reason ?? '');
     const [quantity, setQuantity] = useState(draft?.quantity ?? '');
@@ -98,6 +111,8 @@ function WorkshopProductionTasksPage() {
     const attempt = useRef(null);
     const onLotLockChange = useCallback(value => { setLotBusy(value); busy.current = value; }, []);
     const formRef = useRef(null);
+    const workspaceRef = useRef(null);
+    const focusAfterResume = useRef(false);
     const taskDrawer = useRef(null);
     const optionsDrawer = useRef(null);
     const actionDrawer = useRef(null);
@@ -121,6 +136,7 @@ function WorkshopProductionTasksPage() {
         refetchInterval: user?.username && canView ? (socketConnected ? 60000 : 15000) : false,
         refetchIntervalInBackground: false,
         refetchOnWindowFocus: true,
+        refetchOnMount: user?.kiosk ? 'always' : true,
     });
     const { refetch } = tasksQuery;
     useEffect(() => {
@@ -170,6 +186,15 @@ function WorkshopProductionTasksPage() {
     }, [user?.username, canView, refetch]);
 
     const tasks = tasksQuery.data?.tasks || [];
+    const ongoingWork = offerResume && tasksQuery.isFetchedAfterMount && tasksQuery.isSuccess
+        ? ongoingKioskWork(tasks, user.username) : null;
+    const resumeWork = lotBusy ? null : ongoingWork;
+    const waitingForResume = offerResume && !tasksQuery.isFetchedAfterMount && tasksQuery.isFetching;
+    const showReturnScreen = Boolean(resumeWork) || waitingForResume;
+    useEffect(() => {
+        if (offerResume && tasksQuery.isFetchedAfterMount && tasksQuery.isSuccess && !ongoingWork) setOfferResume(false);
+    }, [offerResume, tasksQuery.isFetchedAfterMount, tasksQuery.isSuccess, ongoingWork]);
+
     const overdueTimerTasks = tasks.filter(task => task.timer_monitors?.some(timer => Date.parse(timer.due_at) <= now));
     const day = workshopDay(now);
     const signalsFor = task => operationSignals(task, task, day);
@@ -197,7 +222,7 @@ function WorkshopProductionTasksPage() {
         (selected.split_assignment ? ownSplitActive(selected,user?.username) : owner(selected) === user?.username);
     const ownParticipation = !selected?.split_assignment && selected?.active_operators?.some(person => person.username === user?.username && !person.responsible);
     const assignedParticipant = selected?.participant_usernames?.includes(user?.username);
-    const ownOtherActive = tasks.some(task => !task.machine_running && running(task) && (owner(task) === user?.username || task.active_operators?.some(person => person.username === user?.username)) && task.id !== selectedId);
+    const ownOtherActive = tasks.some(task => ownsRunningTask(task, user?.username) && task.id !== selectedId);
     const ownMachine = selected?.machine_running && selected.machine_operator === user?.username;
     const foreignActive = selected && !selected.split_assignment && running(selected) && !ownActive && !ownMachine;
     const machineElapsed = selected?.machine_running ? Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
@@ -230,12 +255,25 @@ function WorkshopProductionTasksPage() {
         canStartTask(ownNext) && !ownActive && !ownParticipation && !ownOtherActive && can('planning:start');
 
     const selectOperation = taskId => {
+        setOfferResume(false);
         setSelectedId(taskId);
         setDialog(null);
         setReason('');
         setQuantity('');
         setNotice(null);
         setFailure(null);
+    };
+
+    const resumeOperatorWork = () => {
+        if (resumeWork.active_lot) {
+            selectOperation(resumeWork.id);
+            setDrawerView('lots');
+            taskDrawer.current?.showModal();
+        } else {
+            focusAfterResume.current = selectedId !== resumeWork.id || !dialog;
+            if (selectedId !== resumeWork.id) selectOperation(resumeWork.id);
+            else setOfferResume(false);
+        }
     };
 
     const execute = async command => {
@@ -316,11 +354,17 @@ function WorkshopProductionTasksPage() {
     const openReport = () => { setDialog('complete'); setQuantity(''); setScrapQuantity('0'); setScrapReason(''); };
 
     useEffect(() => {
-        if (dialog && selected) {
+        if (dialog && selected && !showReturnScreen) {
             if (!actionDrawer.current?.open) actionDrawer.current?.showModal();
             formRef.current?.querySelector('select, input, textarea')?.focus();
-        } else actionDrawer.current?.close();
-    }, [dialog, selected?.id]);
+        } else {
+            actionDrawer.current?.close();
+            if (focusAfterResume.current && !showReturnScreen) {
+                focusAfterResume.current = false;
+                workspaceRef.current?.focus({ preventScroll: true });
+            }
+        }
+    }, [dialog, selected?.id, showReturnScreen]);
 
     useEffect(() => { if (lotBusy) { setDrawerView('lots'); if (!taskDrawer.current?.open) taskDrawer.current?.showModal(); } }, [lotBusy]);
 
@@ -333,7 +377,7 @@ function WorkshopProductionTasksPage() {
     );
     return (
         <main className={`mmg-operator-simple operator-workstation operator-reference ${user?.kiosk ? 'mmg-operator-kiosk' : ''}`}>
-            <header className="operator-page-header" aria-hidden={Boolean(dialog)}>
+            <header className="operator-page-header" aria-hidden={Boolean(dialog && !showReturnScreen)}>
                 <div className="operator-identity"><h1 className="text-3xl font-bold">MMG <span>Atelier</span></h1><span className="sr-only">Mes tâches opérateur</span><p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p><p className="operator-live-state operator-connection" role="status">{!online ? 'Hors ligne — actions indisponibles' : tasksQuery.isError ? 'Synchronisation à rétablir' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</p></div>
             <form className="operator-reference-search" onSubmit={event => { event.preventDefault(); setTaskView('all'); setStation(''); setTeam(''); setDrawerView('tasks'); taskDrawer.current?.showModal(); }}><Input aria-label="Rechercher une référence" placeholder="Référence de l’ouvrage" value={referenceSearch} onChange={event => setReferenceSearch(event.target.value)} /><Button type="submit" variant="secondary" aria-label="Rechercher"><Search aria-hidden="true" size={20}/><span>Rechercher</span></Button></form><div className="operator-workstation-tools"><Button variant="secondary" className="operator-open-tasks" onClick={() => { setDrawerView('tasks'); taskDrawer.current?.showModal(); }}>Mes fiches ({tasks.length})</Button><Button variant="secondary" className="operator-options-trigger" onClick={() => optionsDrawer.current?.showModal()}>Options</Button><dialog ref={optionsDrawer} className="operator-options-dialog" aria-label="Options opérateur"><h2>Options opérateur</h2>{user?.kiosk && <p>Retour accueil après 90 s sans interaction. La tâche continue.</p>}<div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
                 
@@ -349,7 +393,7 @@ function WorkshopProductionTasksPage() {
 <div className="operator-global-warnings">            {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
             {failure && !dialog && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}
             {notice?.message && <Alert tone="success" description={notice.message} />}
-            {tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+            {!showReturnScreen && tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
                 <h2 className="font-bold">Cycles machine en cours</h2>
                 <p className="text-sm mb-2">Ces cycles continuent pendant votre travail sur une autre commande.</p>
                 <div className="flex flex-wrap gap-2">{tasks.filter(task => task.machine_running).map(task => <Button variant="secondary" busy={pending} key={task.id} className={`${buttonStyle} bg-white text-indigo-900`} disabled={disabled} onClick={() => { setSelectedId(task.id); setDialog(null); setStation(''); setTeam(''); setNotice(null); setFailure(null); }}>{task.machine_name} · {task.order_reference} / {task.position_reference}</Button>)}</div>
@@ -403,7 +447,10 @@ function WorkshopProductionTasksPage() {
                 {overdueTimerTasks.length === 0 && <p>Aucun chronomètre à vérifier.</p>}
                 {overdueTimerTasks.map(task => <WorkshopTimerAlerts key={task.id} task={task} />)}
             </dialog>
-<section aria-label="Opération sélectionnée" className="operator-reference-workspace">
+{resumeWork ? <KioskResumeCard task={resumeWork} username={user.username} fetchedAt={tasksQuery.data.fetchedAt}
+    now={now} online={online} onOpen={resumeOperatorWork} /> :
+waitingForResume ? <p role="status">Chargement de vos tâches…</p> :
+<section ref={workspaceRef} tabIndex={-1} aria-label="Opération sélectionnée" className="operator-reference-workspace">
 {!selected ? <div className="operator-empty"><h2>Votre poste est prêt</h2><p>Sélectionnez une fiche pour consulter le plan et commencer.</p><Button onClick={()=>taskDrawer.current?.showModal()}>Choisir une tâche</Button>{timerReviewButton}</div> : <>
 <section aria-label="Fiche technique de la position" className="operator-technical-panel">
 <header className="operator-technical-head"><div><p><strong>{stationLabel(selected)}</strong> · Commande {selected.order_reference}</p><h2><small>Position</small> {selected.position_reference}</h2></div><div className="operator-status"><WorkshopSignalBadges signals={signalsFor(selected)}/></div></header>
@@ -482,6 +529,30 @@ function WorkshopProductionTasksPage() {
 
 </dialog>
 <dialog ref={documentsDrawer} className="operator-documents-dialog" aria-label="Documents de la position"><div className="operator-dialog-heading"><h2>Documents de la position</h2><Button onClick={()=>documentsDrawer.current?.close()}>Fermer les documents</Button></div><p>Seuls les documents approuvés pour cette position sont proposés.</p><WorkshopTechnicalDocumentsOperator key={selected.position_id} positionId={selected.position_id} username={user?.username} /></dialog></>}
-</section></main>
+</section>}</main>
     );
+}
+
+
+function KioskResumeCard({ task, username, fetchedAt, now, online, onOpen }) {
+    const lot = task.active_lot;
+    const machine = task.machine_running;
+    const personalClock = task.my_quantity_share ?? task.operator_times?.find(clock => clock.username === username);
+    const seconds = lot?.elapsed_seconds ?? (machine ? task.machine_seconds : personalClock?.active_seconds ?? task.active_seconds);
+    const elapsed = Math.max(0, Math.floor((now - fetchedAt) / 1000));
+    const count = lot?.task_ids?.length;
+
+    return <section className="operator-resume-card" aria-labelledby="operator-resume-title">
+        <div>
+            <h2 id="operator-resume-title">Travail en cours</h2>
+            <p className="operator-resume-reference">{lot ? (count ? 'Lot de ' + count + (count > 1 ? ' positions' : ' position') : 'Lot en cours') : 'Position ' + task.position_reference}</p>
+            <p className="operator-resume-meta">{task.order_reference} · {stationLabel(task)}</p>
+        </div>
+        <div className="operator-resume-clock">
+            <p>{lot ? 'Temps commun du lot' : machine ? 'Temps machine' : 'Temps opérateur'}</p>
+            <strong aria-label="Temps du travail en cours">{formatTime((Number(seconds) || 0) + elapsed)}</strong>
+            {!online && <small>Estimation hors synchronisation</small>}
+        </div>
+        <Button className="operator-main-action" onClick={onOpen}><ArrowRight aria-hidden="true"/>{lot ? 'Revenir à mon lot' : 'Revenir à ma position'}</Button>
+    </section>;
 }

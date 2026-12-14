@@ -20,7 +20,19 @@ async function mock(page) {
   return route.fulfill({contentType:'application/json',body:'[]'});
  });return calls;
 }
-async function enter(page,pin='1234') {if(await page.getByRole('button',{name:'PVC',exact:true}).isVisible())await page.getByRole('button',{name:'PVC',exact:true}).click();if(await page.getByLabel('PIN personnel',{exact:true}).count()===0)await page.getByRole('button',{name:pin==='9999'?'Opérateur B':'Opérateur A',exact:true}).click();await page.getByLabel('PIN personnel',{exact:true}).fill(pin);await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();await expect(page.locator('main.mmg-operator-kiosk')).toBeVisible();}
+async function enter(page, pin='1234', openWork=true) {
+    const workshop = page.getByRole('button',{name:'PVC',exact:true});
+    await expect(workshop.or(page.getByRole('region',{name:'Choix de l’opérateur'})).or(page.getByLabel('PIN personnel',{exact:true})).first()).toBeVisible();
+    if (await workshop.isVisible()) await workshop.click();
+    if (await page.getByLabel('PIN personnel',{exact:true}).count()===0) await page.getByRole('button',{name:pin==='9999'?'Opérateur B':'Opérateur A',exact:true}).click();
+    await page.getByLabel('PIN personnel',{exact:true}).fill(pin);
+    await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();
+    await expect(page.locator('main.mmg-operator-kiosk')).toBeVisible();
+    if (!openWork) return;
+    const resume=page.getByRole('region',{name:'Travail en cours'});
+    await expect(resume.or(page.getByRole('region',{name:'Opération sélectionnée'})).or(page.getByRole('dialog',{name:'Action de production'})).first()).toBeVisible();
+    if(await resume.isVisible()) await resume.getByRole('button',{name:/^Revenir à ma position$|^Revenir à mon lot$/}).click();
+}
 const mutations=calls=>calls.filter(c=>c.method!=='GET'&&c.path!=='/api/workshop-kiosk/token');
 test('borne : PIN seul, retour accueil sans arrêt et reprise du brouillon personnel',async({page},info)=>{
  const calls=await mock(page);await page.setViewportSize({width:1920,height:1080});await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await page.getByRole('button',{name:'Opérateur A',exact:true}).click();
@@ -31,7 +43,12 @@ test('borne : PIN seul, retour accueil sans arrêt et reprise du brouillon perso
  await page.getByRole('button',{name:'Déclarer une quantité terminée',exact:true}).click();await page.getByLabel('Quantité terminée maintenant',{exact:true}).fill('1');
  await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).click();await expect(page.getByRole('heading',{name:'Bienvenue chez MMG'})).toBeVisible();
  expect(mutations(calls)).toEqual([]);await expect(page.getByText('POSITION-A',{exact:false})).toHaveCount(0);
- await enter(page);await expect(page.getByLabel('Quantité terminée maintenant',{exact:true})).toHaveValue('1');
+ await enter(page,'1234',false);
+ const resume=page.getByRole('region',{name:'Travail en cours'});
+ await expect(resume).toContainText('Position POSITION-A');
+ await expect(resume.getByLabel('Temps du travail en cours')).toHaveText(/00:00:3[5-9]/);
+ await resume.getByRole('button',{name:'Revenir à ma position',exact:true}).click();
+ await expect(page.getByLabel('Quantité terminée maintenant',{exact:true})).toHaveValue('1');
  await page.screenshot({path:info.outputPath('kiosk-partial-draft-1920.png'),fullPage:true});expect(mutations(calls)).toEqual([]);
 });
 test('borne : le collègue suivant ne voit pas le brouillon précédent',async({page})=>{
@@ -178,6 +195,7 @@ for (const viewport of [{width:2560,height:1440},{width:1024,height:768}]) test(
     await page.getByRole('button',{name:'PVC',exact:true}).click();
     await enter(page);
     const detail = page.getByRole('region',{name:'Opération sélectionnée'});
+    await expect(page.getByRole('region',{name:'Travail en cours'})).toHaveCount(0);
     const nextAction = detail.getByRole('region',{name:'Prochaine action'});
     await expect(nextAction.getByText('Votre part · 6 pièces',{exact:true})).toBeVisible();
     await expect(nextAction.getByRole('button',{name:'Reprendre ma part',exact:true})).toBeVisible();
@@ -240,4 +258,65 @@ test('borne : une position répartie est distinguée de l’attente amont dans l
     await expect(lot.getByRole('button',{name:'Démarrer le lot (2 positions)',exact:true})).toBeEnabled();
     expect(mutations(calls)).toEqual([]);
     await page.screenshot({path:info.outputPath('borne-lot-partage.png')});
+});
+
+
+for (const viewport of [{width:2560,height:1440},{width:1024,height:768}]) test('borne : retour direct au lot en cours à ' + viewport.width, async ({page},info) => {
+    const calls = await mock(page);
+    const lot={lot_id:'synthetic-active-lot',anchor_task_id:101,task_ids:[101,102],operator:'operator-a',elapsed_seconds:91};
+    const base={order_id:10,order_reference:'AT-LOT-FICTIF',station:'PVC_DEBIT',station_name:'Débit PVC',material:'PVC',assigned_to:'operator-a',status:'IN_PROGRESS',quantity:2,completed_quantity:0,available_quantity:2,active_seconds:0};
+    await page.addInitScript(()=>sessionStorage.setItem('mmg-kiosk-draft:operator-a',JSON.stringify({selectedId:103,savedAt:Date.now()})));
+    await page.route(/\/v2\/workshop\/tasks(?:\?.*)?$/, route=>route.fulfill({json:[
+        {...base,id:102,position_id:22,position_reference:'L2',active_lot:lot,active_operator:null},
+        {...base,id:103,order_id:11,order_reference:'DOSSIER-PRET',position_id:23,position_reference:'AUTRE',status:'PENDING',active_operator:null},
+        {...base,id:101,position_id:21,position_reference:'L1',active_lot:lot,active_operator:'operator-a'},
+    ]}));
+    await page.setViewportSize(viewport);
+    await page.goto('/atelier');
+    await enter(page,'1234',false);
+    const resume=page.getByRole('region',{name:'Travail en cours'});
+    const go=resume.getByRole('button',{name:'Revenir à mon lot',exact:true});
+    await expect(resume).toContainText('Lot de 2 positions');
+    await expect(resume).toContainText('AT-LOT-FICTIF · Débit PVC');
+    await expect(resume.getByLabel('Temps du travail en cours')).toHaveText(/00:01:3[1-9]/);
+    await expect(page.getByRole('heading',{name:'Position AUTRE',exact:true})).toHaveCount(0);
+    const bounds=await go.boundingBox();
+    expect(bounds.height).toBeGreaterThanOrEqual(80);
+    expect(bounds.y+bounds.height).toBeLessThan(viewport.height);
+    expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(1);
+    await page.screenshot({path:info.outputPath('retour-lot-borne.png')});
+    await go.click();
+    const active=page.getByRole('region',{name:'Lot de chantier au poste'});
+    await expect(active.getByRole('heading',{name:'AT-LOT-FICTIF · Débit PVC'})).toBeVisible();
+    await expect(active.getByText(/^Temps du lot : 00:01:3/)).toBeVisible();
+    await expect(active.getByRole('rowheader',{name:'L1',exact:true})).toBeVisible();
+    await expect(active.getByRole('rowheader',{name:'L2',exact:true})).toBeVisible();
+    await expect(active.getByRole('button',{name:/^Démarrer le lot/})).toHaveCount(0);
+    expect(mutations(calls)).toEqual([]);
+});
+
+test('borne : retour à la part active avec son temps personnel', async ({page},info) => {
+    const calls=await mock(page);
+    await page.route(/\/v2\/workshop\/tasks(?:\?.*)?$/, route=>route.fulfill({json:[{
+        id:101,order_id:10,order_reference:'AT-PARTAGE-FICTIF',position_id:20,position_reference:'P3',
+        station:'PVC_DEBIT',station_name:'Débit PVC',material:'PVC',status:'IN_PROGRESS',split_assignment:true,
+        active_operator:'operator-b',active_operators:[{username:'operator-a',responsible:false},{username:'operator-b',responsible:false}],
+        active_seconds:208,quantity:10,completed_quantity:4,available_quantity:6,
+        my_quantity_share:{operator:'operator-a',quantity:6,remaining_quantity:6,completed_quantity:0,active_seconds:57,running:true},
+    }]}));
+    await page.setViewportSize({width:2560,height:1440});
+    await page.goto('/atelier');
+    await enter(page,'1234',false);
+    const resume=page.getByRole('region',{name:'Travail en cours'});
+    await expect(resume).toContainText('Position P3');
+    await expect(resume.getByLabel('Temps du travail en cours')).toHaveText(/00:00:5[7-9]|00:01:0[0-4]/);
+    const go=resume.getByRole('button',{name:'Revenir à ma position',exact:true});
+    expect((await go.boundingBox()).height).toBeGreaterThanOrEqual(80);
+    await page.screenshot({path:info.outputPath('retour-position-borne.png')});
+    await go.click();
+    const position=page.getByRole('region',{name:'Opération sélectionnée'});
+    await expect(position.getByRole('heading',{name:'Position P3',exact:true})).toBeVisible();
+    await expect(position.getByRole('button',{name:'Déclarer une quantité terminée',exact:true})).toBeEnabled();
+    await expect(position.getByLabel('Temps actif',{exact:true})).toHaveText(/00:00:5[7-9]|00:01:0[0-4]/);
+    expect(mutations(calls)).toEqual([]);
 });

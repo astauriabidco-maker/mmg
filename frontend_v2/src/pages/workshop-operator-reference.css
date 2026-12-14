@@ -26,6 +26,21 @@ html[data-mmg-theme] #root .operator-reference .operator-global-warnings [role=a
 .operator-reference .operator-global-warnings [role=alert] p{margin:0}
 .operator-reference .operator-global-warnings [aria-label="Cycles machine en cours"]{padding:8px;margin:0;display:flex;align-items:center;gap:10px;font-size:12px}
 .operator-reference [aria-label="Cycles machine en cours"]>p{display:none}
+.operator-reference .operator-resume-card{
+  display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:end;gap:clamp(16px,2.4vw,36px);
+  width:min(100%,1080px);margin:clamp(12px,4vh,60px) auto auto;padding:clamp(18px,3vw,48px);
+  border:1px solid var(--op-line);border-radius:20px;background:var(--op-paper);
+}
+.operator-reference .operator-resume-card h2{margin:0 0 10px;color:var(--op-muted);font-size:clamp(16px,1.25vw,24px);font-weight:750}
+.operator-reference .operator-resume-reference{margin:0;font-size:clamp(26px,3vw,54px);line-height:1.15;font-weight:850;overflow-wrap:anywhere}
+.operator-reference .operator-resume-meta{margin:8px 0 0;color:var(--op-muted);font-weight:700;overflow-wrap:anywhere}
+.operator-reference .operator-resume-clock{border-radius:14px;background:var(--subtle);padding:clamp(12px,1.5vw,24px)}
+.operator-reference .operator-resume-clock p{margin:0;color:var(--op-muted);font-size:15px}
+.operator-reference .operator-resume-clock strong{display:block;color:var(--op-accent);font-size:clamp(28px,4vw,60px);font-variant-numeric:tabular-nums;line-height:1.2}
+html[data-mmg-theme] #root .operator-reference .operator-resume-card>.operator-main-action{grid-column:1/-1;min-height:clamp(84px,12.5vh,180px)!important}
+@media(max-width:600px){
+  .operator-reference .operator-resume-card{grid-template-columns:minmax(0,1fr)}
+}
 .operator-reference .operator-reference-workspace{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;flex:1;min-height:0}
 .operator-reference :is(.operator-technical-panel,.operator-production-pane){padding:24px;border:1px solid var(--op-line);border-radius:20px;background:var(--op-paper);display:flex;flex-direction:column;gap:14px;min-height:0}
 .operator-reference .operator-technical-head{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--op-line);padding-bottom:14px;flex:none}
