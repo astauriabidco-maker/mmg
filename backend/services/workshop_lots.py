@@ -87,7 +87,8 @@ def assignment_plan(db, batch_id, payload, current_user, lock=False):
     ids = ids_from(payload)
     tasks = db.query(m.Planning).options(w.joinedload(m.Planning.order).joinedload(m.Order.workshop_batch), w.selectinload(m.Planning.workshop_members)).filter(m.Planning.id.in_(ids)).order_by(m.Planning.id)
     if lock:
-        tasks = tasks.populate_existing().with_for_update()
+        # PostgreSQL can lock the tasks, while the related rows are outer-joined.
+        tasks = tasks.populate_existing().with_for_update(of=m.Planning)
     tasks = tasks.all()
     station = payload.get("station")
     if len(tasks) != len(ids) or any(t.order is None or t.workshop_sequence is None or t.order.batch_id != batch.id or t.station != station for t in tasks):
@@ -139,7 +140,7 @@ def start(db, payload, current_user):
     fingerprint, old = replay(db, user, "lot-start", payload)
     if old is not None:
         return old
-    tasks = db.query(m.Planning).options(w.joinedload(m.Planning.order).joinedload(m.Order.workshop_batch), w.selectinload(m.Planning.workshop_members)).filter(m.Planning.id.in_(ids)).order_by(m.Planning.id).populate_existing().with_for_update().all()
+    tasks = db.query(m.Planning).options(w.joinedload(m.Planning.order).joinedload(m.Order.workshop_batch), w.selectinload(m.Planning.workshop_members)).filter(m.Planning.id.in_(ids)).order_by(m.Planning.id).populate_existing().with_for_update(of=m.Planning).all()
     if len(tasks) != len(ids) or any(t.order is None or t.workshop_sequence is None or t.order.batch_id != batch.id or t.station != anchor.station for t in tasks):
         w.fail("Un lot regroupe uniquement les positions d’un chantier au même poste", 422)
     snapshot = w._load_execution_snapshot(db, [task.order_id for task in tasks])

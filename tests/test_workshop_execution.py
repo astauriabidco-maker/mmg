@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -1598,6 +1599,35 @@ def test_station_assignment_subset_preview_preserves_existing_and_quantities(db)
     assert all(db.get(models.Planning, t["id"]).assigned_to == "alice" for t in tasks[1:])
     assert all(op.assigned_to is None for op in db.query(models.Planning).filter(models.Planning.station=="PVC_SOUDURE"))
     reject(db, lambda: lots.assignment_plan(db, order["id"], body, ADMIN))
+
+def test_station_lot_assignment_and_start_lock_only_planning(db):
+    order, tasks = lot_tasks(db, count=2, assignee=None)
+    task_ids = [task["id"] for task in tasks]
+    assignment = {
+        "task_ids": task_ids,
+        "station": "PVC_DEBIT",
+        "assigned_to": "alice",
+        "expected_revision": db.get(models.WorkshopBatch, order["id"]).revision,
+        "request_id": "assign-with-planning-lock",
+    }
+    joined_locks = []
+
+    def capture_joined_locks(execution):
+        sql = str(execution.statement.compile(dialect=postgresql.dialect()))
+        if "FROM planning LEFT OUTER JOIN" in sql and "FOR UPDATE" in sql:
+            joined_locks.append(sql.rstrip().splitlines()[-1])
+
+    event.listen(db, "do_orm_execute", capture_joined_locks)
+    try:
+        assert lots.assign(db, order["id"], assignment, ADMIN)["assigned_task_ids"] == task_ids
+        db.commit()
+        assert lot_start(db, tasks)["task_ids"] == task_ids
+    finally:
+        event.remove(db, "do_orm_execute", capture_joined_locks)
+
+    assert len(joined_locks) == 2
+    assert all(clause.endswith("FOR UPDATE OF planning") for clause in joined_locks)
+
 
 @pytest.mark.parametrize("kind", ["cross-station", "cross-order", "no-station-grant", "duplicate", "not-dispatcher"])
 def test_station_assignment_rejects_bad_scope_without_writes(db, kind):
