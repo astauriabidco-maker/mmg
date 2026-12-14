@@ -5,6 +5,7 @@ import { InternalActivitiesManager } from '../components/WorkshopInternalActivit
 import WorkshopOrderAssignment from '../components/WorkshopOrderAssignment';
 import WorkshopOrderThumbnail from '../components/WorkshopOrderThumbnail';
 import WorkshopCoordination from '../components/WorkshopCoordination';
+import WorkshopChiefTaskPicker from '../components/WorkshopChiefTaskPicker';
 import { positionsForWorkshop, ordersForWorkshop, materialsForOrder, workshopLabel, positionSummary, orderGuidance, assignmentFingerprint, workshopMaterials, workshopCodeLabel, workshopForStations } from '../utils/workshopCoordination';
 import WorkshopTechnicalRevision from '../components/WorkshopTechnicalRevision';
 import Button from '../components/ui/Button';
@@ -302,7 +303,7 @@ export default function WorkshopDispatchPage() {
     const canViewAtelier = ['PROD_VIEW', 'PROD_EDIT', 'planning:assign'].some(permission => userHasPermission(user, permission));
     const [workspace, setWorkspace] = useState(null);
     const [materialFilter,setMaterial]=useState('ALL');
-    const [guideRequested, setGuideRequested] = useState(false);
+    const [guideRequested, setGuideRequested] = useState(true);
     const [coordinationBusy,setCoordinationBusy]=useState(false);
     const [bureauLayout,setBureauLayout]=useState('liste');
     const [detailed, setDetailed] = useState(false);
@@ -389,10 +390,32 @@ export default function WorkshopDispatchPage() {
         { title: bureauMode ? 'Transmis au chef d’atelier' : 'À répartir', description: bureauMode ? 'Le chef d’atelier organise les postes et affecte les opérateurs.' : 'Dossiers validés par le bureau.', items: filtered.filter(order => order.status === 'TO_ASSIGN') },
         { title: 'En atelier et historique', description: 'Suivi des dossiers affectés, en cours et terminés.', items: filtered.filter(order => !['DRAFT', 'TO_ASSIGN'].includes(order.status)) },
     ];
-    const materialControls=assignedWorkshop ? null : <div className="mmg-workshop-controls" role="group" aria-label="Atelier de destination">{[['ALL','Tous les ateliers'], ...workshopMaterials.map(({code})=>[code,'Atelier '+workshopCodeLabel(code)]), ...(!bureauMode && canAssign ? [['AUTRES','Atelier AUTRES']] : [])].map(([value,label])=><Button key={value} variant={material===value?'primary':'secondary'} aria-label={value==='AUTRES'?label:label+' ('+ordersForWorkshop(orders,value).length+')'} aria-pressed={material===value} onClick={()=>{if(coordinationBusy||Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current&&!window.confirm('Des modifications ne sont pas enregistrées. Changer d’atelier et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1);setMaterial(value);}}>{value==='ALL'?'Tous':workshopCodeLabel(value)}{value!=='AUTRES' && ' ('+ordersForWorkshop(orders,value).length+')'}</Button>)}</div>;
+    function changeMaterial(value) {
+        if (coordinationBusy || Object.values(detailDrafts.current).some(draft => draft.busy)) return;
+        if (coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer d’atelier et les abandonner ?')) return;
+        coordinationDirty.current = false;
+        detailDrafts.current = {};
+        setDetailDirty(false);
+        setDetailGeneration(current => current + 1);
+        setMaterial(value);
+    }
+    const workshopChoices = [['ALL','Tous les ateliers'], ...workshopMaterials.map(({code})=>[code,'Atelier '+workshopCodeLabel(code)]),
+        ...(!bureauMode && canAssign ? [['AUTRES','Atelier AUTRES']] : [])];
+    const materialControls = assignedWorkshop ? null : guided ? <label className="mmg-chief-workshop-choice">
+        <span>Atelier</span>
+        <select value={material} onChange={event => changeMaterial(event.target.value)}>
+            {workshopChoices.map(([value,label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+    </label> : <div className="mmg-workshop-controls" role="group" aria-label="Atelier de destination">
+        {workshopChoices.map(([value,label]) => <Button key={value} variant={material===value?'primary':'secondary'}
+            aria-label={value==='AUTRES'?label:label+' ('+ordersForWorkshop(orders,value).length+')'}
+            aria-pressed={material===value} onClick={()=>changeMaterial(value)}>
+            {value==='ALL'?'Tous':workshopCodeLabel(value)}{value!=='AUTRES' && ' ('+ordersForWorkshop(orders,value).length+')'}
+        </Button>)}
+    </div>;
     const headerActions=<div className="mmg-workshop-header-actions flex flex-wrap gap-2">{!bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); void client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>;
     const guideToggle = !bureauMode && isChief && !assignedWorkshop && !detailed && <Button
-        variant={guideRequested ? 'secondary' : 'primary'} aria-pressed={guided} onClick={() => {
+        variant={guideRequested ? 'secondary' : 'primary'} onClick={() => {
             if (coordinationBusy || (coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))) return;
             coordinationDirty.current = false;
             setGuideRequested(value => !value);
@@ -412,10 +435,10 @@ export default function WorkshopDispatchPage() {
     </section>;
     return <section aria-labelledby="workshop-dispatch-title" data-mmg-office={bureauMode ? "preparation" : undefined} className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode?'mmg-chief-workspace':''} ${!bureauMode&&detailed?'mmg-detail-workspace':''} ${guided ? 'mmg-chief-guided' : ''}`}>
         <header className="flex flex-wrap items-start justify-between gap-4">
-            <div><h2 id="workshop-dispatch-title" className="text-2xl font-bold">{bureauMode ? 'Préparation bureau' : detailed ? 'Répartition des commandes' : assignedWorkshop ? `Mon atelier · ${workshopCodeLabel(assignedWorkshop)}` : 'Mon atelier'}</h2>{(bureauMode||detailed)&&<p className="mt-2 text-sm text-slate-600">{bureauMode ? 'Importer le devis, contrôler le dossier et le transmettre au chef d’atelier.' : detailed ? 'Du dossier validé aux postes de fabrication.' : 'Recevoir les commandes, répartir le travail et coordonner les équipes.'}</p>}</div>
+            <div><h2 id="workshop-dispatch-title" className="text-2xl font-bold">{bureauMode ? 'Préparation bureau' : detailed ? 'Répartition des commandes' : material !== 'ALL' && guided ? `Mon atelier · ${workshopCodeLabel(material)}` : 'Mon atelier'}</h2>{(bureauMode||detailed)&&<p className="mt-2 text-sm text-slate-600">{bureauMode ? 'Importer le devis, contrôler le dossier et le transmettre au chef d’atelier.' : detailed ? 'Du dossier validé aux postes de fabrication.' : 'Recevoir les commandes, répartir le travail et coordonner les équipes.'}</p>}</div>
         {materialControls}
             {headerActions}
-            {!bureauMode&&!detailed&&<MobileWorkshopOptions>{materialControls}{headerActions}{workspaceControls}</MobileWorkshopOptions>}
+            {!bureauMode&&!detailed&&<MobileWorkshopOptions>{!guided && materialControls}{headerActions}{workspaceControls}</MobileWorkshopOptions>}
         </header>
         {!guided&&material!=='ALL'&&<p className="text-sm text-slate-600">Positions {workshopCodeLabel(material)} uniquement. Les commandes mixtes conservent leur référence commune ; le périmètre d’affectation est choisi séparément.</p>}
         {bureauMode&&<div className="mmg-workshop-controls" role="group" aria-label="Affichage bureau"><Button variant={bureauLayout==='liste'?'primary':'secondary'} aria-pressed={bureauLayout==='liste'} onClick={()=>setBureauLayout('liste')}>Liste</Button><Button variant={bureauLayout==='kanban'?'primary':'secondary'} aria-pressed={bureauLayout==='kanban'} onClick={()=>setBureauLayout('kanban')}>Kanban</Button></div>}
@@ -440,7 +463,7 @@ export default function WorkshopDispatchPage() {
                 <option value="ALL">Tous les signaux</option><option value="late">En retard</option><option value="risk">Risque de retard</option><option value="blocked">Avec un blocage</option><option value="overrun">Estimation dépassée</option><option value="today">À échéance aujourd’hui</option><option value="priority">Prioritaires</option><option value="done">Terminées</option>
             </select></FormField>
         </div>}
-        {!bureauMode && !detailed && <WorkshopCoordination key={material + (guided ? '-guide' : '')} material={material} guided={guided} viewToggle={guideToggle} orders={workshopOrders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={(value,busy=false)=>{coordinationDirty.current=value;setCoordinationBusy(busy);}} renderDetails={(order, trackDirty, targetPositionId, targetTaskId)=>{
+        {!bureauMode && !detailed && <WorkshopCoordination key={material + (guided ? '-guide' : '')} material={material} guided={guided} viewToggle={guideToggle} orders={workshopOrders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={(value,busy=false)=>{coordinationDirty.current=value;setCoordinationBusy(busy);}} renderDetails={(order, trackDirty, targetPositionId)=>{
             const positions = positionsForWorkshop(order, material);
             const canOrganize = canAssign && ['TO_ASSIGN', 'ASSIGNED', 'IN_PROGRESS'].includes(order.status);
             const unavailable = ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError;
@@ -451,31 +474,55 @@ export default function WorkshopDispatchPage() {
             const orderAssignment = canOrganize && <WorkshopOrderAssignment order={order} materialScope={guided ? material : 'ALL'}
                 operators={operators} disabled={unavailable} onSaved={refresh}
                 onDirtyChange={(dirty,busy)=>trackDirty('order-'+order.id,dirty,busy)} />;
-            const positionList = <div>{positions.map(position => {
-                const technicalDetails = <>{order.status !== 'DRAFT' && <WorkshopTechnicalDocumentsOperator positionId={position.id} username={user?.username} />}
-                    {canAssign && ['TO_ASSIGN','ASSIGNED','IN_PROGRESS'].includes(order.status) && <WorkshopPositionAssignment position={position} revision={order.revision} operators={resourcesQuery.data?.operators || []} disabled={ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError} onDirtyChange={(dirty,busy)=>trackDirty('position-'+position.id,dirty,busy)} onSaved={refresh} />}</>;
-                const operations = <div className={guided ? 'mmg-chief-operation-list' : 'p-4'}>{(position.operations || []).map(operation=><details key={operation.id} open={(['ISSUE','BLOCKED'].includes(operation.status) || operation.id === targetTaskId) || undefined} className="mmg-coordination-operation"><summary>{stationLabel(operation)} · {relayStatus(operation)}<span>{relayOwner(operation) || 'Sans opérateur'} · {operation.completed_quantity || 0} / {operation.quantity ?? position.quantity} réalisées · {Math.max(0,(operation.quantity ?? position.quantity)-(operation.completed_quantity || 0))} restantes</span></summary>
-                        <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user,'PROD_EDIT')} canAssign={canAssign} onDirtyChange={(dirty,busy)=>trackDirty('timer-'+operation.id,dirty,busy)} onSaved={refresh} />
-                        <AssignmentForm guided={guided} operation={operation} resources={resourcesQuery.data} currentUsername={user?.username} onDirtyChange={(dirty,busy)=>trackDirty('assignment-'+operation.id,dirty,busy)} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT','CANCELLED','COMPLETED','DONE'].includes(order.status) || ['IN_PROGRESS','COMPLETED','DONE','CANCELLED'].includes(operation.status)} onSaved={refresh} />
-                        <BlockForm operation={operation} canBlock={canUnblock} onDirtyChange={(dirty,busy)=>trackDirty('block-'+operation.id,dirty,busy)} onSaved={refresh} /><UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDirty('unblock-'+operation.id,dirty,busy)} onSaved={refresh} />
-                        {operation.issue_notes && <p className="whitespace-pre-wrap break-words text-sm text-red-800">Incident / historique : {operation.issue_notes}</p>}
-                    </details>)}</div>;
-                return <details key={position.id} name={`coordination-position-${order.id}`}
+            const renderTechnical = (position, children) => (
+                <WorkshopPositionCard position={position} order={order} day={day} showOperations={false}>
+                    {order.status !== 'DRAFT' && <WorkshopTechnicalDocumentsOperator positionId={position.id} username={user?.username} />}
+                    {canOrganize && <WorkshopPositionAssignment position={position} revision={order.revision} operators={operators}
+                        disabled={unavailable} onDirtyChange={(dirty,busy)=>trackDirty('position-'+position.id,dirty,busy)} onSaved={refresh} />}
+                    {children}
+                </WorkshopPositionCard>
+            );
+            const renderTask = operation => {
+                const completed = ['IN_PROGRESS','COMPLETED','DONE','CANCELLED'].includes(operation.status);
+                const assignment = <AssignmentForm guided={guided} operation={operation} resources={resourcesQuery.data} currentUsername={user?.username}
+                    onDirtyChange={(dirty,busy)=>trackDirty('assignment-'+operation.id,dirty,busy)}
+                    disabled={!canOrganize || unavailable || completed} onSaved={refresh} />;
+                const management = <>
+                    <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user,'PROD_EDIT')} canAssign={canAssign}
+                        onDirtyChange={(dirty,busy)=>trackDirty('timer-'+operation.id,dirty,busy)} onSaved={refresh} />
+                    <BlockForm operation={operation} canBlock={canUnblock} onDirtyChange={(dirty,busy)=>trackDirty('block-'+operation.id,dirty,busy)} onSaved={refresh} />
+                    <UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDirty('unblock-'+operation.id,dirty,busy)} onSaved={refresh} />
+                    {operation.issue_notes && <p className="whitespace-pre-wrap break-words text-sm text-red-800">Incident / historique : {operation.issue_notes}</p>}
+                </>;
+                if (!guided) return <>{assignment}{management}</>;
+                const blocked = ['ISSUE','BLOCKED'].includes(operation.status);
+                return <>
+                    {assignment}
+                    <details className="mmg-chief-secondary" open={blocked || undefined}>
+                        <summary>{blocked ? 'Traiter le blocage' : 'Suivi et blocage'}</summary>
+                        {management}
+                    </details>
+                </>;
+            };
+            if (guided) {
+                const picker = <WorkshopChiefTaskPicker positions={positions} firstPositionId={targetPositionId}
+                    operators={operators} renderTask={renderTask} renderPosition={renderTechnical} />;
+                return canOrganize
+                    ? <ChiefAssignmentModes single={picker} grouped={stationAssignment} advanced={orderAssignment} />
+                    : picker;
+            }
+            return <div>{stationAssignment}{orderAssignment}{positions.map(position =>
+                <details key={position.id} name={`coordination-position-${order.id}`}
                     open={position.id === targetPositionId || undefined} className="mmg-coordination-position">
                     <summary>Position {position.reference} · {position.quantity} unité(s) · {position.width ?? '—'} × {position.height ?? '—'} mm</summary>
-                    {guided ? <>
-                        {operations}
-                        <details className="mmg-chief-secondary"><summary>Fiche technique et options de la position</summary>
-                            <WorkshopPositionCard position={position} order={order} day={day} showOperations={false}>{technicalDetails}</WorkshopPositionCard>
+                    {renderTechnical(position, <div className="p-4">{(position.operations || []).map(operation =>
+                        <details key={operation.id} open={['ISSUE','BLOCKED'].includes(operation.status)||undefined} className="mmg-coordination-operation">
+                            <summary>{stationLabel(operation)} · {relayStatus(operation)}<span>{relayOwner(operation) || 'Sans opérateur'} · {operation.completed_quantity || 0} / {operation.quantity ?? position.quantity} réalisées · {Math.max(0,(operation.quantity ?? position.quantity)-(operation.completed_quantity || 0))} restantes</span></summary>
+                            {renderTask(operation)}
                         </details>
-                    </> : <WorkshopPositionCard position={position} order={order} day={day} showOperations={false}>
-                        {technicalDetails}{operations}
-                    </WorkshopPositionCard>}
-                </details>;
-            })}</div>;
-            return guided && canOrganize
-                ? <ChiefAssignmentModes single={positionList} grouped={stationAssignment} advanced={orderAssignment} />
-                : <div>{stationAssignment}{orderAssignment}{positionList}</div>;
+                    )}</div>)}
+                </details>
+            )}</div>;
         }} />}
         {!bureauMode&&!detailed&&<details className="mmg-chief-sync"><summary>Actualisation automatique</summary><div className="flex flex-wrap gap-3 text-xs text-slate-500" aria-live="polite"><span>{orders.length} dossier(s) reçu(s)</span><span>Actualisation automatique : 5 s</span><span>{ordersQuery.isFetching ? 'Synchronisation…' : ordersQuery.dataUpdatedAt ? `Dernière réception : ${new Date(ordersQuery.dataUpdatedAt).toLocaleTimeString('fr-FR')}` : 'En attente de réception'}</span>{!bureauMode && !canAssign && <span>Répartition en lecture seule</span>}</div></details>}
         {ordersQuery.isPending && <p role="status" className="p-8 text-center">Chargement des commandes atelier…</p>}

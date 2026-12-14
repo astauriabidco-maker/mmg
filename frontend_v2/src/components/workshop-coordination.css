@@ -274,7 +274,6 @@ html[data-mmg-theme] #root .mmg-chief-workspace:not(.mmg-detail-workspace)>.mmg-
 .mmg-chief-guided .mmg-coordination-order-grid .mmg-coordination-order-title h4 { font-size: 1.125rem; }
 .mmg-chief-guided .mmg-coordination-order-grid .mmg-coordination-order > .mmg-button { min-height: 48px; }
 .mmg-chief-guided .mmg-coordination-detail { margin-top: .75rem; }
-.mmg-chief-guided .mmg-coordination-detail > h3 { margin: .5rem 0; font-size: 1.375rem; }
 .mmg-chief-assignment-modes { display: grid; gap: .75rem; }
 .mmg-chief-assignment-switch { display: flex; flex-wrap: wrap; gap: .75rem; margin: .25rem 0; }
 .mmg-chief-assignment-switch button { min-height: 52px; text-align: left; }
@@ -285,11 +284,6 @@ html[data-mmg-theme] #root .mmg-chief-workspace:not(.mmg-detail-workspace)>.mmg-
     padding: .65rem 0;
     font-weight: 650;
 }
-.mmg-chief-guided .mmg-coordination-position { padding: .4rem 0; }
-.mmg-chief-guided .mmg-coordination-position > summary { min-height: 48px; padding: .7rem .4rem; overflow-wrap: anywhere; }
-.mmg-chief-guided .mmg-chief-operation-list { padding: 0 .4rem; }
-.mmg-chief-guided .mmg-coordination-operation { padding: .4rem 0; }
-.mmg-chief-guided .mmg-coordination-operation > summary { min-height: 48px; padding: .55rem .1rem; }
 .mmg-chief-single-form { max-width: 46rem; background: var(--surface); padding: 1rem; border: 1px solid var(--line); border-radius: 12px; }
 .mmg-chief-single-form select { min-height: 48px; font-size: 1rem; }
 .mmg-chief-single-form .mmg-button, .mmg-chief-lot-form .mmg-button { min-height: 48px; }
@@ -333,3 +327,60 @@ html[data-mmg-theme] #root .mmg-chief-workspace:not(.mmg-detail-workspace)>.mmg-
     border-radius: 12px;
 }
 .mmg-chief-confirm-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.mmg-chief-workshop-choice, .mmg-chief-task-position { display: grid; gap: .3rem; font-weight: 650; min-width: 0; }
+.mmg-chief-workshop-choice select, .mmg-chief-task-position select {
+    min-height: 48px;
+    max-width: 100%;
+    padding: .5rem .75rem;
+    border: 1px solid var(--mmg-control-line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 1rem;
+}
+.mmg-chief-task-picker { container-type: inline-size; max-width: 76rem; }
+.mmg-chief-task-position { max-width: 23rem; margin-bottom: .9rem; }
+.mmg-chief-task-columns { display: grid; gap: 1rem; align-items: start; }
+.mmg-chief-task-columns > * { min-width: 0; }
+@container (min-width: 39rem) {
+    .mmg-chief-task-columns { grid-template-columns: minmax(0, .87fr) minmax(0, 1.13fr); }
+}
+.mmg-chief-task-queue h4, .mmg-chief-task-editor h4 { font-size: 1.0625rem; font-weight: 700; margin: 0 0 .4rem; }
+.mmg-chief-task-queue ul { list-style: none; padding: 0; margin: 0; display: grid; gap: .4rem; }
+.mmg-chief-task-choice {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    min-height: 50px;
+    padding: .4rem .7rem;
+    border: 1px solid var(--mmg-control-line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    text-align: left;
+}
+.mmg-chief-task-choice[aria-pressed="true"], .mmg-chief-task-choice:hover {
+    background: var(--accent-wash);
+    border-color: var(--accent);
+}
+.mmg-chief-task-choice[data-blocked] { border-color: var(--mmg-error-ink); color: var(--mmg-error-ink); }
+.mmg-chief-task-choice span { overflow-wrap: anywhere; }
+.mmg-chief-task-choice strong, .mmg-chief-task-choice small { display: block; }
+.mmg-chief-task-choice small { font-size: .8125rem; color: var(--muted); }
+.mmg-chief-task-choice svg { flex-shrink: 0; }
+.mmg-chief-task-editor {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    padding: .9rem;
+    overflow-wrap: anywhere;
+}
+.mmg-chief-task-editor > p { font-size: .875rem; color: var(--muted); }
+.mmg-chief-task-editor .mmg-chief-single-form { border: 0; margin-top: .75rem; padding: 0; }
+.mmg-chief-task-editor .mmg-chief-secondary > summary { min-height: 44px; }
+.mmg-chief-task-picker > .mmg-chief-secondary { margin-top: .65rem; }
+.mmg-chief-detail-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-bottom: .65rem; }
+.mmg-chief-detail-heading h3 { margin: 0; font-size: 1.25rem; font-weight: 700; overflow-wrap: anywhere; }
+.mmg-chief-detail-heading button { min-height: 44px; }

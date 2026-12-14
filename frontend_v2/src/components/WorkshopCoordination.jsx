@@ -6,7 +6,7 @@ import Button from './ui/Button';
 import { coordinationRows, teamRows, coordinationPriority, tasksByOrder, orderGuidance, sortCoordinationOrders, positionsForWorkshop, materialsForOrder, workshopLabel, workshopCodeLabel } from '../utils/workshopCoordination';
 import { isBlocked, orderSignals, workshopDay } from '../utils/workshopSignals';
 import WorkshopSignalBadges from './WorkshopSignalBadges';
-import { canAssignTogether, relayStatus, stationLabel } from '../utils/workshopRelay';
+import { relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopOrderThumbnail from './WorkshopOrderThumbnail';
 import './workshop-coordination.css';
 
@@ -19,7 +19,6 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     const [scope,setScope]=useState('OPEN');
     const [focus,setFocus]=useState(guided ? 'assign' : 'ALL');
     const [targetPositionId,setTargetPositionId]=useState(null);
-    const [targetTaskId,setTargetTaskId]=useState(null);
     const [selectedId,setSelectedId]=useState(null);
     const [drafts,setDrafts]=useState({});
     const dirty=Object.values(drafts).some(value=>value.dirty||value.busy);
@@ -45,10 +44,8 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         if(selectedId!==order.id && dirty && !window.confirm('Des modifications ne sont pas enregistrées. Changer de dossier et les abandonner ?'))return;
         if(selectedId!==order.id)setDrafts({});
         const positionId = orderGuidance(order).targetPositionId;
-        const position = order.positions?.find(item => item.id === positionId);
         setSelectedId(order.id);
         setTargetPositionId(positionId);
-        setTargetTaskId(guided ? position?.operations?.find(canAssignTogether)?.id : null);
         setPane('dispatch');
         window.requestAnimationFrame(()=>heading.current?.focus());
     }
@@ -62,9 +59,13 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         return <article aria-label={`Dossier reçu ${order.reference}`} key={order.id} data-urgency={urgency} className={"mmg-coordination-order mmg-coordination-order--"+guide.kind}>
                 <div className="mmg-coordination-order-title"><WorkshopOrderThumbnail position={(order.positions||[]).find(position=>position.visual_url)} /><div><h4>{workshopLabel(order)}</h4>{order.commercial_reference&&order.commercial_reference!==order.reference?<p className="mmg-coordination-secondary">{[order.commercial_reference,order.reference].filter(Boolean).join(' · ')}</p>:null}<p>{summary.positions} position(s) · {summary.quantity} unité(s) · {materialsForOrder(orders.find(full=>full.id===order.id)||order).map(workshopCodeLabel).join(' + ')}</p>{material!=='ALL'&&<p className="mmg-coordination-secondary">Partie {workshopCodeLabel(material)} · {summary.positions} / {(orders.find(full=>full.id===order.id)?.positions||[]).length} positions du dossier</p>}<p className="mmg-coordination-secondary">Priorité : {coordinationPriority(order.priority)}</p><p className="mmg-coordination-secondary">{order.due_date?'Échéance : '+order.due_date.slice(0,10).split('-').reverse().join('/'):'Sans échéance'}</p>{alerts.length>0&&<WorkshopSignalBadges signals={alerts} className="mmg-coordination-order-urgency"/>}</div></div>
                 <div className="mmg-coordination-order-state"><strong>{guide.kind==='blocked'&&<AlertTriangle size={18} aria-hidden="true"/>}{guide.label}</strong>{!draft&&<span>{summary.assigned} / {summary.open} postes ouverts attribués{summary.unassigned>0?' · Affectations existantes conservées':''}</span>}</div>
-                <Button variant={canAssign&&(guide.kind==='blocked'||guide.kind==='assign')?'primary':'secondary'} disabled={draft||loading} onClick={()=>open(order)}>{canAssign?guide.action:draft?'Contrôle bureau requis':'Consulter la répartition'} <ArrowRight size={16} aria-hidden="true" /></Button>
+                <Button variant={canAssign&&(guide.kind==='blocked'||guide.kind==='assign')?'primary':'secondary'} disabled={draft||loading} onClick={()=>open(order)}>{canAssign ? (guided && guide.kind === 'assign' ? 'Affecter les tâches' : guide.action) : draft ? 'Contrôle bureau requis' : 'Consulter la répartition'} <ArrowRight size={16} aria-hidden="true" /></Button>
             </article>}
     const layoutControls = <div className="mmg-workshop-layout" role="group" aria-label="Affichage des commandes">{['kanban','liste'].map(value=><Button key={value} variant={layout===value?'primary':'secondary'} aria-pressed={layout===value} onClick={()=>setLayout(value)}>{value==='kanban'?'Kanban':'Liste'}</Button>)}</div>;
+    const detailHeading = <>
+        <Button variant="quiet" onClick={()=>navigate('received')}>Retour aux commandes</Button>
+        <h3 ref={heading} tabIndex={-1}>{selected?`Répartition · ${selected.reference}`:'Choisir une commande'}</h3>
+    </>;
     return <div className="mmg-coordination">
 
         {(!guided || pane !== 'dispatch') && <nav className="mmg-coordination-nav" aria-label="Organisation de mon atelier">{tabs.map(([value,label,Icon])=><button type="button" key={value} aria-label={label} aria-pressed={pane===value||(value==='received'&&pane==='dispatch')} className={pane===value||(value==='received'&&pane==='dispatch')?'is-current':''} onClick={()=>navigate(value)}><Icon size={20} aria-hidden="true"/><span>{value==='received'?'Commandes':'Équipes'}</span>{value==='team'&&blocked.length>0&&<span className="mmg-coordination-count">{blocked.length} blocage(s)</span>}</button>)}{pane==='received'&&!guided&&layoutControls}{pane==='received'&&viewToggle}</nav>}
@@ -98,10 +99,9 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
             {!blocked.length?<p className="mmg-coordination-empty">Aucun blocage signalé dans ce périmètre.</p>:<ul className="mmg-coordination-issues">{blocked.map(({order,position,task})=><li key={task.id}><div><strong>{order.reference} · {position.reference} · {stationLabel(task)}</strong><p>{task.issue_notes||'Motif à vérifier avec l’opérateur.'}</p></div><Button variant="secondary" onClick={()=>open(order)}>Ouvrir pour traiter</Button></li>)}</ul>}
         </section>}
         <section hidden={pane!=='dispatch'} aria-label="Dossier à organiser" className="mmg-coordination-detail">
-            <Button variant="quiet" onClick={()=>navigate('received')}>Retour aux commandes</Button>
-            <h3 ref={heading} tabIndex={-1}>{selected?`Répartition · ${selected.reference}`:'Répartir sans perdre le contexte'}</h3>
+            {guided ? <div className="mmg-chief-detail-heading">{detailHeading}</div> : detailHeading}
             {!selected&&<p>Choisissez un dossier ci-dessus pour consulter ses positions, ses documents et ses affectations.</p>}
-            {selected&&<>{(selected.commercial_reference&&selected.commercial_reference!==selected.reference)&&<p className="mmg-coordination-identity">{[selected.commercial_reference,selected.reference].filter(Boolean).join(' · ')}</p>}{!guided && <p>Ouvrez une position, vérifiez les affectations puis modifiez uniquement les postes nécessaires. Les affectations existantes sont conservées tant que vous ne les modifiez pas explicitement.</p>}{dirty&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}<div key={selected.id}>{renderDetails(selected,trackDirty,targetPositionId,targetTaskId)}</div></>}
+            {selected&&<>{(selected.commercial_reference&&selected.commercial_reference!==selected.reference)&&<p className="mmg-coordination-identity">{[selected.commercial_reference,selected.reference].filter(Boolean).join(' · ')}</p>}{!guided && <p>Ouvrez une position, vérifiez les affectations puis modifiez uniquement les postes nécessaires. Les affectations existantes sont conservées tant que vous ne les modifiez pas explicitement.</p>}{dirty&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}<div key={selected.id}>{renderDetails(selected,trackDirty,targetPositionId)}</div></>}
         </section>
     </div>;
 }

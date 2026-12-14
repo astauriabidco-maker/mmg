@@ -192,6 +192,10 @@ async function mockWorkshop(page, options = {}) {
     });
     await page.goto('/manager?view=workshop-dispatch');
     const office = (options.roles || ['WORKSHOP_LEAD']).every(role => role !== 'WORKSHOP_LEAD') && (options.permissions || permissions).some(p => ['SALES_EDIT', '*'].includes(p));
+    if (!office && options.coordination && !options.guided && !options.heading &&
+        (options.roles || ['WORKSHOP_LEAD']).includes('WORKSHOP_LEAD')) {
+        await page.getByRole('button',{name:'Vue classique',exact:true}).click();
+    }
     if(!office && !options.coordination){
         await expect(page.getByRole('heading',{name:'Mon atelier',exact:true})).toBeVisible();
         if(page.viewportSize().width<=1180)await page.locator('.mmg-chief-mobile-options>summary').click();
@@ -1253,18 +1257,22 @@ for (const viewport of [{width:2560,height:1440}, {width:1024,height:768}]) {
             id:911+n, reference:'ALU-' + n,
             operations:[{...structuredClone(original.operations[0]),id:921+n}],
         }));
+        positions[0].operations.push({...structuredClone(original.operations[0]), id:940, station:'NEXT', station_name:'Usinage'});
         orders[0].positions = [...positions, {...structuredClone(original), id:950, reference:'PVC-MIXTE', material:'PVC',
             operations:[{...structuredClone(original.operations[0]),id:951}]}];
         orders.push({...structuredClone(orders[0]), id:960, reference:'PVC-SEUL', positions:[orders[0].positions.at(-1)]});
-        const state = await mockWorkshop(page, {coordination:true, orders, permissions:chiefPermissions, stations:['CUT'], heading:'Mon atelier · ALU'});
+        const state = await mockWorkshop(page, {coordination:true, orders, permissions:chiefPermissions, stations:['CUT'], heading:'Mon atelier · ALU',
+            operatorResources:[{username:'synthetic-cut',full_name:'Opérateur débit fictif',stations:['CUT','NEXT']}]});
         await expect(page.getByRole('group',{name:'Travail à traiter'}).getByRole('button',{name:/À répartir/})).toHaveAttribute('aria-pressed','true');
         await expect(page.getByRole('article',{name:'Dossier reçu PVC-SEUL'})).toHaveCount(0);
         await expect(page.getByRole('group',{name:'Atelier de destination'})).toHaveCount(0);
         await page.screenshot({path:info.outputPath('chef-alu-dossiers.png')});
-        await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:'Organiser cette commande'}).click();
+        await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:'Affecter les tâches'}).click();
         const detail = page.getByRole('region',{name:'Dossier à organiser'});
         await expect(detail.getByRole('button',{name:'Affecter une tâche',exact:true})).toHaveAttribute('aria-pressed','true');
-        await expect(detail.getByText('Position PVC-MIXTE',{exact:false})).toHaveCount(0);
+        await expect(detail.getByLabel('Position à répartir')).toHaveValue('911');
+        await expect(detail.getByRole('option',{name:'PVC-MIXTE',exact:true})).toHaveCount(0);
+        await expect(detail.getByRole('button',{name:'Choisir Débit',exact:true})).toHaveAttribute('aria-pressed','true');
         const single = detail.getByRole('form',{name:'Affectation Débit',exact:true});
         await single.getByLabel('Opérateur autorisé').selectOption('synthetic-cut');
         await expect(single.getByLabel('Équipe',{exact:true})).toBeHidden();
@@ -1280,6 +1288,7 @@ for (const viewport of [{width:2560,height:1440}, {width:1024,height:768}]) {
         await page.screenshot({path:info.outputPath('chef-alu-affectation.png')});
         await single.getByRole('button',{name:'Enregistrer l’affectation'}).click();
         await expect(single.getByRole('status')).toContainText('Affectation enregistrée');
+        await expect(detail.getByRole('button',{name:'Choisir Débit',exact:true})).toHaveAttribute('aria-pressed','true');
         await detail.getByRole('button',{name:'Affecter plusieurs positions',exact:true}).click();
         const lot = detail.getByRole('form',{name:'Affectation par poste du chantier'});
         await lot.getByLabel('Poste du lot').selectOption('CUT');
@@ -1307,11 +1316,39 @@ for (const viewport of [{width:2560,height:1440}, {width:1024,height:768}]) {
 }
 
 test('chef sans atelier unique : la vue simplifiée garde le choix de l’atelier', async ({page}) => {
-    const state = await mockWorkshop(page, {coordination:true, permissions:chiefPermissions});
-    await page.getByRole('button',{name:'Vue simplifiée',exact:true}).click();
+    const state = await mockWorkshop(page, {coordination:true, guided:true, permissions:chiefPermissions});
     await expect(page.getByRole('group',{name:'Travail à traiter'}).getByRole('button',{name:/À répartir/})).toHaveAttribute('aria-pressed','true');
-    await expect(page.getByRole('group',{name:'Atelier de destination'})).toBeVisible();
+    await expect(page.getByRole('combobox',{name:'Atelier',exact:true})).toHaveValue('ALL');
+    await page.getByRole('combobox',{name:'Atelier',exact:true}).selectOption('ALU');
+    await expect(page.getByRole('heading',{name:'Mon atelier · ALU',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Vue classique',exact:true}).click();
     await expect(page.getByRole('button',{name:'Kanban',exact:true})).toHaveAttribute('aria-pressed','true');
+    expect(state.writes).toEqual([]);
+});
+
+test('chef ALU : les tâches sont cliquables et le brouillon suit sa position', async ({page}) => {
+    await page.setViewportSize({width:1024,height:768});
+    const orders = makeOrders();
+    const position = orders[0].positions[0];
+    position.reference = 'BAT A';
+    position.operations = [
+        {...position.operations[0], assigned_to:'synthetic-cut', available_quantity:1},
+        {...position.operations[0], id:925, station:'NEXT', station_name:'Usinage', available_quantity:0},
+    ];
+    orders[0].positions = [position, {...structuredClone(position), id:916, reference:'BAT B',
+        operations:[{...structuredClone(position.operations[0]),id:926,assigned_to:null}]}];
+    const state = await mockWorkshop(page, {coordination:true, permissions:chiefPermissions, orders, stations:['CUT'], heading:'Mon atelier · ALU'});
+    await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:'Affecter les tâches'}).click();
+    const detail = page.getByRole('region',{name:'Dossier à organiser'});
+    await expect(detail.getByRole('button',{name:'Choisir Débit',exact:true})).toHaveAttribute('aria-pressed','true');
+    await expect(detail.getByRole('form',{name:'Affectation Débit',exact:true}).getByLabel('Opérateur autorisé')).toHaveValue('synthetic-cut');
+    await detail.getByRole('button',{name:'Choisir Usinage',exact:true}).click();
+    await expect(detail.getByRole('form',{name:'Affectation Usinage'})).toContainText('Aucun opérateur habilité');
+    await detail.getByLabel('Position à répartir').selectOption({label:'BAT B'});
+    const form = detail.getByRole('form',{name:'Affectation Débit',exact:true});
+    await form.getByLabel('Opérateur autorisé').selectOption('synthetic-cut');
+    await detail.getByLabel('Position à répartir').selectOption({label:'BAT A'});
+    await detail.getByLabel('Position à répartir').selectOption({label:'BAT B'});
+    await expect(form.getByLabel('Opérateur autorisé')).toHaveValue('synthetic-cut');
     expect(state.writes).toEqual([]);
 });
