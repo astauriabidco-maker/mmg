@@ -190,3 +190,33 @@ test('borne : une part démarre pendant le travail du collègue et contrôle son
     expect(mutations[1].body.quantity).toBe(6);
     await page.screenshot({path:info.outputPath('borne-part-6-terminee.png')});
 });
+
+
+test('borne : une position répartie est distinguée de l’attente amont dans le lot', async ({page},info) => {
+    const calls = await mock(page);
+    const base = {order_id:10, order_reference:'KIOSK-LOT-PARTS', station:'PVC_DEBIT', station_name:'Débit PVC',
+        material:'PVC', assigned_to:'operator-a', status:'PENDING', quantity:2, completed_quantity:0,
+        available_quantity:2, active_seconds:0};
+    await page.route('**/api/v2/workshop/tasks?*', route=>route.fulfill({json:[
+        {...base,id:101,position_id:20,position_reference:'L1'},
+        {...base,id:102,position_id:21,position_reference:'L2'},
+        {...base,id:103,position_id:22,position_reference:'P3',split_assignment:true,assigned_to:null,
+            my_quantity_share:{operator:'operator-a',quantity:1,remaining_quantity:1,completed_quantity:0,active_seconds:0}},
+        {...base,id:104,position_id:23,position_reference:'AMONT',available_quantity:0},
+    ]}));
+    await page.setViewportSize({width:1024,height:768});
+    await page.goto('/atelier');
+    await page.getByRole('button',{name:'PVC',exact:true}).click();
+    await enter(page);
+    await page.getByRole('button',{name:/^Mes fiches/}).click();
+    await page.getByRole('button',{name:'Lots du chantier',exact:true}).click();
+    const lot=page.getByRole('region',{name:'Lot de chantier au poste'});
+    const split=lot.getByRole('row').filter({has:page.getByRole('rowheader',{name:'P3',exact:true})});
+    await expect(split.getByRole('cell',{name:'Répartie entre opérateurs',exact:true})).toBeVisible();
+    await expect(split.getByRole('checkbox',{name:'Inclure la position P3'})).toBeDisabled();
+    const upstream=lot.getByRole('row').filter({has:page.getByRole('rowheader',{name:'AMONT',exact:true})});
+    await expect(upstream.getByRole('cell',{name:'En attente amont',exact:true})).toBeVisible();
+    await expect(lot.getByRole('button',{name:'Démarrer le lot (2 positions)',exact:true})).toBeEnabled();
+    expect(mutations(calls)).toEqual([]);
+    await page.screenshot({path:info.outputPath('borne-lot-partage.png')});
+});

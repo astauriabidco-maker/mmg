@@ -1416,3 +1416,29 @@ test('chef ALU : partage de 10 pièces entre deux opérateurs habilités', async
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
     await page.screenshot({path:info.outputPath('chef-repartition-6-4.png')});
 });
+
+
+test('bureau : le débit terminé est distinct du chantier en cours', async ({page}) => {
+    const [order, draft] = makeOrders();
+    order.status = 'IN_PROGRESS';
+    const position = order.positions[0];
+    const cut = {...position.operations[0], station:'ALU_DEBIT', station_name:'Débit ALU', status:'DONE', completed_quantity:8};
+    const machining = {...cut, id:922, station:'ALU_USINAGE', station_name:'Usinage ALU', status:'IN_PROGRESS', completed_quantity:2};
+    position.operations = [cut, machining];
+    const partial = {...order, id:903, reference:'AT-SYN-PARTIEL', positions:[position, {
+        ...position, id:914, reference:'P-SYN-03', operations:[{...cut, id:924, status:'PENDING', completed_quantity:0}],
+    }]};
+    const noCut = {...order, id:904, reference:'AT-SYN-SANS-DEBIT', positions:[{...position, operations:[machining]}]};
+    const state = await mockWorkshop(page, {roles:['TECHNICO_COMMERCIAL'], permissions:['SALES_EDIT','PROD_VIEW'],
+        orders:[order,partial,noCut,draft]});
+    const card = page.getByRole('article',{name:'Commande AT-SYN-901',exact:true});
+    await expect(card.getByText('En cours',{exact:true})).toBeVisible();
+    await expect(card.getByText('Débit terminé',{exact:true})).toBeVisible();
+    for (const reference of ['AT-SYN-PARTIEL','AT-SYN-SANS-DEBIT','AT-SYN-902']) {
+        await expect(page.getByRole('article',{name:'Commande '+reference,exact:true}).getByText('Débit terminé')).toHaveCount(0);
+    }
+    await page.getByRole('button',{name:'Kanban',exact:true}).click();
+    await expect(page.getByRole('article',{name:'Dossier bureau AT-SYN-901',exact:true}).getByText('Débit terminé',{exact:true})).toBeVisible();
+    await expect(page.getByRole('article',{name:'Dossier bureau AT-SYN-PARTIEL',exact:true}).getByText('Débit terminé')).toHaveCount(0);
+    expect(state.writes).toEqual([]);
+});
