@@ -7,6 +7,7 @@ import { userHasPermission } from '../utils/roleNavigation';
 import Alert from './ui/Alert';
 import Button from './ui/Button';
 import Input from './ui/Input';
+import mmgLogo from '../assets/mmg-make-metal.webp';
 
 const endpoint = '/v2/workshop/internal-activities';
 const fieldClass = 'block w-full rounded-lg border border-slate-400 bg-white px-3 py-2 text-slate-900';
@@ -104,19 +105,21 @@ function WriteNotice({ writer }) {
 
 const newForm = { category: '', activity_type: '', title: '', instructions: '', estimated_minutes: '' };
 
-function CreateActivity({ categories, writer, blocked }) {
-    const [form, setForm] = useState(newForm);
+function CreateActivity({ categories, writer, blocked, pliageOnly }) {
+    const initial = pliageOnly ? { ...newForm, category: 'folding', activity_type: 'folding' } : newForm;
+    const [form, setForm] = useState(initial);
     const types = categories.find(item => item.code === form.category)?.types || [];
     const update = (field, value) => setForm(previous => ({ ...previous, [field]: value }));
 
     return <details className="rounded-xl border border-slate-200 bg-white p-4" open>
-        <summary className="cursor-pointer font-bold text-slate-900">Créer une activité interne</summary>
+        <summary className="cursor-pointer font-bold text-slate-900">{pliageOnly ? 'Créer une tâche de pliage' : 'Créer une activité interne'}</summary>
         <form aria-label="Nouvelle activité interne" className="mt-4"
             onSubmit={event => {
                 event.preventDefault();
-                writer.submit('POST', '', { ...form, estimated_minutes: form.estimated_minutes ? Number(form.estimated_minutes) : null }, () => setForm(newForm));
+                writer.submit('POST', '', { ...form, estimated_minutes: form.estimated_minutes ? Number(form.estimated_minutes) : null }, () => setForm(initial));
             }}>
             <fieldset disabled={blocked || writer.locked} className="grid gap-3 md:grid-cols-2">
+                {!pliageOnly && <>
                 <label>Catégorie<select required className={fieldClass} value={form.category}
                     onChange={event => setForm({ ...form, category: event.target.value, activity_type: '' })}>
                     <option value="">Choisir une catégorie</option>
@@ -126,6 +129,7 @@ function CreateActivity({ categories, writer, blocked }) {
                     <option value="">Choisir un type de tâche</option>
                     {types.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
                 </select></label>
+                </>}
                 <label>Intitulé<Input required className="block w-full" value={form.title} maxLength={160} onChange={event => update('title', event.target.value)} /></label>
                 <label>Durée estimée (minutes)<Input className="block w-full" type="number" min={1} max={1440} step={1} value={form.estimated_minutes}
                     onChange={event => update('estimated_minutes', event.target.value)} /></label>
@@ -166,7 +170,7 @@ function ReasonAction({ label, confirm, writer, blocked, onSubmit }) {
     </form>;
 }
 
-export function InternalActivitiesManager({ user }) {
+export function InternalActivitiesManager({ user, pliageOnly = false }) {
     const query = useActivityList(user, false);
     const catalog = useQuery({ queryKey: ['workshop', 'internal-activities-catalog', user?.username],
         queryFn: async () => (await api.get(endpoint + '/catalog')).data });
@@ -181,11 +185,11 @@ export function InternalActivitiesManager({ user }) {
     ];
 
     return <section aria-label="Activités internes" className="space-y-4">
-        <div><h2 className="text-xl font-bold">Activités internes</h2><p className="text-slate-700">Suivi des tâches d’exploitation et du temps passé dans l’atelier.</p></div>
+        {!pliageOnly && <div><h2 className="text-xl font-bold">Activités internes</h2><p className="text-slate-700">Suivi des tâches d’exploitation et du temps passé dans l’atelier.</p></div>}
         {(query.isError || catalog.isError) && <Alert tone="error">La synchronisation des activités internes a échoué. Les actions reprendront après actualisation.</Alert>}
         <WriteNotice writer={writer} />
-        {catalog.data && <CreateActivity categories={catalog.data.categories} writer={writer} blocked={query.isError || catalog.isError} />}
-        {catalog.data && <label className="block max-w-sm">Filtrer par catégorie<select className={fieldClass} value={category} onChange={event => setCategory(event.target.value)}>
+        {catalog.data && <CreateActivity categories={catalog.data.categories} writer={writer} pliageOnly={pliageOnly} blocked={query.isError || catalog.isError} />}
+        {catalog.data && !pliageOnly && <label className="block max-w-sm">Filtrer par catégorie<select className={fieldClass} value={category} onChange={event => setCategory(event.target.value)}>
             <option value="">Toutes les catégories</option>
             {catalog.data.categories.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
         </select></label>}
@@ -200,13 +204,40 @@ export function InternalActivitiesManager({ user }) {
                     <p className="mt-2">Opérateur {item.assignee || 'à choisir'} · Temps passé <strong aria-label="Temps passé">{clock(item, now, query.dataUpdatedAt)}</strong>
                         {item.estimated_minutes && <> · Prévu {item.estimated_minutes} min</>}</p>
                     {item.reason && <p className="mt-1 text-slate-700">Motif · {item.reason}</p>}
-                    {item.status === 'PENDING' && catalog.data && <AssignActivity activity={item} operators={catalog.data.operators}
+                    {item.status === 'PENDING' && catalog.data && <AssignActivity activity={item} operators={item.category === 'folding'
+                        ? catalog.data.operators.filter(operator => operator.pliage) : catalog.data.operators}
                         writer={writer} blocked={query.isError || catalog.isError} />}
                     {item.status === 'BLOCKED' && <div className="mt-3"><ReasonAction label="Levée du blocage" confirm="Lever le blocage" writer={writer} blocked={query.isError}
                         onSubmit={reason => writer.submit('POST', '/' + item.id + '/unblock', { revision: item.revision, reason })} /></div>}
                 </article>)}
             </section>)}
     </section>;
+}
+
+export function WorkshopPliagePage() {
+    const { user, logout } = useAuth();
+    const navigate = useNavigate();
+
+    return (
+        <main className="min-h-dvh bg-slate-50 p-4 text-slate-900 md:p-8">
+            <div className="mx-auto max-w-6xl">
+                <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-300 pb-5">
+                    <div className="flex flex-wrap items-center gap-4 md:gap-6">
+                        <img src={mmgLogo} alt="MMG Make Metal" width="160" className="w-32 md:w-40" />
+                        <div>
+                            <h1 className="text-2xl font-black md:text-3xl">AUTRES · Pliage</h1>
+                            <p className="text-slate-700">Responsable Pliage · {user.username}</p>
+                        </div>
+                    </div>
+                    <Button className="min-h-12" variant="secondary" onClick={() => {
+                        logout();
+                        navigate('/login', { replace: true });
+                    }}>Se déconnecter</Button>
+                </header>
+                <InternalActivitiesManager user={user} pliageOnly />
+            </div>
+        </main>
+    );
 }
 
 export function InternalActivitiesOperator() {

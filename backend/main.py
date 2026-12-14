@@ -348,6 +348,8 @@ async def login_for_access_token(request: Request, form_data: OAuth2PasswordRequ
     if not user or not security.verify_password(form_data.password, user.pin_hash):
         login_rate_limiter.record_failure(rate_key)
         raise HTTPException(status_code=400, detail="Incorrect username or password")
+    if security.PLIAGE_LEAD_ROLE in user.role_names and (not user.is_active or not security.valid_pliage_scope(user)):
+        raise HTTPException(403, "Le profil Responsable Pliage doit être rattaché uniquement au poste Pliage dans AUTRES.")
     login_rate_limiter.reset(rate_key)
     user.last_login_at = utcnow()
     if user.invitation_status == "PENDING":

@@ -5,8 +5,8 @@ const permissions = ['PROD_VIEW', 'planning:start', 'planning:pause', 'planning:
 const title = 'Déchargement des palettes fictives';
 
 test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clôture', async ({ browser, baseURL }) => {
-    const manager = await browser.newContext({ baseURL });
-    const worker = await browser.newContext({ baseURL });
+    const manager = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+    const worker = await browser.newContext({ baseURL, serviceWorkers: 'block' });
     try {
         await manager.addInitScript(() => {
             localStorage.setItem('token', 'synthetic-chief');
@@ -23,6 +23,7 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
             const req = route.request();
             if (!['fetch', 'xhr'].includes(req.resourceType())) return route.continue();
             const u = new URL(req.url());
+            if (!u.pathname.startsWith('/api/')) return route.continue();
             const ep = u.pathname.replace(/^\/api(?=\/)/, '');
             const json = (body, status = 200) => route.fulfill({ json: body, status });
             if (ep === '/workshop-kiosk/operators') {
@@ -74,7 +75,7 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
         const office = await manager.newPage();
         await office.setViewportSize({ width: 1440, height: 900 });
         await office.goto('/manager?view=workshop-dispatch');
-        await office.getByRole('button', { name: 'Atelier AUTRES', exact: true }).click();
+        await office.getByRole('combobox', { name: 'Atelier', exact: true }).selectOption('AUTRES');
         const form = office.getByRole('form', { name: 'Nouvelle activité interne' });
         await form.getByRole('combobox', { name: 'Catégorie', exact: true }).selectOption('handling');
         await form.getByRole('combobox', { name: 'Type de tâche', exact: true }).selectOption('unloading');
@@ -106,4 +107,67 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
     } finally {
         await Promise.all([manager.close(), worker.close()]);
     }
+});
+
+
+test('Responsable Pliage : écran dédié, création et affectation sans accès aux autres modules', async ({ page }, testInfo) => {
+    const title = 'Pliage de pièces fictives';
+    let task;
+    const requests = [];
+    await page.addInitScript(() => {
+        if (localStorage.getItem('signedOut')) return;
+        localStorage.setItem('token', 'synthetic-pliage');
+        localStorage.setItem('username', 'MOMO');
+        localStorage.setItem('role', 'WORKSHOP_PLIAGE_LEAD');
+        localStorage.setItem('roles', '["WORKSHOP_PLIAGE_LEAD"]');
+        localStorage.setItem('stations', '["AUTRES_PLIAGE"]');
+        localStorage.setItem('permissions', '[]');
+    });
+    await page.route('**/api/**', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const endpoint = url.pathname.replace('/api', '');
+        requests.push(endpoint);
+        if (endpoint === path + '/catalog') return route.fulfill({ json: {
+            categories: [{ code: 'folding', label: 'Pliage', types: [{ code: 'folding', label: 'Pliage de pièces' }] }],
+            operators: [{ id: 21, label: 'Alice Fictive', username: 'alice', pliage: true }],
+        } });
+        if (endpoint === path && request.method() === 'GET') {
+            expect(url.searchParams.get('mine')).toBe('false');
+            return route.fulfill({ json: task ? [task] : [] });
+        }
+        const data = request.postDataJSON();
+        if (endpoint === path) {
+            expect(data).toMatchObject({ title, category: 'folding', activity_type: 'folding' });
+            task = { ...data, id: 401, status: 'PENDING', category_label: 'Pliage', type_label: 'Pliage de pièces',
+                elapsed_seconds: 0, revision: 1 };
+            return route.fulfill({ json: task, status: 201 });
+        }
+        expect(endpoint).toBe(path + '/401/assignment');
+        expect(data).toMatchObject({ operator_id: 21, revision: 1 });
+        task = { ...task, assignee_id: 21, assignee: 'Alice Fictive', revision: 2 };
+        return route.fulfill({ json: task });
+    });
+    await page.goto('/manager?view=workshop-dispatch');
+    await expect(page).toHaveURL(/\/atelier\/pliage$/);
+    await expect(page.getByRole('heading', { name: 'AUTRES · Pliage' })).toBeVisible();
+    await expect(page.getByText('Responsable Pliage · MOMO')).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Catégorie', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Se déconnecter' })).toBeVisible();
+    const form = page.getByRole('form', { name: 'Nouvelle activité interne' });
+    await form.getByRole('textbox', { name: 'Intitulé' }).fill(title);
+    await form.getByRole('button', { name: 'Créer la tâche' }).click();
+    const assignment = page.getByRole('form', { name: 'Affectation de ' + title });
+    await assignment.getByRole('combobox', { name: 'Opérateur' }).selectOption('21');
+    await assignment.getByRole('button', { name: 'Affecter', exact: true }).click();
+    const card = page.getByRole('article', { name: title });
+    await expect(card).toContainText('Prête à démarrer');
+    await expect(card).toContainText('Alice Fictive');
+    await page.screenshot({ path: testInfo.outputPath('responsable-pliage.png'), fullPage: true });
+    await page.goto('/stock');
+    await expect(page).toHaveURL(/\/atelier\/pliage$/);
+    expect(requests.every(endpoint => endpoint.startsWith(path))).toBe(true);
+    await page.evaluate(() => localStorage.setItem('signedOut', 'true'));
+    await page.getByRole('button', { name: 'Se déconnecter' }).click();
+    await expect(page).toHaveURL(/\/login$/);
 });

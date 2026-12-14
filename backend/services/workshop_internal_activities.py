@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .. import models as m
+from ..core import security
 from ..core.time import utcnow
 from . import workshop_execution as execution
 
@@ -30,6 +31,7 @@ CATEGORIES = {
         "briefing": "Briefing et transmission des consignes", "training": "Accueil et formation",
     }),
     "other": ("Autre activité interne", {"other": "Activité à préciser"}),
+    "folding": ("Pliage", {"folding": "Pliage de pièces"}),
 }
 OPERATOR_ACTIONS = {
     "start": "planning:start", "pause": "planning:pause",
@@ -48,16 +50,35 @@ def eligible_operator(db, user):
                 and execution.permitted(db, user, "PROD_VIEW") and execution.permitted(db, user, "planning:start"))
 
 
+def has_pliage_station(user):
+    return any(security.is_pliage_station(station) for station in user.stations)
+
+
+def pliage_available(db):
+    return db.query(m.Station.id).filter_by(
+        code=security.PLIAGE_STATION_CODE, material=m.StationRange.AUTRES,
+    ).first() is not None
+
+
 def catalog(db, user):
-    execution.require(db, user, "planning:assign", "PROD_EDIT")
+    scoped = user.role == security.PLIAGE_LEAD_ROLE
+    if not scoped:
+        execution.require(db, user, "planning:assign", "PROD_EDIT")
+    has_pliage = scoped or pliage_available(db)
     operators = db.query(m.User).filter_by(role="OPERATOR", is_active=True).order_by(m.User.username).all()
+    eligible = []
+    for worker in operators:
+        pliage = has_pliage_station(worker)
+        if eligible_operator(db, worker) and (pliage or not scoped):
+            eligible.append({"id": worker.id, "label": operator_label(worker), "username": worker.username,
+                             "pliage": pliage})
     return {
         "categories": [
             {"code": code, "label": label, "types": [{"code": key, "label": text} for key, text in types.items()]}
             for code, (label, types) in CATEGORIES.items()
+            if (code == "folding" and has_pliage) or (code != "folding" and not scoped)
         ],
-        "operators": [{"id": worker.id, "label": operator_label(worker), "username": worker.username}
-                      for worker in operators if eligible_operator(db, worker)],
+        "operators": eligible,
     }
 
 
@@ -76,12 +97,16 @@ def snapshot(activity, assignee, now):
 
 
 def listings(db, user, mine):
-    if mine:
-        execution.require(db, user, "PROD_VIEW")
-    else:
-        execution.require(db, user, "planning:assign", "PROD_EDIT")
+    scoped = user.role == security.PLIAGE_LEAD_ROLE
+    if not scoped:
+        if mine:
+            execution.require(db, user, "PROD_VIEW")
+        else:
+            execution.require(db, user, "planning:assign", "PROD_EDIT")
     rows = (db.query(Activity, m.User).outerjoin(m.User, Activity.assignee_id == m.User.id)
             .order_by(Activity.created_at.desc(), Activity.id.desc()))
+    if scoped:
+        rows = rows.filter(Activity.category == "folding")
     if mine:
         rows = rows.filter(Activity.assignee_id == user.id)
     now = utcnow()
@@ -102,7 +127,11 @@ def prior_event(db, request_id, fingerprint):
 
 
 def perform(db, user, action, payload, activity_id=None):
-    if action in OPERATOR_ACTIONS:
+    scoped = user.role == security.PLIAGE_LEAD_ROLE
+    if scoped:
+        if action in OPERATOR_ACTIONS or (action == "create" and payload["category"] != "folding"):
+            execution.fail("Cette action ne relève pas du responsable Pliage.", 403)
+    elif action in OPERATOR_ACTIONS:
         execution.require(db, user, "PROD_VIEW")
         execution.require(db, user, OPERATOR_ACTIONS[action])
     else:
@@ -110,13 +139,16 @@ def perform(db, user, action, payload, activity_id=None):
 
     request_id = payload["request_id"]
     fingerprint = execution.digest({"action": action, "activity": activity_id, "actor": user.id, "payload": payload})
-    previous = prior_event(db, request_id, fingerprint)
-    if previous:
-        return previous.response
+    if not scoped or action == "create":
+        previous = prior_event(db, request_id, fingerprint)
+        if previous:
+            return previous.response
     now = utcnow()
 
     if action == "create":
         category = CATEGORIES.get(payload["category"])
+        if payload["category"] == "folding" and not pliage_available(db):
+            execution.fail("Le poste Pliage doit être configuré dans AUTRES.", 422)
         if not category or payload["activity_type"] not in category[1]:
             execution.fail("Choisissez un type qui appartient à la catégorie.", 422)
         activity = Activity(
@@ -127,7 +159,10 @@ def perform(db, user, action, payload, activity_id=None):
         db.add(activity)
         worker = None
     else:
-        activity = db.query(Activity).filter_by(id=activity_id).populate_existing().with_for_update().one_or_none()
+        activities = db.query(Activity).filter_by(id=activity_id)
+        if scoped:
+            activities = activities.filter(Activity.category == "folding")
+        activity = activities.populate_existing().with_for_update().one_or_none()
         if activity is None:
             execution.fail("Activité interne introuvable.", 404)
         if action in OPERATOR_ACTIONS and activity.assignee_id != user.id:
@@ -161,6 +196,8 @@ def apply_transition(db, activity, user, action, payload, now):
         worker = current_operator(db, payload["operator_id"])
         if not eligible_operator(db, worker):
             execution.fail("L’opérateur sélectionné est inactif ou ne peut pas démarrer une tâche.", 422)
+        if activity.category == "folding" and not has_pliage_station(worker):
+            execution.fail("Cet opérateur n’est pas habilité au poste Pliage.", 422)
         activity.assignee_id = worker.id
         return worker
     if action == "unblock":

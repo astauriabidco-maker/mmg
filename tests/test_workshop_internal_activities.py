@@ -12,9 +12,11 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from backend import models as m
-from backend.core.security import get_current_user
+from backend.core import security
+from backend.core.security import get_current_user, get_internal_activity_user
 from backend.database import get_db
-from backend.routers import v2_config, workshop_internal_activities, workshop_kiosk
+from backend.main import login_for_access_token
+from backend.routers import v2_config, v2_stock, v2_workshop, workshop_internal_activities, workshop_kiosk
 from backend.services import workshop_internal_activities as activity
 from test_workshop_execution import ALICE, action, assign, db, reject, released  # noqa: F401
 
@@ -39,6 +41,7 @@ def client(db):
         return {"sub": request.headers["x-actor"]}
 
     app.dependency_overrides[get_current_user] = identity
+    app.dependency_overrides[get_internal_activity_user] = identity
     return TestClient(app)
 
 
@@ -170,3 +173,84 @@ def test_internal_activity_postgresql_migration():
             migration.downgrade()
         assert conn.exec_driver_sql("SELECT id FROM orders").scalar() == 661
     engine.dispose()
+
+
+def test_pliage_lead_can_manage_only_pliage_for_qualified_operators(db):
+    app = FastAPI()
+    for router in (v2_config.router, v2_stock.router, v2_workshop.router,
+                   workshop_internal_activities.router, workshop_kiosk.router):
+        app.include_router(router)
+    app.add_api_route("/token", login_for_access_token, methods=["POST"])
+    app.dependency_overrides[get_db] = lambda: db
+    api = TestClient(app)
+
+    def bearer(username, role):
+        return {"Authorization": "Bearer " + security.create_access_token({"sub": username, "role": role})}
+
+    admin = bearer("bureau", "ADMIN")
+    worker = bearer("alice", "OPERATOR")
+    station = m.Station(code=security.PLIAGE_STATION_CODE, display_name="Pliage", material="AUTRES", order_index=10)
+    db.add_all([station, m.Role(name=security.PLIAGE_LEAD_ROLE)])
+    alice = db.query(m.User).filter_by(username="alice").one()
+    bob = db.query(m.User).filter_by(username="bob").one()
+    alice.stations.append(station)
+    db.commit()
+
+    account = {"username": "momo-recette", "first_name": "MOMO", "role": security.PLIAGE_LEAD_ROLE,
+               "access_mode": "EMAIL", "pin": "recette-synthetique", "send_invite": False,
+               "station_codes": [security.PLIAGE_STATION_CODE]}
+    for extra in ({"station_codes": ["PVC_DEBIT"]}, {"access_mode": "PIN", "pin": "4321"},
+                  {"additional_roles": ["OPERATOR"]}):
+        assert api.post("/v2/config/users", headers=admin, json={**account, **extra}).status_code == 400
+        db.rollback()
+    create_lead = api.post("/v2/config/users", headers=admin, json=account)
+    assert create_lead.status_code == 200, create_lead.text
+    lead_id = create_lead.json()["user"]["id"]
+    login = api.post("/token", data={"username": account["username"], "password": account["pin"]})
+    assert login.status_code == 200, login.text
+    assert login.json()["permissions"] == []
+    assert login.json()["stations"] == [security.PLIAGE_STATION_CODE]
+    lead = {"Authorization": "Bearer " + login.json()["access_token"]}
+    for guarded in ("/v2/workshop/orders", "/v2/stock/products", "/v2/config/users"):
+        assert api.get(guarded, headers=lead).status_code == 403
+    assert api.get("/v2/config/users", headers=bearer(account["username"], "ADMIN")).status_code == 401
+    assert api.put(f"/v2/config/users/{lead_id}", headers=admin,
+                   json={"station_codes": [security.PLIAGE_STATION_CODE, "PVC_DEBIT"]}).status_code == 400
+    db.rollback()
+    assert api.put(f"/v2/config/users/{alice.id}", headers=admin,
+                   json={"additional_roles": [security.PLIAGE_LEAD_ROLE]}).status_code == 400
+    db.rollback()
+    assert "MOMO" not in {record["display_name"] for record in
+                          api.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
+
+    result = api.get(PATH + "/catalog", headers=lead)
+    assert result.status_code == 200
+    assert [category["code"] for category in result.json()["categories"]] == ["folding"]
+    assert [item["id"] for item in result.json()["operators"]] == [alice.id]
+    handling = send(api, "POST", "", admin, CREATE, expected=201)
+    send(api, "POST", "", lead, CREATE, expected=403)
+    send(api, "PATCH", f"/{handling['id']}/assignment", lead,
+         {"revision": handling["revision"], "operator_id": alice.id}, expected=404)
+
+    folding = send(api, "POST", "", lead,
+                   {**CREATE, "category": "folding", "activity_type": "folding", "title": "Lot de pliage fictif"},
+                   expected=201)
+    route = f"/{folding['id']}"
+    send(api, "PATCH", route + "/assignment", lead, {"revision": folding["revision"], "operator_id": bob.id}, expected=422)
+    assigned_folding = send(api, "PATCH", route + "/assignment", lead,
+                            {"revision": folding["revision"], "operator_id": alice.id})
+    assert api.get(PATH + "?mine=false", headers=lead).json() == [assigned_folding]
+    assert len(api.get(PATH + "?mine=false", headers=admin).json()) == 2
+    send(api, "POST", route + "/start", lead, {"revision": assigned_folding["revision"]}, expected=403)
+    started = send(api, "POST", route + "/start", worker, {"revision": assigned_folding["revision"]})
+    blocked = send(api, "POST", route + "/block", worker, {"revision": started["revision"], "reason": "Outil absent"})
+    assert send(api, "POST", route + "/unblock", lead,
+                {"revision": blocked["revision"], "reason": "Outil en place"})["status"] == "PAUSED"
+
+    access_route = f"/v2/config/users/{lead_id}/operator-access"
+    assert api.patch(access_route, headers=admin, json={"is_active": False}).status_code == 200
+    assert api.get(PATH + "?mine=false", headers=lead).status_code == 401
+    assert api.patch(access_route, headers=admin, json={"is_active": True}).status_code == 200
+    db.get(m.User, lead_id).stations = []
+    db.commit()
+    assert api.get(PATH + "?mine=false", headers=lead).status_code == 403

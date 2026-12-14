@@ -4,12 +4,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import VisualFoundation from './components/VisualFoundation';
 import FloatingInsightAssistant from './components/FloatingInsightAssistant';
-import { getDefaultManagerView, getDefaultPathForUser, userHasAnyRole } from './utils/roleNavigation';
+import { getDefaultManagerView, getDefaultPathForUser, PLIAGE_HOME, PLIAGE_LEAD_ROLE, userHasAnyRole, userHasRole } from './utils/roleNavigation';
 
 const WorkshopKioskPage = lazy(() => import('./pages/WorkshopKioskPage'));
 const Login = lazy(() => import('./pages/Login'));
 const OperatorDashboard = lazy(() => import('./pages/OperatorDashboard'));
 const WorkshopTasksPage = lazy(() => import('./pages/WorkshopTasksPage'));
+const WorkshopPliagePage = lazy(() => import('./components/WorkshopInternalActivities')
+    .then(module => ({ default: module.WorkshopPliagePage })));
 const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard'));
 const CRMWorkspacePage = lazy(() => import('./pages/CRMWorkspacePage'));
 const SaleDetailPage = lazy(() => import('./pages/SaleDetailPage'));
@@ -72,6 +74,17 @@ const DefaultDashboardRedirect = () => {
     return <Navigate to={getDefaultPathForUser(user)} replace />;
 };
 
+function UserRoutes({ children }) {
+    const { user } = useAuth();
+    if (!userHasRole(user, PLIAGE_LEAD_ROLE)) return children;
+    return (
+        <Routes>
+            <Route path={PLIAGE_HOME} element={<WorkshopPliagePage />} />
+            <Route path="*" element={<Navigate to={PLIAGE_HOME} replace />} />
+        </Routes>
+    );
+}
+
 const queryClient = new QueryClient();
 
 export default function App() {
@@ -81,6 +94,7 @@ export default function App() {
                 <BrowserRouter>
                     <VisualFoundation />
                     <Suspense fallback={<PageLoader />}>
+                        <UserRoutes>
                         <Routes>
                             <Route path="/login" element={<Login />} />
                             <Route path="/atelier" element={<WorkshopKioskPage />} />
@@ -214,6 +228,7 @@ export default function App() {
                             <Route path="*" element={<Navigate to="/dashboard" replace />} />
                         </Routes>
                         <FloatingInsightAssistant />
+                        </UserRoutes>
                     </Suspense>
                 </BrowserRouter>
             </AuthProvider>

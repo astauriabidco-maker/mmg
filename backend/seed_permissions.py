@@ -4,6 +4,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.database import SessionLocal, engine
 from backend import models
+from backend.core import security
 
 def seed_permissions():
     db = SessionLocal()
@@ -28,6 +29,7 @@ def seed_permissions():
             {"name": "DEBIT_OPERATOR", "description": "Opérateur débit autorisé à consommer les réservations atelier"},
             {"name": "QUALITY_CONTROLLER", "description": "Contrôle qualité atelier"},
             {"name": "WORKSHOP_LEAD", "description": "Chef d'équipe atelier"},
+            {"name": security.PLIAGE_LEAD_ROLE, "description": "Responsable Pliage dans AUTRES"},
         ]
         for role_data in default_roles:
             existing_role = db.query(models.Role).filter_by(name=role_data["name"]).first()

@@ -46,8 +46,19 @@ from ..database import get_db
 from .. import models
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+PLIAGE_LEAD_ROLE = "WORKSHOP_PLIAGE_LEAD"
+PLIAGE_STATION_CODE = "AUTRES_PLIAGE"
 
-def authenticate_token(token: str, db: Session) -> dict:
+
+def is_pliage_station(station):
+    return station.code == PLIAGE_STATION_CODE and station.material == models.StationRange.AUTRES
+
+
+def valid_pliage_scope(user):
+    return (user.role == PLIAGE_LEAD_ROLE and not user.secondary_roles
+            and len(user.stations) == 1 and is_pliage_station(user.stations[0]))
+
+def authenticate_token(token: str, db: Session, *, allow_pliage: bool = False) -> dict:
     """Décode le JWT et vérifie que l'utilisateur existe encore et est actif."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -63,7 +74,18 @@ def authenticate_token(token: str, db: Session) -> dict:
         str(payload.get("cv", "")), _credential_version(user.pin_hash)
     ):
         raise HTTPException(status_code=401, detail="Session expirée après réinitialisation")
+    scoped_user = PLIAGE_LEAD_ROLE in user.role_names
+    scoped_token = payload.get("role") == PLIAGE_LEAD_ROLE or PLIAGE_LEAD_ROLE in (payload.get("roles") or [])
+    if scoped_user != scoped_token:
+        raise HTTPException(401, "Session expirée après modification du profil")
+    if scoped_user and (not allow_pliage or not valid_pliage_scope(user)):
+        raise HTTPException(403, "Accès réservé à AUTRES · Pliage")
     return payload
+
+
+def get_internal_activity_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    return authenticate_token(token, db, allow_pliage=True)
+
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
     return authenticate_token(token, db)
@@ -109,6 +131,8 @@ def roles_have_permission(db: Session, role_names: list[str], permission_code: s
     )
 
 def get_permissions_for_roles(db: Session, role_names: list[str]) -> list[str]:
+    if PLIAGE_LEAD_ROLE in role_names:
+        return []
     if any(role_name in ["ADMIN", "SUPER_ADMIN"] for role_name in role_names):
         return ["*"]
     roles = db.query(models.Role).filter(models.Role.name.in_(role_names)).all()

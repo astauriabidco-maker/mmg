@@ -31,6 +31,8 @@ def _load_secondary_roles(db: Session, primary_role: str, additional_roles: List
     role_names = []
     for role_name in additional_roles or []:
         normalized = (role_name or "").strip().upper()
+        if normalized == security.PLIAGE_LEAD_ROLE:
+            raise HTTPException(400, "Responsable Pliage est un profil principal exclusif.")
         if normalized and normalized != primary_role and normalized not in role_names:
             role_names.append(normalized)
     if not role_names:
@@ -41,6 +43,15 @@ def _load_secondary_roles(db: Session, primary_role: str, additional_roles: List
     if missing:
         raise HTTPException(400, f"Rôle(s) complémentaire(s) inconnu(s): {', '.join(missing)}")
     return roles
+
+def _validate_pliage_profile(user):
+    if user.role != security.PLIAGE_LEAD_ROLE:
+        return
+    if not security.valid_pliage_scope(user):
+        raise HTTPException(400, "Ce profil exige uniquement le poste Pliage dans AUTRES, sans rôle complémentaire.")
+    if user.access_mode != "EMAIL":
+        raise HTTPException(400, "Le profil Responsable Pliage utilise la connexion Bureau avec mot de passe.")
+
 
 def _temporary_secret(access_mode: str, role_name: str) -> str:
     if access_mode == "PIN" or role_name in PIN_ROLES:
@@ -221,6 +232,7 @@ def create_user(
         stations = db.query(models.Station).filter(models.Station.code.in_(user.station_codes)).all()
         new_user.stations = stations
 
+    _validate_pliage_profile(new_user)
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
@@ -270,7 +282,10 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, db: Session = Dep
             raise HTTPException(400, "Mode d'accès invalide. Utilisez PIN, EMAIL ou HYBRID.")
         db_user.access_mode = access_mode
     if user_update.role:
-        db_user.role = user_update.role.upper()
+        primary_role = user_update.role.upper()
+        if primary_role == security.PLIAGE_LEAD_ROLE and db_user.role != primary_role and not user_update.pin:
+            raise HTTPException(400, "Définissez un mot de passe Bureau pour passer à Responsable Pliage.")
+        db_user.role = primary_role
         db_user.secondary_roles = [role for role in db_user.secondary_roles if role.name != db_user.role]
     if user_update.weekly_hours is not None:
         if not 0 < user_update.weekly_hours <= 60:
@@ -281,7 +296,9 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, db: Session = Dep
     if user_update.additional_roles is not None:
         db_user.secondary_roles = _load_secondary_roles(db, db_user.role, user_update.additional_roles)
     if user_update.pin:
-        if db_user.role in PIN_ROLES or user_update.role in PIN_ROLES:
+        if db_user.role == security.PLIAGE_LEAD_ROLE:
+            _validate_user_secret(user_update.pin, db_user.role, "EMAIL")
+        elif db_user.role in PIN_ROLES or user_update.role in PIN_ROLES:
             if not user_update.pin.isdigit() or len(user_update.pin) != 4:
                 raise HTTPException(400, "Le code PIN Opérateur doit être composé de 4 chiffres")
         else:
@@ -293,7 +310,8 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, db: Session = Dep
     if user_update.station_codes is not None:
         stations = db.query(models.Station).filter(models.Station.code.in_(user_update.station_codes)).all()
         db_user.stations = stations
-    
+    _validate_pliage_profile(db_user)
+
     db.commit()
     db.refresh(db_user)
     return db_user
@@ -345,8 +363,12 @@ def set_operator_access(
     operator = db.query(models.User).filter_by(id=user_id).with_for_update().one_or_none()
     if operator is None:
         raise HTTPException(404, "Utilisateur introuvable.")
-    if operator.role != "OPERATOR" or not set(operator.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"}):
-        raise HTTPException(403, "Cette action est réservée aux comptes opérateur.")
+    operator_account = operator.role == "OPERATOR" and set(operator.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"})
+    pliage_account = operator.role == security.PLIAGE_LEAD_ROLE and not operator.secondary_roles
+    if not (operator_account or pliage_account):
+        raise HTTPException(403, "Cette action est réservée aux opérateurs et aux responsables Pliage.")
+    if pliage_account and payload.is_active and not security.valid_pliage_scope(operator):
+        raise HTTPException(400, "Rattachez d’abord ce compte au seul poste Pliage dans AUTRES.")
     if not payload.is_active and operator.is_active:
         if (
             db.query(models.WorkshopSession).filter_by(active_user_id=user_id).first()
@@ -457,6 +479,8 @@ def update_role_permissions(role_id: int, permission_ids: List[int], db: Session
         raise HTTPException(404, "Role not found")
         
     permissions = db.query(models.Permission).filter(models.Permission.id.in_(permission_ids)).all()
+    if db_role.name == security.PLIAGE_LEAD_ROLE:
+        raise HTTPException(400, "Le périmètre du profil Responsable Pliage est fixe.")
     db_role.permissions = permissions
     db.commit()
     return {"status": "success"}
@@ -467,6 +491,8 @@ def create_role(role: schemas.RoleCreate, db: Session = Depends(get_db), role_na
     if existing:
         raise HTTPException(400, "Ce rôle existe déjà")
         
+    if role.name.upper() == security.PLIAGE_LEAD_ROLE:
+        raise HTTPException(400, "Responsable Pliage est un profil intégré.")
     db_role = models.Role(name=role.name.upper(), description=role.description)
     db.add(db_role)
     db.commit()
@@ -483,6 +509,8 @@ def delete_role(role_id: int, db: Session = Depends(get_db), role_name: str = De
     if db_role.name == "ADMIN":
         raise HTTPException(400, "Impossible de supprimer le rôle Administrateur Système")
         
+    if db_role.name == security.PLIAGE_LEAD_ROLE:
+        raise HTTPException(400, "Responsable Pliage est un profil intégré.")
     db.delete(db_role)
     db.commit()
     return {"status": "deleted"}

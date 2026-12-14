@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from ..core.security import get_current_user
+from ..core.security import get_internal_activity_user
 from ..database import get_db
 from ..services import workshop_execution as execution, workshop_internal_activities as activity
 
@@ -40,7 +40,7 @@ class ActivityAction(VersionedAction):
     reason: Reason | None = None
 
 
-def current_actor(db: Session = Depends(get_db), identity: dict = Depends(get_current_user)):
+def current_actor(db: Session = Depends(get_db), identity: dict = Depends(get_internal_activity_user)):
     return execution.actor(db, identity)
 
 

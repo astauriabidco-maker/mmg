@@ -1,3 +1,6 @@
+export const PLIAGE_LEAD_ROLE = 'WORKSHOP_PLIAGE_LEAD';
+export const PLIAGE_HOME = '/atelier/pliage';
+
 const STOCK_HOME_ROLES = new Set(['MAGASINIER', 'CHEF_STOCK']);
 const ATELIER_HOME_ROLES = new Set(['OPERATOR', 'DEBIT_OPERATOR', 'QUALITY_CONTROLLER', 'WORKSHOP_LEAD']);
 const MANAGER_ROLES = new Set(['ADMIN', 'MANAGER', 'SUPER_ADMIN']);
@@ -80,6 +83,7 @@ export function shouldUseStockMobile() {
 
 export function getDefaultPathForUser(user) {
     const roles = getUserRoles(user);
+    if (roles.includes(PLIAGE_LEAD_ROLE)) return PLIAGE_HOME;
     if (roles.some(role => MANAGER_ROLES.has(role))) return '/manager';
     if (roles.includes('WORKSHOP_LEAD') && userHasPermission(user, 'PROD_VIEW')) return '/manager?view=workshop-dispatch';
     if (

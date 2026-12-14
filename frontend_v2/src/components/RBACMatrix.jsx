@@ -3,7 +3,9 @@ import { ShieldCheck, ShieldAlert, Check, Plus, Trash2, X, Users, Eye, Settings2
 import api from '../services/api';
 import UserPinDialog from './UserPinDialog';
 import { useAuth } from '../context/AuthContext';
-import { userHasAnyRole } from '../utils/roleNavigation';
+import { PLIAGE_LEAD_ROLE, userHasAnyRole } from '../utils/roleNavigation';
+
+const PLIAGE_STATION = 'AUTRES_PLIAGE';
 
 const ROLE_PRESETS = [
     {
@@ -65,6 +67,12 @@ const ROLE_PRESETS = [
 ];
 
 const ROLE_FALLBACKS = {
+    [PLIAGE_LEAD_ROLE]: {
+        label: 'Responsable Pliage',
+        scope: 'AUTRES · Pliage',
+        description: 'Crée et affecte les tâches de pliage, suit les temps et lève les blocages de ce poste.',
+        permissions: [],
+    },
     SUPER_ADMIN: { label: 'Super admin', scope: 'Système', description: 'Accès complet à toute la plateforme.', permissions: ['*'] },
     ADMIN: { label: 'Administrateur', scope: 'Système', description: 'Administration complète des modules, profils et données.', permissions: ['*'] },
     MANAGER: { label: 'Manager opérationnel', scope: 'Pilotage', description: 'Pilote ventes, atelier, stock et production.', permissions: [] },
@@ -121,6 +129,8 @@ export default function RBACMatrix() {
         send_invite: false,
     };
     const [newUserForm, setNewUserForm] = useState(emptyUserForm);
+    const pliageForm = newUserForm.role === PLIAGE_LEAD_ROLE;
+    const pliageStation = stations.find(station => station.code === PLIAGE_STATION && station.material === 'AUTRES');
     const [createdAccess, setCreatedAccess] = useState(null);
     const [applyingPreset, setApplyingPreset] = useState(null);
     const [selectedRoleName, setSelectedRoleName] = useState('MAGASINIER');
@@ -161,7 +171,7 @@ export default function RBACMatrix() {
             });
             setUsers(current => current.map(account => account.id === operator.id ? response.data : account));
         } catch (error) {
-            setOperatorAccessError(error.response?.data?.detail || 'Impossible de modifier l’accès de cet opérateur.');
+            setOperatorAccessError(error.response?.data?.detail || 'Impossible de modifier l’accès de ce compte.');
         } finally {
             setOperatorAccessSaving(null);
         }
@@ -207,7 +217,22 @@ export default function RBACMatrix() {
             additional_roles: [],
             access_mode: isAtelier ? 'PIN' : 'EMAIL',
             send_invite: !isAtelier,
-            station_codes: isAtelier ? newUserForm.station_codes : [],
+            station_codes: isAtelier && !pliageForm ? newUserForm.station_codes : [],
+        });
+    };
+
+    const selectPrimaryRole = (role) => {
+        if (role === PLIAGE_LEAD_ROLE) {
+            setNewUserForm({
+                ...newUserForm, role, accessType: 'BUREAU', additional_roles: [], station_codes: [PLIAGE_STATION],
+                access_mode: 'EMAIL', pin: '', send_invite: false,
+            });
+            return;
+        }
+        setNewUserForm({
+            ...newUserForm, role,
+            additional_roles: newUserForm.additional_roles.filter(name => name !== role),
+            station_codes: pliageForm ? [] : newUserForm.station_codes,
         });
     };
 
@@ -343,7 +368,8 @@ export default function RBACMatrix() {
     const selectedPermissionCodes = new Set(selectedPermissions.map(permission => permission.code));
     const userHasRole = (user, roleName) => user?.role === roleName || (user?.additional_roles || []).includes(roleName);
     const selectedUsers = users.filter(user => userHasRole(user, selectedRole?.name));
-    const assignableUsers = users.filter(user => selectedRole?.name && !userHasRole(user, selectedRole.name));
+    const assignableUsers = selectedRole?.name === PLIAGE_LEAD_ROLE ? [] :
+        users.filter(user => selectedRole?.name && user.role !== PLIAGE_LEAD_ROLE && !userHasRole(user, selectedRole.name));
     const selectedGroupedPermissions = selectedPermissions.reduce((acc, permission) => {
         if (!acc[permission.module]) acc[permission.module] = [];
         acc[permission.module].push(permission);
@@ -504,7 +530,7 @@ export default function RBACMatrix() {
                             <input value={newUserForm.last_name} onChange={e => setNewUserForm({...newUserForm, last_name: e.target.value})} className={inputClass} placeholder="Dupont" />
                         </Field>
                         <Field label="Profil métier">
-                            <select value={newUserForm.role} onChange={e => setNewUserForm({...newUserForm, role: e.target.value, additional_roles: (newUserForm.additional_roles || []).filter(roleName => roleName !== e.target.value)})} className={inputClass}>
+                            <select value={newUserForm.role} onChange={e => selectPrimaryRole(e.target.value)} className={inputClass}>
                                 {roles.map(role => {
                                     const preset = ROLE_PRESETS.find(item => item.name === role.name) || ROLE_FALLBACKS[role.name];
                                     return <option key={role.id} value={role.name}>{preset?.label || role.name}</option>;
@@ -512,7 +538,7 @@ export default function RBACMatrix() {
                             </select>
                         </Field>
                         <Field label="Mode d'accès">
-                            <select value={newUserForm.access_mode} onChange={e => setNewUserForm({...newUserForm, access_mode: e.target.value})} className={inputClass}>
+                            <select value={newUserForm.access_mode} disabled={pliageForm} onChange={e => setNewUserForm({...newUserForm, access_mode: e.target.value})} className={inputClass}>
                                 <option value="PIN">PIN atelier</option>
                                 <option value="EMAIL">Email / invitation</option>
                                 <option value="HYBRID">PIN + email</option>
@@ -530,7 +556,7 @@ export default function RBACMatrix() {
                         <Field label="Poste / équipe">
                             <input value={newUserForm.job_title} onChange={e => setNewUserForm({...newUserForm, job_title: e.target.value})} className={inputClass} placeholder="Magasinier, achats..." />
                         </Field>
-                        <div className="lg:col-span-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                        {!pliageForm && <div className="lg:col-span-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-3">
                                 <div>
                                     <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Rôles complémentaires</p>
@@ -539,7 +565,7 @@ export default function RBACMatrix() {
                                 <p className="text-xs font-bold text-slate-500">Le rôle principal garde l’écran d’accueil.</p>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-                                {roles.filter(role => role.name !== newUserForm.role).map(role => {
+                                {roles.filter(role => role.name !== newUserForm.role && role.name !== PLIAGE_LEAD_ROLE).map(role => {
                                     const preset = ROLE_PRESETS.find(item => item.name === role.name) || ROLE_FALLBACKS[role.name];
                                     const checked = (newUserForm.additional_roles || []).includes(role.name);
                                     return (
@@ -561,7 +587,7 @@ export default function RBACMatrix() {
                                     );
                                 })}
                             </div>
-                        </div>
+                        </div>}
                     </div>
 
                     <aside className="rounded-2xl border border-slate-200 bg-slate-50 p-5 space-y-4">
@@ -570,7 +596,10 @@ export default function RBACMatrix() {
                             <h3 className="font-black text-slate-900">Stations autorisées</h3>
                         </div>
                         <div className="grid grid-cols-1 gap-2 max-h-48 overflow-y-auto pr-1">
-                            {stations.map(station => (
+                            {pliageForm && <p className="text-sm font-bold text-slate-800">
+                                {pliageStation ? 'AUTRES · Pliage' : 'Créez le poste Pliage dans la gamme AUTRES pour activer ce profil.'}
+                            </p>}
+                            {!pliageForm && stations.map(station => (
                                 <label key={station.code} className={`rounded-xl border px-3 py-2 flex items-center gap-3 cursor-pointer ${newUserForm.station_codes.includes(station.code) ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}>
                                     <input
                                         type="checkbox"
@@ -580,7 +609,7 @@ export default function RBACMatrix() {
                                     <span className="text-sm font-black">{station.display_name}</span>
                                 </label>
                             ))}
-                            {stations.length === 0 && <p className="text-sm font-bold text-slate-400">Aucune station configurée.</p>}
+                            {!pliageForm && stations.length === 0 && <p className="text-sm font-bold text-slate-400">Aucune station configurée.</p>}
                         </div>
                         <label className="rounded-xl border border-slate-200 bg-white p-3 flex items-start gap-3 cursor-pointer">
                             <input
@@ -593,7 +622,7 @@ export default function RBACMatrix() {
                                 <span className="block text-xs font-semibold text-slate-500 mt-1">Best-effort : la création réussit même si SMTP n'est pas configuré.</span>
                             </span>
                         </label>
-                        <button onClick={submitNewUser} disabled={!newUserForm.username || !newUserForm.role} className="w-full py-4 rounded-xl bg-emerald-600 disabled:bg-slate-300 hover:bg-emerald-500 text-white font-black shadow-sm inline-flex justify-center items-center gap-2">
+                        <button onClick={submitNewUser} disabled={!newUserForm.username || !newUserForm.role || (pliageForm && !pliageStation)} className="w-full py-4 rounded-xl bg-emerald-600 disabled:bg-slate-300 hover:bg-emerald-500 text-white font-black shadow-sm inline-flex justify-center items-center gap-2">
                             <Plus className="w-4 h-4" /> Créer l'utilisateur
                         </button>
                     </aside>
@@ -702,8 +731,8 @@ export default function RBACMatrix() {
                                                     {existingUser.invitation_status || 'ACTIVE'}
                                                 </span>
                                                 {existingUser.is_active === false && <span className="whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">Compte désactivé</span>}
-                                                {canManagePermissions && existingUser.role === 'OPERATOR' &&
-                                                    (existingUser.additional_roles || []).every(role => role === 'DEBIT_OPERATOR') && (
+                                                {canManagePermissions && (existingUser.role === PLIAGE_LEAD_ROLE || (existingUser.role === 'OPERATOR' &&
+                                                    (existingUser.additional_roles || []).every(role => role === 'DEBIT_OPERATOR'))) && (
                                                     <button type="button" disabled={operatorAccessSaving !== null}
                                                         onClick={() => setOperatorAccess(existingUser)}
                                                         className="whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50">
@@ -790,7 +819,7 @@ export default function RBACMatrix() {
                                     </p>
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    {canManagePermissions && selectedPreset && !['ADMIN', 'SUPER_ADMIN'].includes(selectedRole.name) && (
+                                    {canManagePermissions && selectedPreset && !['ADMIN', 'SUPER_ADMIN', PLIAGE_LEAD_ROLE].includes(selectedRole.name) && (
                                         <button
                                             type="button"
                                             onClick={() => applyPreset(selectedPreset)}
@@ -801,7 +830,7 @@ export default function RBACMatrix() {
                                             Remettre à niveau
                                         </button>
                                     )}
-                                    {canManagePermissions && !['ADMIN', 'SUPER_ADMIN'].includes(selectedRole.name) && (
+                                    {canManagePermissions && !['ADMIN', 'SUPER_ADMIN', PLIAGE_LEAD_ROLE].includes(selectedRole.name) && (
                                         <button
                                             type="button"
                                             onClick={() => deleteRole(selectedRole.id)}
@@ -830,6 +859,10 @@ export default function RBACMatrix() {
                                         {isBuiltinFullAccess ? (
                                             <div className="p-5 bg-emerald-50 text-emerald-800 font-bold">
                                                 Ce profil dispose d’un accès complet automatiquement. La matrice ne limite pas ce rôle.
+                                            </div>
+                                        ) : selectedRole.name === PLIAGE_LEAD_ROLE ? (
+                                            <div className="p-5 font-semibold text-slate-700">
+                                                Créer, affecter et suivre les tâches du poste Pliage et lever leurs blocages.
                                             </div>
                                         ) : Object.keys(selectedGroupedPermissions).length > 0 ? (
                                             Object.entries(selectedGroupedPermissions).map(([moduleName, modulePermissions]) => (
@@ -983,7 +1016,7 @@ export default function RBACMatrix() {
                             {roles.map(role => (
                                 <th key={role.id} className="p-4 text-center font-black text-sm text-slate-700 min-w-[120px] relative group">
                                     {role.name}
-                                    {canManagePermissions && !['ADMIN', 'SUPER_ADMIN'].includes(role.name) && (
+                                    {canManagePermissions && !['ADMIN', 'SUPER_ADMIN', PLIAGE_LEAD_ROLE].includes(role.name) && (
                                         <button onClick={() => deleteRole(role.id)} className="absolute top-2 right-2 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">
                                             <Trash2 className="w-4 h-4" />
                                         </button>
@@ -1017,7 +1050,7 @@ export default function RBACMatrix() {
                                             return (
                                                 <td key={role.id} className="p-4 text-center border-r border-slate-100">
                                                     <button 
-                                                        disabled={isAdmin || !canManagePermissions}
+                                                        disabled={isAdmin || role.name === PLIAGE_LEAD_ROLE || !canManagePermissions}
                                                         onClick={() => togglePermission(role.id, perm.id, hasPerm)}
                                                         className={`w-8 h-8 rounded-lg flex items-center justify-center mx-auto transition-all ${
                                                             hasPerm 
