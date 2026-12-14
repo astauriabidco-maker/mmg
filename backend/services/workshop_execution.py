@@ -507,6 +507,44 @@ def list_orders(db, current_user, bureau=False):
     return orders
 
 
+def _operator_block_releases(db, tasks, user):
+    split = {}
+    for task in tasks:
+        status = value(task.status)
+        if status not in ("PAUSED", "IN_PROGRESS"):
+            continue
+        shared = has_quantity_shares(task)
+        # Ordinary operations clear the incident marker on start, including for non-anchor lot positions.
+        if shared or (status == "PAUSED" and task.issue_notes):
+            split[task.id] = shared
+    if not split:
+        return {}
+
+    events = db.query(m.WorkshopEvent).filter(
+        m.WorkshopEvent.task_id.in_(list(split)),
+        m.WorkshopEvent.action.in_(("block", "issue", "complete", "unblock", "start")),
+    ).order_by(m.WorkshopEvent.id).all()
+    scraps = {}
+    releases = {}
+    for event in events:
+        task_id = event.task_id
+        if event.action == "unblock":
+            reporter_id, quantity = scraps.pop(task_id, (None, 0))
+            releases[task_id] = {"id": event.id,
+                "rework_quantity": quantity if not split[task_id] or reporter_id == user.id else 0}
+        elif event.action in ("block", "issue"):
+            scraps.pop(task_id, None)
+            releases.pop(task_id, None)
+        elif event.action == "complete":
+            scrap = event.response.get("scrap_report")
+            if scrap:
+                scraps[task_id] = (event.user_id, scrap["quantity"])
+                releases.pop(task_id, None)
+        elif not split[task_id] or event.user_id == user.id:
+            releases.pop(task_id, None)
+    return releases
+
+
 def list_tasks(db, current_user, mine=True):
     user = actor(db, current_user)
     require(db, user, "PROD_VIEW")
@@ -519,6 +557,7 @@ def list_tasks(db, current_user, mine=True):
     if restricted:
         allowed_stations = station_codes(user)
         tasks = [task for task in tasks if own_task(user, task) and task.station in allowed_stations]
+    releases = _operator_block_releases(db, tasks, user) if restricted else {}
     snapshot = _load_execution_snapshot(db, list({task.order_id for task in tasks}))
     now = utcnow()
     result = []
@@ -528,7 +567,12 @@ def list_tasks(db, current_user, mine=True):
         serialized = serialize_task(db, task, now, snapshot)
         if restricted:
             shares = serialized.pop("quantity_shares")
-            serialized["my_quantity_share"] = next((row for row in shares if row["operator"] == user.username), None)
+            share = next((row for row in shares if row["operator"] == user.username), None)
+            serialized["my_quantity_share"] = share
+            release = releases.get(task.id)
+            remaining = share["remaining_quantity"] if share else serialized["remaining_quantity"]
+            if release and remaining > 0 and (not serialized["split_assignment"] or share):
+                serialized["block_release"] = {**release, "rework_quantity": min(remaining, release["rework_quantity"])}
         result.append({**serialized, "order_id": p.batch_id,
             "order_reference": workshop_reference(p.workshop_batch), "internal_order_reference": f"AT-{p.batch_id}", "position_id": p.id,
             "position_reference": position.pop("reference"), **position,

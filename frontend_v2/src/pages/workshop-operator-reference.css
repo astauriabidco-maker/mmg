@@ -97,6 +97,9 @@ html[data-mmg-theme] #root .operator-reference .operator-main-action{width:100%;
 .operator-reference .operator-main-action svg{width:36px;height:36px}
 .operator-reference .operator-block-state{background:var(--mmg-error-bg);color:var(--mmg-error-ink);border:1px solid var(--mmg-error-ink);border-radius:12px;padding:12px 16px;font-size:16px;margin-bottom:10px;overflow-wrap:anywhere}
 .operator-reference .operator-block-state p{margin:4px 0 0;white-space:pre-wrap}
+.operator-reference .operator-block-release.mmg-alert{margin:0 0 8px;padding:8px 12px;font-size:clamp(12px,1vw,17px)}
+.operator-reference .operator-block-release p{margin:4px 0 0}
+
 .operator-reference .operator-cycle-pause{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:none}
 html[data-mmg-theme] #root .operator-reference .operator-cycle-pause button{min-height:clamp(80px,8.5vh,125px);padding:14px;font-size:22px}
 html[data-mmg-theme] #root .operator-reference .operator-cycle-pause .operator-pause{background:var(--mmg-workshop-warning);border-color:var(--mmg-workshop-warning);color:var(--on-accent)}

@@ -521,7 +521,10 @@ def test_issue_requires_explicit_chief_unblock_without_starting_session(db):
     assert "Défaut fictif" in unblocked["issue_notes"]
     assert "Contrôle chef fictif" in unblocked["issue_notes"]
     assert workshop.unblock_task(db, first["id"], {"request_id": "unblock", "reason": "Contrôle chef fictif"}, ADMIN) == unblocked
+    assert workshop.list_tasks(db, ALICE)[0]["block_release"]["rework_quantity"] == 0
+    assert not db.query(models.WorkshopSession).filter_by(ended_at=None).count()
     action(db, first, "start", "resume")
+    assert "block_release" not in workshop.list_tasks(db, ALICE)[0]
     assert db.query(models.WorkshopSession).count() == 2
 
 
@@ -1876,3 +1879,45 @@ def test_quantity_share_reallocation_keeps_past_output_and_checks_upstream(db):
     ]
     assert revised["completed_quantity"] == 1
     reject(db, lambda: action(db, following, "start", "alice-has-no-pieces"))
+
+
+def test_operator_release_rework_is_personal_and_clears_after_manual_restart(db):
+    from backend.services.workshop_shares import assign_quantities
+
+    order = released(db, payload(positions=[{**payload()["positions"][0], "quantity": 6}]))
+    task = order["positions"][0]["operations"][0]
+    assign_quantities(db, task["id"], {
+        "request_id": "parts-for-unblock",
+        "expected_revision": db.get(models.WorkshopBatch, order["id"]).revision,
+        "shares": [{"operator": "alice", "quantity": 4}, {"operator": "bob", "quantity": 2}],
+    }, ADMIN)
+    db.commit()
+
+    def operator_task(identity):
+        return next(row for row in workshop.list_tasks(db, identity) if row["id"] == task["id"])
+
+    action(db, task, "start", "start-before-release-alice", who=ALICE)
+    action(db, task, "start", "start-before-release-bob", who=BOB)
+    action(db, task, "complete", "quality-block", who=ALICE, quantity=2, scrap_quantity=1, scrap_reason="Défaut fictif")
+    assert "block_release" not in operator_task(ALICE)
+    first = {"request_id": "first-release", "reason": "Autorisation fictive de refaire la pièce"}
+    workshop.unblock_task(db, task["id"], first, ADMIN)
+    db.commit()
+    assert db.query(models.WorkshopSession).filter_by(ended_at=None).count() == 0
+    mine = operator_task(ALICE)["block_release"]
+    assert mine["rework_quantity"] == 1
+    assert operator_task(BOB)["block_release"] == {**mine, "rework_quantity": 0}
+    assert operator_task(ALICE)["my_quantity_share"]["remaining_quantity"] == 2
+
+    action(db, task, "start", "resume-other-share", who=BOB)
+    assert "block_release" not in operator_task(BOB)
+    assert operator_task(ALICE)["block_release"] == mine
+    action(db, task, "start", "resume-own-share", who=ALICE)
+    assert "block_release" not in operator_task(ALICE)
+
+    action(db, task, "issue", "second-block-no-scrap", who=ALICE, reason="Matière manquante")
+    workshop.unblock_task(db, task["id"], {"request_id": "second-release", "reason": "Matière reçue"}, ADMIN)
+    db.commit()
+    later = operator_task(ALICE)["block_release"]
+    assert later["id"] != mine["id"] and later["rework_quantity"] == 0
+    assert operator_task(ALICE)["scrap_quantity"] == 1

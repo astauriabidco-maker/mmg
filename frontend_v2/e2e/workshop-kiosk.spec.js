@@ -1,9 +1,9 @@
 import {test,expect} from '@playwright/test';
 async function toggleOptions(page){if(await page.locator('.operator-options-dialog').getAttribute('open')===null)await page.getByRole('button',{name:'Options',exact:true}).click();else await page.getByRole('button',{name:'Fermer les options',exact:true}).click();}
 // PINs, identities and all workshop responses below are synthetic.
-async function mock(page) {
+async function mock(page, sockets=[]) {
  const calls=[];
- await page.routeWebSocket(/\/ws\//,()=>{});
+ await page.routeWebSocket(/\/ws\//,socket=>sockets.push(socket));
  await page.route('**/api/**',async route=>{
   const request=route.request(),path=new URL(request.url()).pathname;calls.push({path,method:request.method(),body:request.postData()});
   if(path==='/api/workshop-kiosk/operators') return route.fulfill({contentType:'application/json',body:JSON.stringify([{id:1,display_name:'Opérateur A'},{id:2,display_name:'Opérateur B'}])});
@@ -319,4 +319,54 @@ test('borne : retour à la part active avec son temps personnel', async ({page},
     await expect(position.getByRole('button',{name:'Déclarer une quantité terminée',exact:true})).toBeEnabled();
     await expect(position.getByLabel('Temps actif',{exact:true})).toHaveText(/00:00:5[7-9]|00:01:0[0-4]/);
     expect(mutations(calls)).toEqual([]);
+});
+
+
+for (const viewport of [{width:2560,height:1440},{width:1024,height:768}]) test('borne : blocage levé et reprise manuelle de la part à ' + viewport.width, async ({page},info) => {
+    const sockets=[];
+    const calls=await mock(page,sockets);
+    const commands=[];
+    let status='ISSUE';
+    const reference='P3';
+    await page.route(/\/v2\/workshop\/tasks(?:\?.*)?$/, route=>route.fulfill({json:[{
+        id:101,order_id:13,order_reference:'AT-FICTIF',position_id:20,position_reference:reference,
+        station:'PVC_DEBIT',station_name:'Débit PVC',material:'PVC',status,split_assignment:true,
+        quantity:10,completed_quantity:9,scrap_quantity:1,available_quantity:1,
+        active_operator:status==='IN_PROGRESS'?'operator-a':null,
+        active_operators:status==='IN_PROGRESS'?[{username:'operator-a',responsible:false}]:[],
+        issue_notes:'Un défaut fictif entraîne un rebut.',
+        my_quantity_share:{operator:'operator-a',quantity:6,completed_quantity:5,remaining_quantity:1,scrap_quantity:1,active_seconds:24,running:status==='IN_PROGRESS'},
+        ...(status==='PAUSED'?{block_release:{id:64,rework_quantity:1}}:{}),
+    }]}));
+    await page.route(/\/v2\/workshop\/tasks\/101\/start$/, route=>{
+        commands.push(route.request().postDataJSON());
+        status='IN_PROGRESS';
+        return route.fulfill({json:{}});
+    });
+    await page.setViewportSize(viewport);
+    await page.goto('/atelier');
+    await enter(page);
+    const detail=page.getByRole('region',{name:'Opération sélectionnée'});
+    const next=detail.getByRole('region',{name:'Prochaine action'});
+    await expect(next.getByRole('button',{name:'En attente du contrôle du chef',exact:true})).toBeDisabled();
+    await expect(next.getByText('Blocage levé',{exact:true})).toHaveCount(0);
+
+    status='PAUSED';
+    await expect.poll(()=>sockets.length).toBeGreaterThan(0);
+    sockets.at(-1).send('refresh');
+    const resume=next.getByRole('button',{name:'Reprendre ma part',exact:true});
+    await expect(next.getByRole('status')).toHaveText('Blocage levé · 1 pièce à refaire');
+    await expect(resume).toBeEnabled();
+    await expect(detail.getByLabel('Temps actif',{exact:true})).toHaveText('00:00:24');
+    expect(commands).toEqual([]);
+    expect(mutations(calls)).toEqual([]);
+    const panel=detail.getByRole('region',{name:'Production et actions'});
+    expect(await panel.evaluate(el=>Math.max(el.scrollHeight-el.clientHeight,el.getBoundingClientRect().bottom-innerHeight))).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(1);
+    await page.screenshot({path:info.outputPath('blocage-leve-borne.png')});
+
+    await resume.click();
+    await expect(next.getByRole('button',{name:'Déclarer une quantité terminée',exact:true})).toBeEnabled();
+    await expect(next.getByText('Blocage levé',{exact:true})).toHaveCount(0);
+    expect(commands).toHaveLength(1);
 });
