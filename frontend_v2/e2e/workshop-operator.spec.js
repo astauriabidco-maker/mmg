@@ -85,6 +85,9 @@ async function mockWorkshop(page, tasks, options = {}) {
                     task.issue_notes = `${body.scrap_quantity} rebut(s) : ${body.scrap_reason}`;
                 }
                 task.status = body.scrap_quantity ? 'ISSUE' : task.completed_quantity === task.quantity ? 'DONE' : 'PAUSED';
+                task.production_report = { quantity: body.quantity, scrap_quantity: body.scrap_quantity || 0 };
+                task.remaining_quantity = Math.max(0, task.quantity - task.completed_quantity);
+                if (task.next_operation) task.next_operation.available_quantity += body.quantity;
                 task.active_seconds = 125;
             }
             if (['pause', 'issue', 'complete', 'machine-start'].includes(action[2]) && task.active_operators) {
@@ -428,7 +431,7 @@ for (const [device, viewport] of [
         await selected(page).getByRole('button', { name: 'Déclarer une quantité terminée' }).click();
         await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
         await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
-        await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+        await expect(selected(page).getByRole('region',{name:'Prochaine action'}).getByRole('status')).toContainText('Déclaration enregistrée · 2 pièces bonnes · 3 pièces à faire');
         await expect(selected(page).locator('.operator-good strong')).toHaveText('2');
         await expect(selected(page).getByRole('button', { name: 'Reprendre', exact: true })).toBeEnabled();
         const screenshot = testInfo.outputPath(`workshop-operator-success-${device}.png`);
@@ -503,8 +506,9 @@ test('réponse perdue après enregistrement : même requête, pièces comptées 
     await selected(page).getByLabel('Quantité terminée maintenant', { exact: false }).fill('2');
     await selected(page).getByRole('button', { name: 'Confirmer', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('Réponse perdue');
+    await expect(page.getByText('Déclaration enregistrée',{exact:true})).toHaveCount(0);
     await page.getByRole('button', { name: 'Réessayer la même action' }).click();
-    await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+    await expect(selected(page).getByRole('region',{name:'Prochaine action'}).getByRole('status')).toContainText('Déclaration enregistrée · 2 pièces bonnes');
     expect(state.commands).toHaveLength(2);
     expect(state.commands[1]).toEqual(state.commands[0]);
     expect(state.tasks[0].completed_quantity).toBe(2);
@@ -688,7 +692,7 @@ async function lotFlow(page, options={}) {
   const action=tail.split('/')[1];const lot=state.tasks.find(t=>t.active_lot)?.active_lot;
   const members=state.tasks.filter(t=>lot.task_ids.includes(t.id));
   for(const task of members){
-   if(action==='report'){const row=body.rows.find(r=>r.task_id===task.id);task.completed_quantity+=row.quantity;task.available_quantity-=row.quantity;task.status=task.completed_quantity===task.quantity?'DONE':'PAUSED';}
+   if(action==='report'){const row=body.rows.find(r=>r.task_id===task.id);task.completed_quantity+=row.quantity;task.available_quantity-=row.quantity;task.status=row.scrap_quantity?'ISSUE':task.completed_quantity===task.quantity?'DONE':'PAUSED';}
    if(action==='pause')task.status='PAUSED';
    if(action==='issue'){task.status=task.id===body.task_id?'ISSUE':'PAUSED';if(task.id===body.task_id)task.issue_notes=body.reason;}
    task.active_lot=null;task.active_operator=null;
@@ -713,8 +717,12 @@ test('lot : un démarrage pour quatre positions et déclaration partielle distin
  expect(calls).toHaveLength(1);await openTasks(page);await page.getByRole('button',{name:'Lots du chantier',exact:true}).click();
  await panel.getByRole('button',{name:'Déclarer les quantités par position',exact:true}).click();
  await panel.getByLabel('Pièces bonnes LOT-P1',{exact:true}).fill('1');await panel.getByLabel('Pièces bonnes LOT-P2',{exact:true}).fill('2');
+ await panel.getByLabel('Rebuts LOT-P1',{exact:true}).fill('1');await panel.getByLabel('Motif du rebut LOT-P1',{exact:true}).fill('Recette : défaut fictif');
  await panel.getByRole('button',{name:'Confirmer le résultat du lot',exact:true}).click();
- await expect(panel.getByRole('status')).toContainText('Action du lot enregistrée');
+ await expect(panel.getByRole('status')).toContainText('Déclaration du lot enregistrée');
+ await expect(panel.getByRole('row').filter({has:page.getByRole('rowheader',{name:'LOT-P1',exact:true})})).toContainText('1 pièce bonne · 1 rebut');
+ await expect(panel.getByRole('row').filter({has:page.getByRole('rowheader',{name:'LOT-P2',exact:true})})).toContainText('2 pièces bonnes');
+ await expect(panel.getByRole('row').filter({has:page.getByRole('rowheader',{name:'LOT-P3',exact:true})})).toContainText('Aucune pièce déclarée');
  expect(state.tasks.map(t=>t.completed_quantity)).toEqual([1,2,0,0]);expect(state.tasks.map(t=>t.assigned_to)).toEqual(Array(4).fill('operator-a'));
  expect(calls).toHaveLength(2);expect(state.commands).toEqual([]);
  await page.screenshot({path:info.outputPath('station-lot-partial-synthetic.png'),fullPage:true});
@@ -726,7 +734,8 @@ test('lot : réponse de déclaration perdue, rechargement et même requête sans
  await panel.getByRole('button',{name:'Confirmer le résultat du lot',exact:true}).click();await expect(panel.getByRole('status').filter({hasText:'Résultat non confirmé'})).toBeVisible();
  expect(state.tasks[0].completed_quantity).toBe(1);const original=calls[1];
  await page.reload();await openTasks(page);await page.getByRole('button',{name:'Lots du chantier',exact:true}).click();const restored=page.getByRole('region',{name:'Lot de chantier au poste',exact:true});
- await restored.getByRole('button',{name:'Vérifier et réessayer la même action du lot',exact:true}).click();await expect(restored.getByRole('status')).toContainText('Action du lot enregistrée');
+ await restored.getByRole('button',{name:'Vérifier et réessayer la même action du lot',exact:true}).click();await expect(restored.getByRole('status')).toContainText('Déclaration du lot enregistrée');
+ await expect(restored.getByRole('row').filter({has:page.getByRole('rowheader',{name:'LOT-P1',exact:true})})).toContainText('1 pièce bonne');
  expect(calls[2]).toEqual(original);expect(state.tasks[0].completed_quantity).toBe(1);expect(state.commands).toEqual([]);
 });
 
@@ -771,7 +780,7 @@ for(const size of [{width:1920,height:1080},{width:2560,height:1440}])test(`lot 
 
 
 test('raccourci rebut : formulaire existant, zéro bonne pièce, aucune écriture avant confirmation',async({page})=>{
- await session(page);const state=await mockWorkshop(page,[makeTask({status:'IN_PROGRESS',active_operator:'operator-a'})]);await page.goto('/workshop/tasks');await page.getByRole('button',{name:'Déclarer un rebut',exact:true}).click();await expect(page.getByLabel('Quantité terminée maintenant',{exact:true})).toHaveValue('0');await page.getByLabel('Rebuts de cette déclaration',{exact:true}).fill('1');await page.getByLabel('Motif du rebut',{exact:true}).fill('Défaut entièrement fictif');expect(state.commands).toEqual([]);await page.getByRole('button',{name:'Confirmer',exact:true}).click();await expect(page.getByRole('button',{name:'En attente du contrôle du chef',exact:true})).toBeDisabled();expect(state.commands).toHaveLength(1);expect(state.commands[0].body).toMatchObject({quantity:0,scrap_quantity:1,scrap_reason:'Défaut entièrement fictif'});expect(state.tasks[0].completed_quantity).toBe(0);
+ await session(page);const state=await mockWorkshop(page,[makeTask({status:'IN_PROGRESS',active_operator:'operator-a'})]);await page.goto('/workshop/tasks');await page.getByRole('button',{name:'Déclarer un rebut',exact:true}).click();await expect(page.getByLabel('Quantité terminée maintenant',{exact:true})).toHaveValue('0');await page.getByLabel('Rebuts de cette déclaration',{exact:true}).fill('1');await page.getByLabel('Motif du rebut',{exact:true}).fill('Défaut entièrement fictif');expect(state.commands).toEqual([]);await page.getByRole('button',{name:'Confirmer',exact:true}).click();await expect(page.getByRole('button',{name:'En attente du contrôle du chef',exact:true})).toBeDisabled();await expect(selected(page).getByRole('region',{name:'Prochaine action'}).getByRole('status')).toContainText('Déclaration enregistrée · 1 rebut · 5 pièces à faire · Contrôle du chef requis');expect(state.commands).toHaveLength(1);expect(state.commands[0].body).toMatchObject({quantity:0,scrap_quantity:1,scrap_reason:'Défaut entièrement fictif'});expect(state.tasks[0].completed_quantity).toBe(0);
 });
 test('recherche référence et préparation accessoire restent accessibles sans mutation',async({page})=>{
  await session(page);const state=await mockWorkshop(page,[makeTask({bureau_spec:{opening:'À droite',accessory_preparation:'Préparation accessoire fictive',instructions:'Consigne fictive'}}),makeTask({id:102,position_reference:'AUTRE-POSITION'})]);await page.goto('/workshop/tasks');await page.getByLabel('Rechercher une référence',{exact:true}).fill('AUTRE-POSITION');await page.getByRole('button',{name:'Rechercher',exact:true}).click();await expect(page.locator('.operator-task-choice:visible')).toHaveCount(1);await page.locator('.operator-drawer-search input').fill('');await expect(page.locator('.operator-task-choice:visible')).toHaveCount(2);await page.getByRole('button',{name:'Fermer les fiches',exact:true}).click();await choose(page,'POS-TEST-A');await page.getByRole('button',{name:'Détails',exact:true}).click();await expect(page.getByRole('dialog',{name:'Consignes et suivi'})).toContainText('Préparation accessoire fictive');expect(state.commands).toEqual([]);

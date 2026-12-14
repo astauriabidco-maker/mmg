@@ -3,7 +3,7 @@ import api from '../services/api';
 import Button from './ui/Button';
 import Alert from './ui/Alert';
 import {userHasPermission} from '../utils/roleNavigation';
-import {canStartInLot,lotPositions} from '../utils/workshopRelay';
+import {canStartInLot,lotPositions,recordedPieces} from '../utils/workshopRelay';
 import './workshop-lots.css';
 
 const reasons=['Pièce manquante','Matière manquante','Panne machine','Défaut qualité','Consigne technique à préciser','Sécurité au poste','Autre blocage'];
@@ -23,6 +23,7 @@ export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSave
  const [uncertain,setUncertain]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key)||'null');}catch{return null;}});
  const [loadedDraft,setLoadedDraft]=useState('');
  const [picked,setPicked]=useState([]),[mode,setMode]=useState(null),[reason,setReason]=useState(''),[blockedTask,setBlockedTask]=useState(''),[rows,setRows]=useState({}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+ const [receipt,setReceipt]=useState(null);
  const inFlight=useRef(false),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const running=tasks.find(t=>t.active_lot?.operator===user.username);
@@ -46,12 +47,17 @@ export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSave
  const can=code=>userHasPermission(user,code);
  const transact=async command=>{
   if(inFlight.current||!navigator.onLine)return;
-  inFlight.current=true;setBusy(true);setError('');setNotice('');
+  inFlight.current=true;setBusy(true);setError('');setNotice('');setReceipt(null);
   try{sessionStorage.setItem(key,JSON.stringify(command));}catch{inFlight.current=false;setBusy(false);setError('Impossible de conserver la confirmation. Gardez cet écran ouvert et contactez le responsable.');return;}setUncertain(command);
   try{
    await api.post(command.url,command.body);
    sessionStorage.removeItem(key);
-   if(mounted.current){setUncertain(null);setMode(null);setRows({});setNotice('Action du lot enregistrée.');await onSaved();}
+   if(mounted.current){
+    setUncertain(null);setMode(null);setRows({});
+    if(command.body.rows)setReceipt(new Map(command.body.rows.map(row=>[row.task_id,recordedPieces(row)])));
+    else setNotice('Action du lot enregistrée.');
+    await onSaved();
+   }
   }catch(e){
    if(mounted.current){
     if(e.response?.status>=400&&e.response.status<500&&![408,429].includes(e.response.status)){sessionStorage.removeItem(key);setUncertain(null);}
@@ -66,16 +72,18 @@ export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSave
  const valid=reportRows.some(r=>r.quantity+r.scrap_quantity>0)&&reportRows.every(r=>Number.isInteger(r.quantity)&&r.quantity>=0&&Number.isInteger(r.scrap_quantity)&&r.scrap_quantity>=0&&r.quantity+r.scrap_quantity<=Number(members.find(t=>t.id===r.task_id).available_quantity)&&(!r.scrap_quantity||r.scrap_reason.trim()));
  if(!context||(group.length<2&&!lot&&!uncertain))return null;
  const locked=disabled||busy||Boolean(uncertain)||!navigator.onLine;
+ const showReceipt=members.some(task=>receipt?.has(task.id));
  return <section className="workshop-operator-lot" data-active-lot={lot ? "true" : undefined} aria-label="Lot de chantier au poste">
   <header><div><h2>{context.order_reference} · {context.station_name||context.station}</h2><p>{members.length} position(s) au même poste · un démarrage pour le lot</p></div>
    {lot&&<strong role="status">Lot en cours · {user.display_name||user.username}</strong>}
   </header>
   {lot&&<p><strong>Temps du lot : {displayTime(Math.max(0,Number(lot.elapsed_seconds||0)+Math.floor((Date.now()-(fetchedAt||Date.now()))/1000)))}</strong> · temps commun aux positions, sans double comptage.</p>}
   {!lot&&history.length>0&&<p>Temps enregistré des lots : <strong>{displayTime(history.reduce((total,entry)=>total+Number(entry.seconds||0),0))}</strong> · temps commun aux positions.</p>}
-  {!lot&&<p>Choisissez les positions prêtes. Les positions bloquées ou en attente du poste amont ne démarreront pas.</p>}
+  {showReceipt ? <Alert tone="success" title="Déclaration du lot enregistrée." /> :
+   !lot&&<p>Choisissez les positions prêtes. Les positions bloquées ou en attente du poste amont ne démarreront pas.</p>}
   <div className="workshop-lot-table"><table><caption className="sr-only">Avancement par position du lot</caption><thead><tr>{!lot&&<th>Choix</th>}<th>Position</th><th>Faites</th><th>Restantes</th><th>Disponible</th><th>État</th><th>Fiche</th></tr></thead><tbody>
    {members.map(t=><tr key={t.id}>{!lot&&<td data-label="Choix"><label className="workshop-lot-pick"><input type="checkbox" aria-label={'Inclure la position '+t.position_reference} checked={selectedIds.includes(t.id)} disabled={locked||!canStartInLot(t)} onChange={e=>setPicked(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/></label></td>}
-    <th scope="row" data-label="Position">{t.position_reference}</th><td data-label="Faites">{t.completed_quantity}</td><td data-label="Restantes">{Math.max(0,t.quantity-t.completed_quantity)}</td><td data-label="Disponible">{t.available_quantity}</td><td data-label="État">{lotPositionStatus(t)}</td><td data-label="Fiche"><Button type="button" variant="secondary" disabled={busy} onClick={()=>onSelect(t.id)}>Consulter {t.position_reference}</Button></td></tr>)}
+    <th scope="row" data-label="Position">{t.position_reference}</th><td data-label="Faites">{t.completed_quantity}</td><td data-label="Restantes">{Math.max(0,t.quantity-t.completed_quantity)}</td><td data-label="Disponible">{t.available_quantity}</td><td data-label="État">{lotPositionStatus(t)}{receipt?.has(t.id)&&<small className="block">{receipt.get(t.id)}</small>}</td><td data-label="Fiche"><Button type="button" variant="secondary" disabled={busy} onClick={()=>onSelect(t.id)}>Consulter {t.position_reference}</Button></td></tr>)}
   </tbody></table></div>
   {!lot&&<Button type="button" disabled={locked||!selectedIds.length||!can('planning:start')||tasks.some(t=>t.active_operator===user.username||t.active_operators?.some(person=>person.username===user.username))} onClick={()=>send('start',{task_ids:selectedIds})}>Démarrer le lot ({selectedIds.length} position{selectedIds.length===1?'':'s'})</Button>}
   {lot&&!mode&&<div className="workshop-lot-controls">

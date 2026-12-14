@@ -14,7 +14,7 @@ import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
 import { isBlocked, isClosed, isRunning, operationCanStart, operationSignals, sortByAttention, workshopDay, urgencyClass } from '../utils/workshopSignals';
 import { workshopCodeLabel } from '../utils/workshopCoordination';
 import { productionSummary } from '../utils/workshopOverview';
-import { canStartInLot, lotPositions, relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
+import { canStartInLot, lotPositions, pieceCount, productionReceipt, relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import { userHasPermission } from '../utils/roleNavigation';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
@@ -39,7 +39,6 @@ const actionPermissions = { start: 'planning:start', pause: 'planning:pause', co
 const pauseReasons = ['Pause prévue', 'Changement d’outil', 'Réglage du poste', 'Consigne du chef', 'Autre pause'];
 const blockingReasons = ['Pièce manquante', 'Matière manquante', 'Panne machine', 'Défaut qualité', 'Consigne technique à préciser', 'Sécurité au poste', 'Autre blocage'];
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3';
-const pieceCount = quantity => quantity + (quantity > 1 ? ' pièces' : ' pièce');
 
 
 function errorText(error) {
@@ -89,7 +88,7 @@ function WorkshopProductionTasksPage() {
     const [lotBusy, setLotBusy] = useState(false);
     const [pending, setPending] = useState(false);
     const [failure, setFailure] = useState(null);
-    const [notice, setNotice] = useState('');
+    const [notice, setNotice] = useState(null);
     const [bureauChanged, setBureauChanged] = useState(false);
     const bureauSnapshot = useRef(null);
     const [online, setOnline] = useState(() => navigator.onLine);
@@ -235,7 +234,7 @@ function WorkshopProductionTasksPage() {
         setDialog(null);
         setReason('');
         setQuantity('');
-        setNotice('');
+        setNotice(null);
         setFailure(null);
     };
 
@@ -246,16 +245,18 @@ function WorkshopProductionTasksPage() {
         attempt.current = command;
         setPending(true);
         setFailure(null);
-        setNotice('');
+        setNotice(null);
         try {
-            await api.post(`/v2/workshop/tasks/${encodeURIComponent(command.taskId)}/${command.action}`, command.body);
+            const { data } = await api.post(`/v2/workshop/tasks/${encodeURIComponent(command.taskId)}/${command.action}`, command.body);
             if (lifecycle.current !== startedIn) return;
             attempt.current = null;
             setDialog(null);
             setReason('');
             setQuantity(''); setScrapQuantity('0'); setScrapReason('');
             setMachineName('');
-            setNotice('Action enregistrée.');
+            setNotice(command.action === 'complete'
+                ? { receipt: productionReceipt(data, command.body, user.username) }
+                : { message: 'Action enregistrée.' });
             await queryClient.invalidateQueries({ queryKey: ['workshop'] });
         } catch (error) {
             if (lifecycle.current !== startedIn) return;
@@ -347,11 +348,11 @@ function WorkshopProductionTasksPage() {
             </header>
 <div className="operator-global-warnings">            {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
             {failure && !dialog && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}
-            {notice && <Alert tone="success" description={notice} />}
+            {notice?.message && <Alert tone="success" description={notice.message} />}
             {tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
                 <h2 className="font-bold">Cycles machine en cours</h2>
                 <p className="text-sm mb-2">Ces cycles continuent pendant votre travail sur une autre commande.</p>
-                <div className="flex flex-wrap gap-2">{tasks.filter(task => task.machine_running).map(task => <Button variant="secondary" busy={pending} key={task.id} className={`${buttonStyle} bg-white text-indigo-900`} disabled={disabled} onClick={() => { setSelectedId(task.id); setDialog(null); setStation(''); setTeam(''); setNotice(''); setFailure(null); }}>{task.machine_name} · {task.order_reference} / {task.position_reference}</Button>)}</div>
+                <div className="flex flex-wrap gap-2">{tasks.filter(task => task.machine_running).map(task => <Button variant="secondary" busy={pending} key={task.id} className={`${buttonStyle} bg-white text-indigo-900`} disabled={disabled} onClick={() => { setSelectedId(task.id); setDialog(null); setStation(''); setTeam(''); setNotice(null); setFailure(null); }}>{task.machine_name} · {task.order_reference} / {task.position_reference}</Button>)}</div>
             </section>}
 
 </div>                <dialog ref={taskDrawer} className="operator-task-dialog" aria-label="Mes fiches" onCancel={event => { if (lotBusy) event.preventDefault(); }}><Button variant="secondary" disabled={lotBusy} className="operator-close-tasks" onClick={() => taskDrawer.current?.close()}>Fermer les fiches</Button><label className="operator-drawer-search">Référence / position<Input value={referenceSearch} onChange={event=>setReferenceSearch(event.target.value)} placeholder="Rechercher ou effacer la référence"/></label><div className="operator-drawer-tabs"><Button aria-pressed={drawerView==='tasks'} disabled={lotBusy} onClick={()=>setDrawerView('tasks')}>Fiches individuelles</Button><Button aria-pressed={drawerView==='lots'} onClick={()=>setDrawerView('lots')}>Lots du chantier</Button></div><div hidden={drawerView!=='lots'}>            <WorkshopOperatorLot tasks={tasks} selected={selected} user={user} onSelect={id => { selectOperation(id); if (!lotBusy) taskDrawer.current?.close(); }} onSaved={() => queryClient.invalidateQueries({ queryKey: ['workshop'] })} onLockChange={onLotLockChange} fetchedAt={tasksQuery.data?.fetchedAt} disabled={pending || tasksQuery.isError || !online} />
@@ -423,8 +424,9 @@ function WorkshopProductionTasksPage() {
 {bureauChanged && !dialog && <Alert tone="warning" announcement="assertive"><p>Consignes modifiées : vérifiez la priorité et la date avant de poursuivre.</p><Button onClick={()=>setBureauChanged(false)}>Consignes relues</Button></Alert>}
 <section aria-label="Prochaine action" className="operator-primary-zone">
 {blocked && <div className="operator-block-state" role="alert"><strong>Opération bloquée · contrôle du chef requis</strong><p>{selected.issue_notes || 'Le chef d’atelier doit lever ce blocage avant reprise.'}</p></div>}
-{selected.machine_running && <p className="operator-machine-notice">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Aucune pièce validée automatiquement.</p>}{!blocked && <p className="operator-action-help">{terminal ? (myShare ? 'Votre part est terminée.' : 'Cette opération est terminée.') : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Cycle autonome : terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Votre temps de participation est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le plan et les consignes.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : selected.active_lot ? 'Position dans un lot · suivi dans Mes fiches.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>}
+{selected.machine_running && <p className="operator-machine-notice">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Aucune pièce validée automatiquement.</p>}{!blocked && !notice?.receipt && <p className="operator-action-help">{terminal ? (myShare ? 'Votre part est terminée.' : 'Cette opération est terminée.') : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Cycle autonome : terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Votre temps de participation est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le plan et les consignes.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : selected.active_lot ? 'Position dans un lot · suivi dans Mes fiches.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>}
 {myShare && <p className="operator-action-help"><strong>Votre part · {pieceCount(myShare.quantity)}</strong> · Position entière {selected.completed_quantity || 0} / {selected.quantity} bonnes</p>}
+{notice?.receipt && <p role="status" className="operator-action-help"><strong>Déclaration enregistrée</strong> · {notice.receipt}</p>}
 {blocked ? <Button disabled className="operator-main-action operator-blocked-action"><Ban aria-hidden="true"/>En attente du contrôle du chef</Button> : primary ? <Button busy={pending} className="operator-main-action" disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}><Play aria-hidden="true"/>{primary.label}</Button> : <Button className="operator-main-action" disabled={disabled || !selected.active_lot} onClick={()=>{setDrawerView('lots');taskDrawer.current?.showModal();}}>{selected.active_lot ? 'Ouvrir le lot en cours' : terminal ? (myShare ? 'Part terminée' : 'Opération terminée') : ownOtherActive ? startLabel : ownParticipation ? 'Participation en cours' : 'En attente de disponibilité'}</Button>}
 </section><div className="operator-cycle-pause">
 {selected.autonomous_allowed && !selected.split_assignment ? <Button className="operator-machine-action" disabled={disabled || !ownActive || activePeople > 1 || !can('planning:start')} onClick={() => { setDialog('machine-start'); setMachineName(''); }}><Cog aria-hidden="true"/>Lancer un cycle autonome</Button> : <Button disabled>Cycle autonome non prévu</Button>}

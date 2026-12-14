@@ -148,9 +148,9 @@ for(const size of [{width:1920,height:1080},{width:2560,height:1440},{width:768,
  if(size.width>=1920){await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:'[]'}));await toggleOptions(page);await page.getByRole('button',{name:'Actualiser',exact:true}).click();await toggleOptions(page);await expect(page.locator('.operator-goal-summary').getByText('Aucun objectif défini au bureau pour cette période.',{exact:true})).toBeVisible();const layout=await page.locator('.operator-reference-workspace').boundingBox(),support=await page.locator('.operator-production-pane').boundingBox();for(const selector of ['.operator-production-pane','[aria-label="Fiche technique de la position"]']){const column=await page.locator(selector).boundingBox();expect(Math.abs(column.y+column.height-support.y-support.height)).toBeLessThanOrEqual(1);}expect(Math.abs(layout.y+layout.height-support.y-support.height)).toBeLessThanOrEqual(1);expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(1);if(mode==='running'){for(const name of ['Lancer un cycle autonome','Pause avec motif']){const b=await page.getByRole('button',{name,exact:true}).boundingBox();expect(b.y+b.height).toBeLessThanOrEqual(size.height-16);}}await page.screenshot({path:info.outputPath(`kiosk-bottom-${size.width}-${mode}-empty-synthetic.png`),fullPage:true});}
 });
 
-test('borne : une part démarre pendant le travail du collègue et contrôle son quota', async ({page},info) => {
+for (const viewport of [{width:2560,height:1440},{width:1024,height:768}]) test('borne : une part démarre pendant le travail du collègue et contrôle son quota à ' + viewport.width, async ({page},info) => {
     await mock(page);
-    await page.setViewportSize({width:2560,height:1440});
+    await page.setViewportSize(viewport);
     let ownRunning=false, ownGood=0;
     const mutations=[];
     await page.route(/\/v2\/workshop\/tasks(?:\?.*)?$/, route => route.fulfill({json:[{
@@ -166,7 +166,12 @@ test('borne : une part démarre pendant le travail du collègue et contrôle son
         const body = route.request().postDataJSON(); mutations.push({action, body});
         if (action === 'start') ownRunning = true;
         else { ownGood = body.quantity; ownRunning = false; }
-        await route.fulfill({json:{}});
+        await route.fulfill({json:action === 'complete' ? {
+            split_assignment:true, status:'IN_PROGRESS', quantity:10, remaining_quantity:4,
+            production_report:{quantity:body.quantity,scrap_quantity:0},
+            quantity_shares:[{operator:'operator-a',remaining_quantity:0},{operator:'operator-b',remaining_quantity:4}],
+            next_operation:{id:201,station_name:'Usinage ALU',available_quantity:6},
+        } : {}});
     });
 
     await page.goto('/atelier');
@@ -187,7 +192,11 @@ test('borne : une part démarre pendant le travail du collègue et contrôle son
     await expect(confirm).toBeDisabled();
     await dialog.getByLabel('Quantité terminée maintenant',{exact:true}).fill('6');
     await confirm.click();
-    await expect(detail.getByText('Votre part est terminée.',{exact:true})).toBeVisible();
+    await expect(nextAction.getByRole('status')).toContainText('Déclaration enregistrée · 6 pièces bonnes · Votre part est terminée · Usinage ALU : 6 pièces disponibles');
+    await expect(detail.getByRole('button',{name:'Part terminée',exact:true})).toBeDisabled();
+    const overflow = await detail.getByRole('region',{name:'Production et actions'}).evaluate(el=>Math.max(el.scrollHeight-el.clientHeight,el.getBoundingClientRect().bottom-innerHeight));
+    expect(overflow).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(1);
     await expect(detail.getByText(/Position entière 6 \/ 10 bonnes/)).toBeVisible();
     expect(mutations.map(item=>item.action)).toEqual(['start','complete']);
     expect(mutations[1].body.quantity).toBe(6);
