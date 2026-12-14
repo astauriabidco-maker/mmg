@@ -169,6 +169,16 @@ class Action(Request):
     request_id: str = Field(min_length=1, max_length=128)
 
 
+class OperatorQuantityShare(Request):
+    operator: str = Field(min_length=1, max_length=200)
+    quantity: StrictInt = Field(ge=1, le=1000000)
+
+
+class QuantityAllocation(Action):
+    expected_revision: StrictInt = Field(ge=1)
+    shares: list[OperatorQuantityShare] = Field(min_length=1, max_length=20)
+
+
 class ReasonAction(Action):
     reason: str = Field(min_length=1, max_length=4000)
 
@@ -453,6 +463,13 @@ async def assign(task_id: int, payload: Assignment, db: Session = Depends(get_db
                  current_user: dict = Depends(view)):
     return await mutate(db, lambda: service.assign_task(
         db, task_id, payload.model_dump(exclude_unset=True), current_user))
+
+
+@router.patch("/tasks/{task_id}/quantity-shares")
+async def assign_quantity_shares(task_id: int, payload: QuantityAllocation, db: Session = Depends(get_db),
+                                 current_user: dict = Depends(view)):
+    from ..services.workshop_shares import assign_quantities
+    return await mutate(db, lambda: assign_quantities(db, task_id, payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/start")

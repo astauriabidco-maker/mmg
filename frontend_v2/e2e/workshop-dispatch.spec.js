@@ -103,6 +103,16 @@ async function mockWorkshop(page, options = {}) {
             state.orders[0].status = 'TO_ASSIGN';
             return json(state.orders[0]);
         }
+        if (path === '/v2/workshop/tasks/921/quantity-shares' && request.method() === 'PATCH') {
+            const order = state.orders[0], body = request.postDataJSON();
+            if (body.expected_revision !== order.revision) return json({ detail: 'Le dossier a changé' }, 409);
+            state.writes.push({path, body});
+            const task = order.positions[0].operations[0];
+            task.split_assignment = true;
+            task.quantity_shares = body.shares.map(part => ({...part, remaining_quantity:part.quantity, completed_quantity:0, scrap_quantity:0, active_seconds:0, running:false}));
+            order.revision++;
+            return json(task);
+        }
         if (path === '/v2/workshop/production-goals') return json(state.failGoals ? {detail:'Service temporairement indisponible'} : state.goals || [], state.failGoals ? 503 : 200);
 
         if(path.match(/^\/v2\/workshop\/orders\/\d+\/station-assignment(?:-preview)?$/)){
@@ -1377,4 +1387,32 @@ test('chef ALU : les tâches sont cliquables et le brouillon suit sa position', 
     await detail.getByLabel('Position à répartir').selectOption({label:'BAT B'});
     await expect(form.getByLabel('Opérateur autorisé')).toHaveValue('synthetic-cut');
     expect(state.writes).toEqual([]);
+});
+
+test('chef ALU : partage de 10 pièces entre deux opérateurs habilités', async ({page},info) => {
+    await page.setViewportSize({width:1024,height:768});
+    const orders = makeOrders();
+    const position = orders[0].positions[0];
+    position.quantity = 10;
+    Object.assign(position.operations[0], {quantity:10,completed_quantity:0,available_quantity:10});
+    const state = await mockWorkshop(page, { coordination:true, orders, permissions:chiefPermissions,
+        stations:['CUT'], heading:'Mon atelier · ALU' });
+    await page.getByRole('article',{name:'Dossier reçu AT-SYN-901'}).getByRole('button',{name:'Affecter les tâches'}).click();
+    await page.getByRole('button',{name:'Répartir les pièces entre opérateurs',exact:true}).click();
+    const form = page.getByRole('form',{name:'Répartition des pièces entre opérateurs'});
+    await form.getByRole('combobox',{name:'Opérateur 1',exact:true}).selectOption('synthetic-cut');
+    await form.getByRole('combobox',{name:'Opérateur 2',exact:true}).selectOption('synthetic-helper');
+    await form.getByLabel('Pièces pour l’opérateur 1',{exact:true}).fill('6');
+    await form.getByLabel('Pièces pour l’opérateur 2',{exact:true}).fill('5');
+    const save = form.getByRole('button',{name:'Enregistrer la répartition des pièces'});
+    await expect(save).toBeDisabled();
+    await form.getByLabel('Pièces pour l’opérateur 2',{exact:true}).fill('4');
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(form.getByText('Répartition enregistrée.',{exact:true})).toBeVisible();
+    await expect(form.getByRole('region',{name:'Résultats par opérateur'})).toContainText('0 / 6 bonnes');
+    await expect(form.getByRole('region',{name:'Résultats par opérateur'})).toContainText('0 / 4 bonnes');
+    expect(state.writes[0].body.shares).toEqual([{operator:'synthetic-cut',quantity:6},{operator:'synthetic-helper',quantity:4}]);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
+    await page.screenshot({path:info.outputPath('chef-repartition-6-4.png')});
 });

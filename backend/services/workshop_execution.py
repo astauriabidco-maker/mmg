@@ -66,6 +66,10 @@ def station_codes(user):
     return {s.code for s in user.stations}
 
 
+def has_quantity_shares(task):
+    return any(member.allocated_quantity is not None for member in task.workshop_members)
+
+
 def own_task(user, task):
     # An explicitly assigned operator takes precedence over a team label.
     return (user.id in {member.user_id for member in task.workshop_members} or
@@ -182,6 +186,7 @@ def next_operation(db, task, snapshot):
         "assigned_to": following.assigned_to,
         "team": following.team,
         "status": value(following.status),
+        **({"split_assignment": True} if has_quantity_shares(following) else {}),
         "available_quantity": max(0, task.completed_quantity - following.completed_quantity),
     }
 
@@ -195,7 +200,9 @@ def serialize_task(db, task, now=None, snapshot=None):
     timed_sessions = [s for s in sessions if s.id not in shared_sessions]
     seconds = sum(s.total_seconds if s.ended_at else
                   max(0, int((now - s.started_at).total_seconds())) for s in timed_sessions)
-    active = next((s for s in sessions if s.ended_at is None and s.active_task_id == task.id), None)
+    split = has_quantity_shares(task)
+    active = next((s for s in sessions if s.ended_at is None and (split or s.active_task_id == task.id)), None)
+
     def username(user_id):
         return (snapshot["users"].get(user_id) if snapshot is not None else db.get(m.User, user_id).username)
     operator_times = []
@@ -243,7 +250,24 @@ def serialize_task(db, task, now=None, snapshot=None):
         review = event.response.get("timer_review") if event else None
     reports = (snapshot["scrap_reports"].get(task.id, []) if snapshot is not None else
         [event.response["scrap_report"] for event in db.query(m.WorkshopEvent).filter_by(task_id=task.id, action="complete").order_by(m.WorkshopEvent.id).all() if event.response.get("scrap_report")])
+    times_by_operator = {row["username"]: row for row in operator_times}
+    shares = []
+    for member in sorted(task.workshop_members, key=lambda member: member.user_id):
+        if member.allocated_quantity is None:
+            continue
+        operator = username(member.user_id)
+        time = times_by_operator.get(operator, {})
+        shares.append({
+            "operator": operator,
+            "quantity": member.allocated_quantity,
+            "completed_quantity": member.completed_quantity,
+            "scrap_quantity": member.scrap_quantity,
+            "remaining_quantity": member.allocated_quantity - member.completed_quantity,
+            "active_seconds": time.get("active_seconds", 0),
+            "running": time.get("running", False),
+        })
     return {"id": task.id, "station": task.station,
+            "split_assignment": split, "quantity_shares": shares,
             "active_lot": lots.get(task.id), "lot_times": lot_times.get(task.id, []),
             "scrap_quantity": sum(report["quantity"] for report in reports),
             "last_scrap": reports[-1] if reports else None,
@@ -263,7 +287,7 @@ def serialize_task(db, task, now=None, snapshot=None):
             "issue_notes": task.issue_notes, "state": state,
             "started_at": iso(active.started_at) if active else None,
             "active_operator": active_operator,
-            "participant_usernames": [username(member.user_id) for member in task.workshop_members],
+            "participant_usernames": [username(member.user_id) for member in task.workshop_members if member.allocated_quantity is None],
             "active_operators": [{"username": username(s.user_id), "responsible": s.active_task_id == task.id}
                                  for s in sessions if s.ended_at is None],
             "operator_times": operator_times,
@@ -501,7 +525,11 @@ def list_tasks(db, current_user, mine=True):
     for task in tasks:
         p = task.order
         position = atelier_position(p)
-        result.append({**serialize_task(db, task, now, snapshot), "order_id": p.batch_id,
+        serialized = serialize_task(db, task, now, snapshot)
+        if restricted:
+            shares = serialized.pop("quantity_shares")
+            serialized["my_quantity_share"] = next((row for row in shares if row["operator"] == user.username), None)
+        result.append({**serialized, "order_id": p.batch_id,
             "order_reference": workshop_reference(p.workshop_batch), "internal_order_reference": f"AT-{p.batch_id}", "position_id": p.id,
             "position_reference": position.pop("reference"), **position,
             "width": p.width, "height": p.height, "material": value(p.material),
@@ -809,6 +837,8 @@ def assign_task(db, task_id, payload, current_user):
     task, batch = locked_task(db, task_id)
     if value(task.status) in ("IN_PROGRESS", "DONE"):
         fail("Opération active ou terminée : affectation verrouillée")
+    if has_quantity_shares(task):
+        fail("Utilisez la répartition des pièces pour modifier les opérateurs de ce poste.")
     target = payload.get("assigned_to", task.assigned_to)
     team = payload.get("team", task.team)
     if target:
@@ -904,6 +934,10 @@ def execute_task(db, task_id, action, payload, current_user):
         return event.response
     touch(db, batch, username=user.username)
     now = utcnow()
+    if has_quantity_shares(task):
+        from .workshop_shares import perform_action
+        perform_action(db, task, batch, user, action, payload, now)
+        return _record_execution(db, task, batch, user, action, payload, fingerprint, now)
     session = db.query(m.WorkshopSession).filter_by(active_task_id=task.id).first()
     machine = db.query(m.WorkshopMachineCycle).filter_by(active_task_id=task.id).first()
     helpers = db.query(m.WorkshopSession).filter_by(task_id=task.id, ended_at=None, active_task_id=None).all()
@@ -988,6 +1022,10 @@ def execute_task(db, task_id, action, payload, current_user):
                 task.issue_notes = reason
         for active_session in [session, *helpers]:
             close_operator_session(db, active_session, now, reason)
+    return _record_execution(db, task, batch, user, action, payload, fingerprint, now)
+
+
+def _record_execution(db, task, batch, user, action, payload, fingerprint, now):
     db.flush()
     all_tasks = db.query(m.Planning).join(m.Order).filter(m.Order.batch_id == batch.id).all()
     if all_tasks and all(value(t.status) == "DONE" for t in all_tasks):
@@ -1007,7 +1045,7 @@ def execute_task(db, task_id, action, payload, current_user):
         response["scrap_report"] = report
         response["last_scrap"] = report
         response["scrap_quantity"] += report["quantity"]
-    db.add(m.WorkshopEvent(request_id=request_id, task_id=task.id, user_id=user.id,
+    db.add(m.WorkshopEvent(request_id=payload["request_id"], task_id=task.id, user_id=user.id,
         action=action, payload_hash=fingerprint, response=response, created_at=now))
     db.flush()
     return response

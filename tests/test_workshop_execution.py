@@ -1767,3 +1767,112 @@ def test_lot_production_feeds_objectives_once_and_excludes_scrap(db,monkeypatch)
     lot_finish(db,lot,"report","goal-report-once",rows=rows);lot_finish(db,lot,"report","goal-report-once",rows=rows)
     result=goals.list_goals(db,ALICE)[0]
     assert result["completed_quantity"]==4 and result["percent"]==50
+
+
+def test_quantity_shares_two_operators_use_independent_clocks_and_counters(db, monkeypatch):
+    now = [datetime(2026, 12, 14, 8)]
+    monkeypatch.setattr(workshop, "utcnow", lambda: now[0])
+    order = released(db, payload(positions=[{**payload()["positions"][0], "quantity": 10}]))
+    task, following = order["positions"][0]["operations"][:2]
+    endpoint = f"/v2/workshop/tasks/{task['id']}"
+    identity = [ADMIN]
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: identity[0]
+    body = {
+        "request_id": "test-quantity-allocation",
+        "expected_revision": db.get(models.WorkshopBatch, order["id"]).revision,
+        "shares": [{"operator": "alice", "quantity": 6}, {"operator": "bob", "quantity": 4}],
+    }
+
+    with TestClient(app) as client:
+        for bad in (
+            [{"operator": "alice", "quantity": 7}, body["shares"][1]],
+            [body["shares"][0], {"operator": "alice", "quantity": 4}],
+            [body["shares"][0], {"operator": "alu", "quantity": 4}],
+        ):
+            assert client.patch(endpoint + "/quantity-shares", json={**body, "shares": bad}).status_code == 422
+        result = client.patch(endpoint + "/quantity-shares", json=body)
+        assert result.status_code == 200, result.json()
+        assert client.patch(endpoint + "/quantity-shares", json=body).json() == result.json()
+        shares = result.json()["quantity_shares"]
+        assert [(part["operator"], part["quantity"]) for part in shares] == [("alice", 6), ("bob", 4)]
+        assert client.patch(endpoint + "/assign", json={"assigned_to": "alice"}).status_code == 409
+
+        identity[0] = ALICE
+        own = next(row for row in client.get("/v2/workshop/tasks").json() if row["id"] == task["id"])
+        assert own["my_quantity_share"]["quantity"] == 6 and "quantity_shares" not in own
+        assert client.post(endpoint + "/start", json={"request_id": "test-alice-share-start"}).status_code == 200
+        now[0] += timedelta(seconds=10)
+        identity[0] = BOB
+        assert client.post(endpoint + "/start", json={"request_id": "test-bob-share-start"}).status_code == 200
+        assert db.query(models.WorkshopSession).filter_by(ended_at=None).count() == 2
+
+        identity[0] = ALICE
+        assert client.post(endpoint + "/complete", json={"request_id": "over-allocation", "quantity": 7}).status_code == 409
+        now[0] += timedelta(seconds=20)
+        report = {"request_id": "test-alice-share-complete", "quantity": 6}
+        done = client.post(endpoint + "/complete", json=report)
+        assert done.status_code == 200, done.json()
+        assert client.post(endpoint + "/complete", json=report).json() == done.json()
+        snapshot = done.json()
+        assert snapshot["status"] == "IN_PROGRESS" and snapshot["completed_quantity"] == 6
+        assert snapshot["production_report"]["operator"] == "alice"
+        assert snapshot["next_operation"]["id"] == following["id"]
+        assert snapshot["next_operation"]["available_quantity"] == 6
+        assert [(share["active_seconds"], share["running"]) for share in snapshot["quantity_shares"]] == [(30, False), (20, True)]
+
+        identity[0] = BOB
+        own = next(row for row in client.get("/v2/workshop/tasks").json() if row["id"] == task["id"])
+        assert own["my_quantity_share"]["remaining_quantity"] == 4
+        report = {"request_id": "test-share-rebut", "quantity": 3, "scrap_quantity": 1, "scrap_reason": "Défaut fictif"}
+        checked = client.post(endpoint + "/complete", json=report).json()
+        assert checked["status"] == "ISSUE" and checked["completed_quantity"] == 9
+        assert checked["next_operation"]["available_quantity"] == 9
+        assert checked["quantity_shares"][-1]["scrap_quantity"] == 1
+        assert db.query(models.WorkshopSession).filter_by(ended_at=None).count() == 0
+
+        identity[0] = ADMIN
+        assert client.post(endpoint + "/unblock", json={"request_id": "test-share-unblock", "reason": "Contrôle fictif"}).status_code == 200
+        identity[0] = BOB
+        assert client.post(endpoint + "/start", json={"request_id": "test-bob-share-resume"}).status_code == 200
+        final = client.post(endpoint + "/complete", json={"request_id": "test-bob-share-finish", "quantity": 1}).json()
+        assert final["status"] == "DONE" and final["completed_quantity"] == 10
+        assert final["quantity_shares"][-1]["completed_quantity"] == 4
+        assert final["next_operation"]["available_quantity"] == 10
+
+
+def test_quantity_share_reallocation_keeps_past_output_and_checks_upstream(db):
+    from backend.services.workshop_shares import assign_quantities
+
+    order = released(db, payload(positions=[{**payload()["positions"][0], "quantity": 5}]))
+    first, following = order["positions"][0]["operations"][:2]
+    assign(db, first)
+    action(db, first, "start", "upstream-start")
+    action(db, first, "complete", "upstream-partial", quantity=3)
+
+    def partition(request_id, shares):
+        return {
+            "request_id": request_id,
+            "expected_revision": db.get(models.WorkshopBatch, order["id"]).revision,
+            "shares": [{"operator": name, "quantity": count} for name, count in shares],
+        }
+
+    reject(db, lambda: assign_quantities(db, following["id"], partition("over-upstream", [("alice", 2), ("bob", 2)]), ADMIN), 422)
+    initial = partition("first-allocation", [("alice", 2), ("bob", 1)])
+    assign_quantities(db, following["id"], initial, ADMIN)
+    db.commit()
+    assert workshop.available_quantity(db, db.get(models.Planning, following["id"])) == 3
+    action(db, following, "start", "start-downstream-share")
+    rejects_active = partition("active-allocation", [("alice", 1), ("bob", 2)])
+    reject(db, lambda: assign_quantities(db, following["id"], rejects_active, ADMIN))
+    action(db, following, "complete", "single-good", quantity=1)
+    reject(db, lambda: assign_quantities(db, following["id"], {**initial, "request_id": "new-stale", "shares": [{"operator": "bob", "quantity": 2}]}, ADMIN))
+    revised = assign_quantities(db, following["id"], partition("remaining-allocation", [("bob", 2)]), ADMIN)
+    db.commit()
+    assert [(share["operator"], share["quantity"], share["completed_quantity"]) for share in revised["quantity_shares"]] == [
+        ("alice", 1, 1), ("bob", 2, 0)
+    ]
+    assert revised["completed_quantity"] == 1
+    reject(db, lambda: action(db, following, "start", "alice-has-no-pieces"))

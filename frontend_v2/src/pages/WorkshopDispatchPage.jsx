@@ -26,6 +26,7 @@ import WorkshopImportDialog from '../components/WorkshopImportDialog';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopOverview from '../components/WorkshopOverview';
 import WorkshopPositionAssignment from '../components/WorkshopPositionAssignment';
+import WorkshopQuantityAssignment from '../components/WorkshopQuantityAssignment';
 import { relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopBureauDialog from '../components/WorkshopBureauDialog';
 import { WorkshopTechnicalDocumentsDialog, WorkshopTechnicalDocumentsOperator } from '../components/WorkshopTechnicalDocuments';
@@ -40,7 +41,39 @@ function ErrorMessage({ error, showConflictDetail = false }) {
     return <Alert tone="error">{status === 409 && !showConflictDetail ? 'Ce dossier a été modifié au bureau. Rechargez la version actuelle avant de réessayer.' : status === 403 ? 'Vous ne disposez pas du droit nécessaire pour cette action.' : typeof detail === 'string' ? detail : 'Action impossible. Vérifiez la connexion puis réessayez.'}</Alert>;
 }
 
-function AssignmentForm({ operation, resources, disabled, onSaved, currentUsername, onDirtyChange, guided = false }) {
+function AssignmentForm({ expectedRevision, ...props }) {
+    const { operation, resources, disabled, onSaved, onDirtyChange } = props;
+    const [splitRequested, setSplitRequested] = useState(false);
+    const [modeLocked, setModeLocked] = useState(false);
+    const drafts = useRef({});
+    const split = operation.split_assignment || splitRequested;
+    const operators = (resources?.operators || []).filter(operator => (operator.stations || []).includes(operation.station));
+    const canSplit = !disabled && operators.length > 1 && Number(operation.quantity) - Number(operation.completed_quantity || 0) > 1;
+    const track = mode => (dirty, busy) => {
+        drafts.current[mode] = {dirty, busy};
+        const choices = Object.values(drafts.current);
+        const hasChanges = choices.some(choice => choice.dirty);
+        const isSaving = choices.some(choice => choice.busy);
+        setModeLocked(hasChanges || isSaving);
+        onDirtyChange?.(hasChanges, isSaving);
+    };
+
+    return <>
+        {!operation.split_assignment && canSplit && <Button variant={split ? 'primary' : 'secondary'} className="mt-3 min-h-12"
+            aria-pressed={split} disabled={modeLocked} onClick={() => setSplitRequested(value => !value)}>
+            Répartir les pièces entre opérateurs
+        </Button>}
+        {!operation.split_assignment && <div hidden={split}>
+            <SingleAssignmentForm {...props} onDirtyChange={track('single')} />
+        </div>}
+        {(canSplit || splitRequested || operation.split_assignment) && <div hidden={!split}>
+            <WorkshopQuantityAssignment operation={operation} operators={operators} expectedRevision={expectedRevision}
+                disabled={disabled} onSaved={onSaved} onDirtyChange={track('split')} />
+        </div>}
+    </>;
+}
+
+function SingleAssignmentForm({ operation, resources, disabled, onSaved, currentUsername, onDirtyChange, guided = false }) {
     const [draft, setDraft] = useState(() => ({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '', autonomous_allowed: Boolean(operation.autonomous_allowed), participant_usernames: operation.participant_usernames || [] }));
     const [dirty, setDirty] = useState(false);
     const [assignmentBase, setAssignmentBase] = useState(null);
@@ -486,7 +519,7 @@ export default function WorkshopDispatchPage() {
             );
             const renderTask = operation => {
                 const completed = ['IN_PROGRESS','COMPLETED','DONE','CANCELLED'].includes(operation.status);
-                const assignment = <AssignmentForm guided={guided} operation={operation} resources={resourcesQuery.data} currentUsername={user?.username}
+                const assignment = <AssignmentForm guided={guided} operation={operation} expectedRevision={order.revision} resources={resourcesQuery.data} currentUsername={user?.username}
                     onDirtyChange={(dirty,busy)=>trackDirty('assignment-'+operation.id,dirty,busy)}
                     disabled={!canOrganize || unavailable || completed} onSaved={refresh} />;
                 const management = <>
@@ -546,7 +579,7 @@ export default function WorkshopDispatchPage() {
                         disabled={ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError} onDirtyChange={(dirty,busy)=>trackDetail('position-'+position.id,dirty,busy)} onSaved={refresh} />}
                     renderOperation={operation => <>
                     <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user, 'PROD_EDIT')} canAssign={canAssign} onDirtyChange={(dirty,busy)=>trackDetail('timer-'+operation.id,dirty,busy)} onSaved={refresh} />
-                    <AssignmentForm operation={operation} resources={resourcesQuery.data} currentUsername={user?.username} onDirtyChange={(dirty,busy)=>trackDetail('assignment-'+operation.id,dirty,busy)} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
+                    <AssignmentForm operation={operation} expectedRevision={order.revision} resources={resourcesQuery.data} currentUsername={user?.username} onDirtyChange={(dirty,busy)=>trackDetail('assignment-'+operation.id,dirty,busy)} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
                     <BlockForm operation={operation} canBlock={canUnblock} onDirtyChange={(dirty,busy)=>trackDetail('block-'+operation.id,dirty,busy)} onSaved={refresh} /><UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDetail('unblock-'+operation.id,dirty,busy)} onSaved={refresh} />
                 </>}>
                     {!bureauMode && order.status !== 'DRAFT' && (position.operations?.length ?? 0) > 1 && <details className="mmg-detail-relays"><summary>Relais entre postes</summary><section aria-label="Relais entre postes" className="space-y-2 border-t border-slate-100 p-5 text-sm">

@@ -1,7 +1,7 @@
 import { isBlocked, isClosed, isRunning, operationCanStart } from './workshopSignals.js';
 
 export const stationLabel = task => task.station_name || task.station;
-export const relayOwner = task => task.assigned_to || task.team;
+export const relayOwner = task => task.split_assignment ? 'Quantités réparties' : task.assigned_to || task.team;
 export const canAssignTogether = task => ['PENDING', 'PAUSED'].includes(task.status) &&
     !relayOwner(task) && !task.participant_usernames?.length;
 

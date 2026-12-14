@@ -8,7 +8,7 @@ import './workshop-lots.css';
 const reasons=['Pièce manquante','Matière manquante','Panne machine','Défaut qualité','Consigne technique à préciser','Sécurité au poste','Autre blocage'];
 const pauses=['Pause prévue','Changement d’outil','Réglage du poste','Consigne du chef','Autre pause'];
 const displayTime=seconds=>[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
-const ready=t=>['PENDING','PAUSED'].includes(t.status)&&Number(t.available_quantity)>0&&!t.machine_running&&!(t.participant_usernames||[]).length&&!t.active_lot;
+const ready=t=>['PENDING','PAUSED'].includes(t.status)&&Number(t.available_quantity)>0&&!t.machine_running&&!t.split_assignment&&!(t.participant_usernames||[]).length&&!t.active_lot;
 const message=e=>typeof e?.response?.data?.detail==='string'?e.response.data.detail:'Enregistrement non confirmé. Vérifiez la connexion et réessayez la même action.';
 export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSaved,onLockChange,disabled,fetchedAt}) {
  const key='mmg-lot-pending:'+user.username;

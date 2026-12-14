@@ -147,3 +147,46 @@ for(const size of [{width:1920,height:1080},{width:2560,height:1440},{width:768,
  if(size.width>=1920){const layout=await page.locator('.operator-reference-workspace').boundingBox(),support=await page.locator('.operator-production-pane').boundingBox();for(const selector of ['.operator-production-pane','[aria-label="Fiche technique de la position"]']){const column=await page.locator(selector).boundingBox();expect(Math.abs(column.y+column.height-support.y-support.height)).toBeLessThanOrEqual(1);}expect(Math.abs(layout.y+layout.height-support.y-support.height)).toBeLessThanOrEqual(1);const supportChildren=await page.locator('.operator-goals-slot').evaluate(el=>[...el.children].filter(x=>x.getBoundingClientRect().height>0).map(x=>({top:x.getBoundingClientRect().top,bottom:x.getBoundingClientRect().bottom})));for(const child of supportChildren){expect(child.top).toBeGreaterThanOrEqual(layout.y);expect(child.bottom).toBeLessThanOrEqual(size.height-16);}}if(size.width>=1920){const overflow=await page.evaluate(()=>({document:document.documentElement.scrollHeight-innerHeight,main:document.querySelector('main').scrollHeight-document.querySelector('main').clientHeight}));expect(overflow.document).toBeLessThanOrEqual(1);expect(overflow.main).toBeLessThanOrEqual(1);await expect(page.getByRole('region',{name:'Consignes du bureau'})).toBeVisible();await expect(page.getByRole('region',{name:'Relais vers le poste suivant'})).toBeVisible();await expect(page.getByLabel('Temps actif',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Voir les objectifs',exact:true})).toBeVisible();await expect(page.getByRole('link')).toHaveCount(0);}if(size.width>900){const m=await page.evaluate(()=>({main:document.querySelector('main').scrollHeight-document.querySelector('main').clientHeight,panels:[...document.querySelectorAll('.operator-technical-panel,.operator-production-pane')].map(e=>({overflow:e.scrollHeight-e.clientHeight,bottom:e.getBoundingClientRect().bottom})),buttons:[...document.querySelectorAll('main button')].map(e=>e.getBoundingClientRect()).filter(r=>r.height&&r.width).map(r=>r.bottom)}));expect(m.main).toBeLessThanOrEqual(1);for(const panel of m.panels){expect(panel.overflow).toBeLessThanOrEqual(1);expect(panel.bottom).toBeLessThanOrEqual(size.height-10);}expect(Math.max(...m.buttons)).toBeLessThanOrEqual(size.height);}const exitBox=await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).boundingBox();expect(exitBox.width).toBeGreaterThanOrEqual(180);expect(exitBox.height).toBeLessThanOrEqual(88);const headerBox=await page.locator('.operator-page-header').boundingBox();expect(headerBox.height).toBeLessThan(240);await expect(page.locator('.operator-goals-slot').getByRole('progressbar').first()).toHaveAttribute('value',String(10+good));expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(mutations(calls)).toEqual([]);await page.screenshot({path:info.outputPath(`kiosk-integrated-${size.width}-${mode}-synthetic.png`),fullPage:true});
  if(size.width>=1920){await page.route('**/api/v2/workshop/production-goals',route=>route.fulfill({contentType:'application/json',body:'[]'}));await toggleOptions(page);await page.getByRole('button',{name:'Actualiser',exact:true}).click();await toggleOptions(page);await expect(page.locator('.operator-goal-summary').getByText('Aucun objectif défini au bureau pour cette période.',{exact:true})).toBeVisible();const layout=await page.locator('.operator-reference-workspace').boundingBox(),support=await page.locator('.operator-production-pane').boundingBox();for(const selector of ['.operator-production-pane','[aria-label="Fiche technique de la position"]']){const column=await page.locator(selector).boundingBox();expect(Math.abs(column.y+column.height-support.y-support.height)).toBeLessThanOrEqual(1);}expect(Math.abs(layout.y+layout.height-support.y-support.height)).toBeLessThanOrEqual(1);expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(1);if(mode==='running'){for(const name of ['Lancer un cycle autonome','Pause avec motif']){const b=await page.getByRole('button',{name,exact:true}).boundingBox();expect(b.y+b.height).toBeLessThanOrEqual(size.height-16);}}await page.screenshot({path:info.outputPath(`kiosk-bottom-${size.width}-${mode}-empty-synthetic.png`),fullPage:true});}
 });
+
+test('borne : une part démarre pendant le travail du collègue et contrôle son quota', async ({page},info) => {
+    await mock(page);
+    await page.setViewportSize({width:2560,height:1440});
+    let ownRunning=false, ownGood=0;
+    const mutations=[];
+    await page.route(/\/v2\/workshop\/tasks(?:\?.*)?$/, route => route.fulfill({json:[{
+        id:101, order_id:10, order_reference:'KIOSK-PARTS', position_id:20, position_reference:'P1',
+        station:'PVC_DEBIT', station_name:'Débit PVC', material:'PVC', assigned_to:null,
+        active_operator:'operator-b', status:'IN_PROGRESS', split_assignment:true, quantity:10,
+        completed_quantity:ownGood, available_quantity:10-ownGood, active_seconds:70, priority:25,
+        my_quantity_share:{operator:'operator-a',quantity:6,completed_quantity:ownGood,remaining_quantity:6-ownGood,scrap_quantity:0,active_seconds:12,running:ownRunning},
+        active_operators:[{username:'operator-b',responsible:false}, ...ownRunning ? [{username:'operator-a',responsible:false}] : []],
+    }]}));
+    await page.route(/\/v2\/workshop\/tasks\/101\/(start|complete)$/, async route => {
+        const action = new URL(route.request().url()).pathname.split('/').at(-1);
+        const body = route.request().postDataJSON(); mutations.push({action, body});
+        if (action === 'start') ownRunning = true;
+        else { ownGood = body.quantity; ownRunning = false; }
+        await route.fulfill({json:{}});
+    });
+
+    await page.goto('/atelier');
+    await page.getByRole('button',{name:'PVC',exact:true}).click();
+    await enter(page);
+    const detail = page.getByRole('region',{name:'Opération sélectionnée'});
+    await expect(detail.getByText('Votre part · 6 pièce(s)',{exact:true})).toBeVisible();
+    await expect(detail.getByRole('progressbar',{name:'Avancement de votre part'})).toHaveAttribute('max','6');
+    await expect(detail.getByLabel('Temps actif',{exact:true})).toHaveText('00:00:12');
+    await detail.getByRole('button',{name:'Démarrer',exact:true}).click();
+    await detail.getByRole('button',{name:'Déclarer une quantité terminée',exact:true}).click();
+    const dialog = page.getByRole('dialog',{name:'Action de production'});
+    await dialog.getByLabel('Quantité terminée maintenant',{exact:true}).fill('7');
+    const confirm = dialog.getByRole('button',{name:/Enregistrer|Confirmer|Valider/});
+    await expect(confirm).toBeDisabled();
+    await dialog.getByLabel('Quantité terminée maintenant',{exact:true}).fill('6');
+    await confirm.click();
+    await expect(detail.getByText('Votre part est terminée.',{exact:true})).toBeVisible();
+    await expect(detail.getByText(/Position entière 6 \/ 10 bonnes/)).toBeVisible();
+    expect(mutations.map(item=>item.action)).toEqual(['start','complete']);
+    expect(mutations[1].body.quantity).toBe(6);
+    await page.screenshot({path:info.outputPath('borne-part-6-terminee.png')});
+});

@@ -1031,6 +1031,17 @@ class WorkshopTaskMember(Base):
     __tablename__ = "workshop_task_members"
     task_id = Column(Integer, ForeignKey("planning.id"), primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    allocated_quantity = Column(Integer, nullable=True)
+    completed_quantity = Column(Integer, nullable=False, default=0, server_default="0")
+    scrap_quantity = Column(Integer, nullable=False, default=0, server_default="0")
+    __table_args__ = (
+        CheckConstraint(
+            "completed_quantity >= 0 AND scrap_quantity >= 0 AND "
+            "((allocated_quantity IS NULL AND completed_quantity = 0 AND scrap_quantity = 0) OR "
+            "(allocated_quantity IS NOT NULL AND allocated_quantity >= completed_quantity))",
+            name="ck_workshop_member_quantity_share",
+        ),
+    )
 
 
 class WorkshopSession(Base):

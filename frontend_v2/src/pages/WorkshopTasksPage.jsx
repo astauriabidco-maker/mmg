@@ -28,7 +28,13 @@ const finished = task => isClosed(task.status);
 const owner = task => Object.prototype.hasOwnProperty.call(task, 'active_operator')
     ? task.active_operator
     : task.active_username ?? task.active_user?.username ?? (typeof task.active_user === 'string' ? task.active_user : null) ?? task.active_session?.username ?? task.assigned_to;
-const available = task => Math.max(0, Math.min(Number(task.quantity) - Number(task.completed_quantity || 0), Number(task.available_quantity ?? 0)));
+const available = task => Math.max(0, Math.min(
+    Number(task.quantity) - Number(task.completed_quantity || 0),
+    Number(task.available_quantity ?? 0),
+    task.split_assignment ? Number(task.my_quantity_share?.remaining_quantity || 0) : Infinity,
+));
+const myFinished = task => finished(task) || Boolean(task.my_quantity_share && task.my_quantity_share.remaining_quantity === 0);
+const ownSplitActive = (task, username) => Boolean(task.split_assignment && task.active_operators?.some(person => person.username === username));
 const actionPermissions = { start: 'planning:start', pause: 'planning:pause', complete: 'planning:stop', issue: 'planning:report_issue', 'machine-start': 'planning:start', 'machine-stop': 'planning:stop', join: 'planning:start', leave: 'planning:pause' };
 const pauseReasons = ['Pause prévue', 'Changement d’outil', 'Réglage du poste', 'Consigne du chef', 'Autre pause'];
 const blockingReasons = ['Pièce manquante', 'Matière manquante', 'Panne machine', 'Défaut qualité', 'Consigne technique à préciser', 'Sécurité au poste', 'Autre blocage'];
@@ -166,10 +172,12 @@ function WorkshopProductionTasksPage() {
     const overdueTimerTasks = tasks.filter(task => task.timer_monitors?.some(timer => Date.parse(timer.due_at) <= now));
     const day = workshopDay(now);
     const signalsFor = task => operationSignals(task, task, day);
-    const canStartTask = task => operationCanStart(task) && !task.participant_usernames?.includes(user?.username);
+    const canStartTask = task => task.split_assignment
+        ? available(task) > 0 && !isBlocked(task.status) && !myFinished(task)
+        : operationCanStart(task) && !task.participant_usernames?.includes(user?.username);
     const filteredTasks = sortByAttention(tasks.filter(task => (!station || task.station === station) && (!team || task.team === team)), signalsFor, day)
         .sort((a, b) => Number(Boolean(running(b) && (owner(b) === user?.username || b.active_operators?.some(person => person.username === user?.username)))) - Number(Boolean(running(a) && (owner(a) === user?.username || a.active_operators?.some(person => person.username === user?.username)))) || Number(canStartTask(b)) - Number(canStartTask(a)));
-    const inView = (task, view) => view === 'all' || (view === 'done' ? finished(task) : view === 'waiting' ? !finished(task) && !running(task) && !canStartTask(task) : !finished(task) && (running(task) || canStartTask(task)));
+    const inView = (task, view) => view === 'all' || (view === 'done' ? myFinished(task) : view === 'waiting' ? !myFinished(task) && !ownSplitActive(task,user?.username) && !(running(task) && !task.split_assignment) && !canStartTask(task) : !myFinished(task) && (ownSplitActive(task,user?.username) || (running(task) && !task.split_assignment) || canStartTask(task)));
     const visibleTasks = filteredTasks.filter(task => inView(task, taskView));
     const orderGroups = [...new Set(visibleTasks.map(task => task.order_id ?? task.order_reference))].map(key => ({ key, tasks: visibleTasks.filter(task => (task.order_id ?? task.order_reference) === key) }));
     useEffect(() => {
@@ -183,16 +191,18 @@ function WorkshopProductionTasksPage() {
         else if (bureauSnapshot.current?.id !== selected.id) setBureauChanged(false);
         bureauSnapshot.current = { id: selected.id, signature };
     }, [selected?.id, selected?.order_priority, selected?.due_date]);
-    const ownActive = selected && !selected.machine_running && running(selected) && owner(selected) === user?.username;
-    const ownParticipation = selected?.active_operators?.some(person => person.username === user?.username && !person.responsible);
+    const myShare = selected?.my_quantity_share;
+    const ownActive = selected && !selected.machine_running && running(selected) &&
+        (selected.split_assignment ? ownSplitActive(selected,user?.username) : owner(selected) === user?.username);
+    const ownParticipation = !selected?.split_assignment && selected?.active_operators?.some(person => person.username === user?.username && !person.responsible);
     const assignedParticipant = selected?.participant_usernames?.includes(user?.username);
     const ownOtherActive = tasks.some(task => !task.machine_running && running(task) && (owner(task) === user?.username || task.active_operators?.some(person => person.username === user?.username)) && task.id !== selectedId);
     const ownMachine = selected?.machine_running && selected.machine_operator === user?.username;
-    const foreignActive = selected && running(selected) && !ownActive && !ownMachine;
+    const foreignActive = selected && !selected.split_assignment && running(selected) && !ownActive && !ownMachine;
     const machineElapsed = selected?.machine_running ? Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
-    const terminal = selected && finished(selected);
+    const terminal = selected && myFinished(selected);
     const blocked = selected && isBlocked(selected.status);
-    const activePeople = selected?.active_operators?.length ?? (selected && running(selected) && !selected.machine_running ? 1 : 0);
+    const activePeople = selected?.split_assignment ? Number(Boolean(ownActive)) : selected?.active_operators?.length ?? (selected && running(selected) && !selected.machine_running ? 1 : 0);
     const elapsed = selected?.active_lot ? 0 : activePeople ? activePeople * Math.max(0, Math.floor((now - tasksQuery.data.fetchedAt) / 1000)) : 0;
     const canJoin = assignedParticipant && !ownParticipation && !ownOtherActive && running(selected) && !selected.machine_running && Boolean(owner(selected));
     const firstStation = user?.stations?.[0];
@@ -215,7 +225,7 @@ function WorkshopProductionTasksPage() {
     }, [user?.username, user?.kiosk]);
     const next = selected?.next_operation;
     const ownNext = next && tasks.find(task => task.id === next.id);
-    const canGoToNext = ownNext && next.assigned_to === user?.username &&
+    const canGoToNext = ownNext && (next.assigned_to === user?.username || ownNext.split_assignment) &&
         canStartTask(ownNext) && !ownActive && !ownParticipation && !ownOtherActive && can('planning:start');
 
     const selectOperation = taskId => {
@@ -260,14 +270,14 @@ function WorkshopProductionTasksPage() {
 
     const submit = action => {
         if (!selected || disabled || terminal || (foreignActive && !['join', 'leave'].includes(action)) || !can(actionPermissions[action])) return;
-        if (action === 'start' && (blocked || assignedParticipant || ownOtherActive || running(selected) || available(selected) <= 0)) return;
+        if (action === 'start' && (blocked || assignedParticipant || ownOtherActive || (running(selected) && !selected.split_assignment) || ownActive || available(selected) <= 0)) return;
         if (['pause', 'complete', 'issue', 'machine-start'].includes(action) && !ownActive) return;
         if (action === 'machine-stop' && !ownMachine) return;
         if (action === 'join' && !canJoin) return;
         if (action === 'leave' && !ownParticipation) return;
         const body = {};
         if (action === 'machine-start') {
-            if (!selected.autonomous_allowed || !machineName.trim()) return;
+            if (selected.split_assignment || !selected.autonomous_allowed || !machineName.trim()) return;
             body.machine_name = machineName.trim();
         }
         if (['pause', 'issue', 'leave'].includes(action)) {
@@ -285,7 +295,9 @@ function WorkshopProductionTasksPage() {
         void execute({ taskId: selected.id, action, body });
     };
 
-    const summary = selected ? productionSummary(selected) : null;
+    const summary = myShare ? {good:myShare.completed_quantity, remaining:myShare.remaining_quantity, scrap:myShare.scrap_quantity}
+        : selected ? productionSummary(selected) : null;
+    const displayedQuantity = myShare?.quantity ?? selected?.quantity;
     const validReport = quantity.trim() !== '' && Number.isInteger(Number(quantity)) && Number(quantity) >= 0 &&
         scrapQuantity.trim() !== '' && Number.isInteger(Number(scrapQuantity)) && Number(scrapQuantity) >= 0 && Number(quantity) + Number(scrapQuantity) > 0 &&
         Number(quantity) + Number(scrapQuantity) <= (selected ? available(selected) : 0) &&
@@ -293,7 +305,7 @@ function WorkshopProductionTasksPage() {
     const primary = !selected || selected.active_lot || terminal || blocked ? null : ownMachine ? { action: 'machine-stop', label: 'Terminer le cycle machine' } :
         ownActive ? { action: 'complete', label: 'Déclarer une quantité terminée' } :
         canJoin ? { action: 'join', label: 'Rejoindre la tâche' } :
-        !running(selected) && !assignedParticipant && !ownOtherActive && available(selected) > 0 ?
+        (!running(selected) || selected.split_assignment) && !assignedParticipant && !ownOtherActive && available(selected) > 0 ?
             { action: 'start', label: selected.status === 'PAUSED' ? 'Reprendre' : 'Démarrer' } : null;
     const openReport = () => { setDialog('complete'); setQuantity(''); setScrapQuantity('0'); setScrapReason(''); };
 
@@ -355,7 +367,7 @@ function WorkshopProductionTasksPage() {
                             <span>Position {task.position_reference} · {workshopCodeLabel(task.material) || task.station?.split('_')[0]}</span>
                             <WorkshopSignalBadges signals={signalsFor(task)} className="my-1.5" />
                             <span>{task.completed_quantity || 0} / {task.quantity} pièces réalisées{task.machine_running && task.machine_name ? ` · ${task.machine_name}` : ''}</span>
-                            {!finished(task) && <span className="operator-available">{available(task)} pièce(s) disponible(s)</span>}
+                            {!myFinished(task) && <span className="operator-available">{task.my_quantity_share ? task.my_quantity_share.remaining_quantity + ' pièce(s) dans votre part' : available(task) + ' pièce(s) disponible(s)'}</span>}
                         </button>)}
                     </div>)}
                 </section></dialog>
@@ -385,24 +397,25 @@ function WorkshopProductionTasksPage() {
 </section>
 <section className="operator-production-pane" aria-label="Production et actions">
 <section aria-label="Bilan de production" className="operator-production-summary">{[[summary.good,'Pièces bonnes','operator-good'],[summary.remaining,'Restantes à faire','operator-remaining'],[summary.scrap,'Rebuts cumulés','operator-scrap']].map(([count,label,style])=><div key={label} className={style}><span>{label}</span><strong>{count}</strong></div>)}</section>
-<div className="operator-operation-progress"><progress aria-label="Avancement de l’opération" value={summary.good} max={Math.max(1,Number(selected.quantity)||1)}/><span>{summary.good} / {selected.quantity} · {selected.quantity>0?Math.round(summary.good/selected.quantity*100):0} %</span></div>
+<div className="operator-operation-progress"><progress aria-label={myShare ? 'Avancement de votre part' : 'Avancement de l’opération'} value={summary.good} max={Math.max(1,Number(displayedQuantity)||1)}/><span>{summary.good} / {displayedQuantity} · {displayedQuantity>0?Math.round(summary.good/displayedQuantity*100):0} %</span></div>
+{myShare && <p className="operator-action-help"><strong>Votre part · {myShare.quantity} pièce(s)</strong> · Position entière {selected.completed_quantity || 0} / {selected.quantity} bonnes</p>}
 {bureauChanged && !dialog && <Alert tone="warning" announcement="assertive"><p>Consignes modifiées : vérifiez la priorité et la date avant de poursuivre.</p><Button onClick={()=>setBureauChanged(false)}>Consignes relues</Button></Alert>}
 <section aria-label="Prochaine action" className="operator-primary-zone">
 {blocked && <div className="operator-block-state" role="alert"><strong>Opération bloquée · contrôle du chef requis</strong><p>{selected.issue_notes || 'Le chef d’atelier doit lever ce blocage avant reprise.'}</p></div>}
-{selected.machine_running && <p className="operator-machine-notice">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Aucune pièce validée automatiquement.</p>}{!blocked && <p className="operator-action-help">{terminal ? 'Cette opération est terminée.' : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Cycle autonome : terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Votre temps de participation est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le plan et les consignes.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : selected.active_lot ? 'Position dans un lot · suivi dans Mes fiches.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>}
-{blocked ? <Button disabled className="operator-main-action operator-blocked-action"><Ban aria-hidden="true"/>En attente du contrôle du chef</Button> : primary ? <Button busy={pending} className="operator-main-action" disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}><Play aria-hidden="true"/>{primary.label}</Button> : <Button className="operator-main-action" disabled={disabled || !selected.active_lot} onClick={()=>{setDrawerView('lots');taskDrawer.current?.showModal();}}>{selected.active_lot ? 'Ouvrir le lot en cours' : terminal ? 'Opération terminée' : ownOtherActive ? (selected.status==='PAUSED'?'Reprendre':'Démarrer') : ownParticipation ? 'Participation en cours' : 'En attente de disponibilité'}</Button>}
+{selected.machine_running && <p className="operator-machine-notice">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Aucune pièce validée automatiquement.</p>}{!blocked && <p className="operator-action-help">{terminal ? (myShare ? 'Votre part est terminée.' : 'Cette opération est terminée.') : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Cycle autonome : terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Votre temps de participation est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le plan et les consignes.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : selected.active_lot ? 'Position dans un lot · suivi dans Mes fiches.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>}
+{blocked ? <Button disabled className="operator-main-action operator-blocked-action"><Ban aria-hidden="true"/>En attente du contrôle du chef</Button> : primary ? <Button busy={pending} className="operator-main-action" disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}><Play aria-hidden="true"/>{primary.label}</Button> : <Button className="operator-main-action" disabled={disabled || !selected.active_lot} onClick={()=>{setDrawerView('lots');taskDrawer.current?.showModal();}}>{selected.active_lot ? 'Ouvrir le lot en cours' : terminal ? (myShare ? 'Part terminée' : 'Opération terminée') : ownOtherActive ? (selected.status==='PAUSED'?'Reprendre':'Démarrer') : ownParticipation ? 'Participation en cours' : 'En attente de disponibilité'}</Button>}
 </section><div className="operator-cycle-pause">
-{selected.autonomous_allowed ? <Button className="operator-machine-action" disabled={disabled || !ownActive || activePeople > 1 || !can('planning:start')} onClick={() => { setDialog('machine-start'); setMachineName(''); }}><Cog aria-hidden="true"/>Lancer un cycle autonome</Button> : <Button disabled>Cycle autonome non prévu</Button>}
+{selected.autonomous_allowed && !selected.split_assignment ? <Button className="operator-machine-action" disabled={disabled || !ownActive || activePeople > 1 || !can('planning:start')} onClick={() => { setDialog('machine-start'); setMachineName(''); }}><Cog aria-hidden="true"/>Lancer un cycle autonome</Button> : <Button disabled>Cycle autonome non prévu</Button>}
 <Button className="operator-pause" disabled={disabled || !ownActive || !can('planning:pause')} onClick={() => { setDialog('pause'); setReason(''); }}><Pause aria-hidden="true"/>Pause avec motif</Button>
 </div>
 <div className="operator-three-actions">
 <Button className="operator-scrap-action" disabled={disabled || !ownActive || available(selected)<=0 || !can('planning:stop')} onClick={()=>{setDialog('complete');setQuantity('0');setScrapQuantity('');setScrapReason('');}}><Ban aria-hidden="true"/>Déclarer un rebut</Button>
 <Button className="operator-documents-action" onClick={()=>documentsDrawer.current?.showModal()}><FileText aria-hidden="true"/>Documents</Button>
 <Button className="operator-issue-action" disabled={disabled || !ownActive || !can('planning:report_issue')} onClick={()=>{setDialog('issue');setReason('');}}><AlertTriangle aria-hidden="true"/>Signaler un blocage</Button>
-</div><div className="operator-context-actions">{primary?.action !== 'start' && !blocked && !terminal && !ownActive && !ownMachine && !ownOtherActive && <Button disabled={disabled || running(selected) || assignedParticipant || ownOtherActive || available(selected)<=0 || !can('planning:start')} onClick={()=>submit('start')}>{selected.status==='PAUSED'?'Reprendre':'Démarrer'}</Button>}{assignedParticipant && ownParticipation && <Button disabled={disabled || !can('planning:pause')} onClick={()=>{setDialog('leave');setReason('');}}>Quitter la tâche</Button>}</div><section className="operator-time-followup" aria-label="Temps de l’opération"><h3>Temps et suivi</h3><div className="operator-time-summary"><div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number(selected.active_seconds||0)+elapsed)}</p><small>{ownActive?'Temps cumulé · en cours':'Temps cumulé'}{!online||tasksQuery.isError?' · estimation hors synchronisation':''}</small></div><div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds||0)+machineElapsed)}</p><small>Temps autonome</small></div><div><h3>Estimation du poste</h3><p>{selected.estimated_minutes==null?'Non renseignée':`${selected.estimated_minutes} min`}</p><small>{selected.lot_times?.length?'Temps commun dans Mes fiches':'Pièces bonnes uniquement'}</small></div></div>{timerReviewButton}</section><div className="operator-goals-slot"><WorkshopProductionGoals operatorSummary /></div>
+</div><div className="operator-context-actions">{!selected.split_assignment && primary?.action !== 'start' && !blocked && !terminal && !ownActive && !ownMachine && !ownOtherActive && <Button disabled={disabled || running(selected) || assignedParticipant || ownOtherActive || available(selected)<=0 || !can('planning:start')} onClick={()=>submit('start')}>{selected.status==='PAUSED'?'Reprendre':'Démarrer'}</Button>}{assignedParticipant && ownParticipation && <Button disabled={disabled || !can('planning:pause')} onClick={()=>{setDialog('leave');setReason('');}}>Quitter la tâche</Button>}</div><section className="operator-time-followup" aria-label="Temps de l’opération"><h3>Temps et suivi</h3><div className="operator-time-summary"><div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number((myShare ? myShare.active_seconds : selected.active_seconds)||0)+elapsed)}</p><small>{ownActive?'Temps cumulé · en cours':'Temps cumulé'}{!online||tasksQuery.isError?' · estimation hors synchronisation':''}</small></div><div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds||0)+machineElapsed)}</p><small>Temps autonome</small></div><div><h3>Estimation du poste</h3><p>{selected.estimated_minutes==null?'Non renseignée':`${selected.estimated_minutes} min`}</p><small>{selected.lot_times?.length?'Temps commun dans Mes fiches':'Pièces bonnes uniquement'}</small></div></div>{timerReviewButton}</section><div className="operator-goals-slot"><WorkshopProductionGoals operatorSummary /></div>
 </section>                        <dialog ref={actionDrawer} className="operator-action-dialog" aria-label="Action de production" onCancel={event => { if (pending || attempt.current) event.preventDefault(); else setDialog(null); }}>{dialog && <form ref={formRef} className="operator-action-form mt-5 border rounded-xl p-4" onSubmit={event => { event.preventDefault(); submit(dialog); }}>
                             {failure && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}<div className="operator-action-dialog-header"><h2>{dialog === 'complete' ? 'Déclarer la production' : dialog === 'machine-start' ? 'Cycle machine' : dialog === 'pause' ? 'Mettre en pause' : dialog === 'leave' ? 'Quitter la tâche' : 'Signaler un blocage'}</h2>{user?.kiosk && <Button variant="secondary" type="button" disabled={pending || Boolean(attempt.current)} onClick={returnToKiosk}>Terminé sur cet écran</Button>}</div>{bureauChanged && <Alert tone="warning" announcement="assertive"><p className="font-bold">Consignes modifiées pendant votre consultation. Vérifiez la priorité et la date avant de poursuivre.</p><Button variant="quiet" className="min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</Button></Alert>}{dialog === 'machine-start' ? <FormField controlId="workshop-machine-name" label="Identifiant de la machine" description="Utilisez toujours le même identifiant physique, par exemple SOUDEUSE-01. Votre chronomètre opérateur s’arrêtera ; seul le temps machine continuera."><Input className="min-h-14" required maxLength={120} value={machineName} disabled={pending || Boolean(attempt.current)} onChange={event => setMachineName(event.target.value)} /></FormField> : dialog === 'complete' ? <fieldset className="space-y-4" aria-label="Déclaration de production">
-                                <legend className="text-xl font-bold">Pièces bonnes, rebuts et reste à produire</legend><p>{selected.order_reference} · Position {selected.position_reference} · {stationLabel(selected)}</p><p>Déjà réalisé : {summary.good} / {selected.quantity} · Disponible maintenant : {available(selected)}</p>
+                                <legend className="text-xl font-bold">Pièces bonnes, rebuts et reste à produire</legend><p>{selected.order_reference} · Position {selected.position_reference} · {stationLabel(selected)}</p><p>Déjà réalisé{myShare ? ' sur votre part' : ''} : {summary.good} / {displayedQuantity} · Disponible maintenant : {available(selected)}</p>
                                 <FormField controlId="workshop-good-quantity" label="Quantité terminée maintenant" description="Pièces bonnes uniquement. Ajout au réalisé existant."><Input className="min-h-14" type="number" min="0" max={available(selected)} step="1" required value={quantity} disabled={pending || Boolean(attempt.current)} onChange={event => setQuantity(event.target.value)} /></FormField>
                                 <FormField controlId="workshop-scrap-quantity" label="Rebuts de cette déclaration"><Input className="min-h-14" type="number" min="0" max={available(selected)} step="1" required value={scrapQuantity} disabled={pending || Boolean(attempt.current)} onChange={event => setScrapQuantity(event.target.value)} /></FormField>
                                 {Number(scrapQuantity) > 0 && <FormField controlId="workshop-scrap-reason" label="Motif du rebut"><textarea required maxLength={4000} className="block border rounded-lg p-3 w-full" value={scrapReason} disabled={pending || Boolean(attempt.current)} onChange={event => setScrapReason(event.target.value)} /></FormField>}

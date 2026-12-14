@@ -18,7 +18,7 @@ export function positionSummary(order) {
 export function teamRows(orders, operators, team='ALL') {
     const rows=coordinationRows(orders).filter(row=>!isClosed(row.task.status)&&(team==='ALL'||row.task.team===team));
     return operators.map(operator=>{
-        const assigned=rows.filter(({task})=>task.assigned_to===operator.username || task.participant_usernames?.includes(operator.username));
+        const assigned=rows.filter(({task})=>task.assigned_to===operator.username || task.participant_usernames?.includes(operator.username) || task.quantity_shares?.some(share=>share.operator===operator.username && share.remaining_quantity>0));
         const active=assigned.filter(({task})=>(task.active_operators || []).some(person=>person.username===operator.username) ||
             (isRunning(task.status)&&task.assigned_to===operator.username&&!task.active_operators?.length&&!task.machine_running));
         return {...operator,assigned,active,blocked:assigned.filter(({task})=>isBlocked(task.status))};
