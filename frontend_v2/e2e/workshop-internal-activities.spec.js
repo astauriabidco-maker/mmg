@@ -74,7 +74,9 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
                 }
                 return json(task, ep === path ? 201 : 200);
             }
-            if (ep === '/v2/workshop/resources') return json({ stations: [], operators: [], teams: [] });
+            if (ep === '/v2/workshop/resources') return json({
+                stations: [{ code: 'PLIAGE_COUPE', material: 'AUTRES', display_name: 'Coupe' }], operators: [], teams: [],
+            });
             return json([]);
         };
         await manager.route('**/*', route => fixtures(route, false));
@@ -82,7 +84,9 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
         const office = await manager.newPage();
         await office.setViewportSize({ width: 1440, height: 900 });
         await office.goto('/manager?view=workshop-dispatch');
-        await office.getByRole('combobox', { name: 'Atelier', exact: true }).selectOption('AUTRES');
+        const workshop = office.getByRole('combobox', { name: 'Atelier', exact: true });
+        await expect(workshop.getByRole('option', { name: 'Atelier PLIAGE', exact: true })).toHaveCount(1);
+        await workshop.selectOption('AUTRES');
         const form = office.getByRole('form', { name: 'Nouvelle activité interne' });
         await form.getByRole('combobox', { name: 'Catégorie', exact: true }).selectOption('handling');
         await form.getByRole('combobox', { name: 'Type de tâche', exact: true }).selectOption('unloading');
@@ -128,7 +132,7 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
 
 
 test('Responsable Pliage : écran dédié, création et affectation sans accès aux autres modules', async ({ page }, testInfo) => {
-    const title = 'Pliage de pièces fictives';
+    const title = 'Coupe de pièces fictives';
     let task;
     const requests = [];
     await page.addInitScript(() => {
@@ -146,8 +150,11 @@ test('Responsable Pliage : écran dédié, création et affectation sans accès 
         const endpoint = url.pathname.replace('/api', '');
         requests.push(endpoint);
         if (endpoint === path + '/catalog') return route.fulfill({ json: {
-            categories: [{ code: 'folding', label: 'Pliage', types: [{ code: 'folding', label: 'Pliage de pièces' }] }],
-            operators: [{ id: 21, label: 'Alice Fictive', username: 'alice', pliage: true }],
+            categories: [{ code: 'folding', label: 'Pliage', types: [{ code: 'cutting', label: 'Coupe' }, { code: 'folding', label: 'Pliage' }] }],
+            operators: [
+                { id: 21, label: 'Alice Fictive', username: 'alice', pliage_cutting: true },
+                { id: 22, label: 'Bob Fictif', username: 'bob', pliage: true },
+            ],
         } });
         if (endpoint === path && request.method() === 'GET') {
             expect(url.searchParams.get('mine')).toBe('false');
@@ -155,8 +162,8 @@ test('Responsable Pliage : écran dédié, création et affectation sans accès 
         }
         const data = request.postDataJSON();
         if (endpoint === path) {
-            expect(data).toMatchObject({ title, category: 'folding', activity_type: 'folding' });
-            task = { ...data, id: 401, status: 'PENDING', category_label: 'Pliage', type_label: 'Pliage de pièces',
+            expect(data).toMatchObject({ title, category: 'folding', activity_type: 'cutting' });
+            task = { ...data, id: 401, status: 'PENDING', category_label: 'Pliage', type_label: 'Coupe de pièces', station_code: 'PLIAGE_COUPE', station_label: 'Coupe',
                 elapsed_seconds: 0, revision: 1 };
             return route.fulfill({ json: task, status: 201 });
         }
@@ -172,10 +179,15 @@ test('Responsable Pliage : écran dédié, création et affectation sans accès 
     await expect(page.getByRole('combobox', { name: 'Catégorie', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Se déconnecter' })).toBeVisible();
     const form = page.getByRole('form', { name: 'Nouvelle activité interne' });
+    const post = form.getByRole('combobox', { name: 'Poste' });
+    await expect(post.locator('option')).toHaveText(['Choisir un poste', 'Coupe', 'Pliage']);
+    await post.selectOption('cutting');
     await form.getByRole('textbox', { name: 'Intitulé' }).fill(title);
     await form.getByRole('button', { name: 'Créer la tâche' }).click();
     const assignment = page.getByRole('form', { name: 'Affectation de ' + title });
-    await assignment.getByRole('combobox', { name: 'Opérateur' }).selectOption('21');
+    const operator = assignment.getByRole('combobox', { name: 'Opérateur' });
+    await expect(operator.locator('option')).toHaveText(['Choisir un opérateur', 'Alice Fictive · alice']);
+    await operator.selectOption('21');
     await assignment.getByRole('button', { name: 'Affecter', exact: true }).click();
     const card = page.getByRole('article', { name: title });
     await expect(card).toContainText('Prête à démarrer');

@@ -80,10 +80,11 @@ export const workshopMaterials = [
 ];
 
 export function workshopForStations(stations = [], catalog = []) {
-    const workshops = [...workshopMaterials.map(({code}) => code), 'AUTRES'];
+    const workshops = [...workshopMaterials.map(({code}) => code), 'PLIAGE', 'AUTRES'];
     const materials = stations.map(station => {
         const code = typeof station === 'string' ? station : station?.code;
         const material = station?.material ?? catalog.find(entry => entry.code === code)?.material;
+        if ((material === 'AUTRES' || !material) && (code === 'AUTRES_PLIAGE' || code === 'PLIAGE_COUPE')) return 'PLIAGE';
         return material || workshops.find(workshop => code?.startsWith(workshop + '_'));
     });
     const [material] = materials;

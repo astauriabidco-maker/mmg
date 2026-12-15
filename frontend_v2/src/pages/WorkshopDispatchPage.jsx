@@ -413,7 +413,7 @@ export default function WorkshopDispatchPage({ scopedPVC = false, onScopedDraftC
         const updated = client.getQueryData(ordersKey)?.find(order => order.id === bureauOrder?.id);
         if (bureauMode && bureauOrder?.status === 'DRAFT' && updated?.status === 'TO_ASSIGN') setFeedback(releasedFeedback);
     };
-    const changeWorkspace = value => { if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer d’espace et les abandonner ?'))return; coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1); setWorkspace(value); if(material==='AUTRES')setMaterial('ALL'); setFeedback(''); setStatus('ALL'); setSignalFilter('ALL'); setSearch(''); };
+    const changeWorkspace = value => { if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer d’espace et les abandonner ?'))return; coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailGeneration(current=>current+1); setWorkspace(value); if(isInternalWorkshop(material))setMaterial('ALL'); setFeedback(''); setStatus('ALL'); setSignalFilter('ALL'); setSearch(''); };
 
     const openBureau = useMutation({
         mutationFn: async ({ order, control, technical, revision }) => ({ control, technical, revision, detail: (await api.get(`/v2/workshop/orders/${order.id}`, { params: { bureau: true } })).data }),
@@ -448,7 +448,12 @@ export default function WorkshopDispatchPage({ scopedPVC = false, onScopedDraftC
         setDetailGeneration(current => current + 1);
         setMaterial(value);
     }
+    function isInternalWorkshop(value) {
+        return value === 'AUTRES' || value === 'PLIAGE';
+    }
+    const showPliage = resourcesQuery.data?.stations?.some(station => station.code === 'PLIAGE_COUPE');
     const workshopChoices = [['ALL','Tous les ateliers'], ...workshopMaterials.map(({code})=>[code,'Atelier '+workshopCodeLabel(code)]),
+        ...(!bureauMode && canAssign && showPliage ? [['PLIAGE','Atelier PLIAGE']] : []),
         ...(!bureauMode && canAssign ? [['AUTRES','Atelier AUTRES']] : [])];
     const materialControls = assignedWorkshop ? null : guided ? <label className="mmg-chief-workshop-choice">
         <span>Atelier</span>
@@ -457,9 +462,9 @@ export default function WorkshopDispatchPage({ scopedPVC = false, onScopedDraftC
         </select>
     </label> : <div className="mmg-workshop-controls" role="group" aria-label="Atelier de destination">
         {workshopChoices.map(([value,label]) => <Button key={value} variant={material===value?'primary':'secondary'}
-            aria-label={value==='AUTRES'?label:label+' ('+ordersForWorkshop(orders,value).length+')'}
+            aria-label={isInternalWorkshop(value)?label:label+' ('+ordersForWorkshop(orders,value).length+')'}
             aria-pressed={material===value} onClick={()=>changeMaterial(value)}>
-            {value==='ALL'?'Tous':workshopCodeLabel(value)}{value!=='AUTRES' && ' ('+ordersForWorkshop(orders,value).length+')'}
+            {value==='ALL'?'Tous':workshopCodeLabel(value)}{!isInternalWorkshop(value) && ' ('+ordersForWorkshop(orders,value).length+')'}
         </Button>)}
     </div>;
     const headerActions=<div className="mmg-workshop-header-actions flex flex-wrap gap-2">{!scopedPVC && !bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); void client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>;
@@ -473,14 +478,14 @@ export default function WorkshopDispatchPage({ scopedPVC = false, onScopedDraftC
             <Button variant={bureauMode ? 'primary' : 'secondary'} aria-pressed={bureauMode} onClick={() => changeWorkspace('bureau')}>Préparation bureau</Button>
             <Button variant={!bureauMode ? 'primary' : 'secondary'} aria-pressed={!bureauMode} onClick={() => changeWorkspace('atelier')}>Répartition atelier</Button>
         </div>;
-    if (!bureauMode && canAssign && material === 'AUTRES') return <section aria-label="Atelier AUTRES"
+    if (!bureauMode && canAssign && isInternalWorkshop(material)) return <section aria-label={'Atelier ' + material}
         className="mmg-chief-workspace space-y-4 rounded-xl bg-slate-50 p-4 md:p-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-2xl font-bold">Mon atelier · AUTRES</h2>
+            <h2 className="text-2xl font-bold">Mon atelier · {material}</h2>
             {materialControls}
             {workspaceControls}
         </header>
-        <InternalActivitiesManager user={user} />
+        <InternalActivitiesManager key={material} user={user} workshop={material} />
     </section>;
     return <section aria-labelledby="workshop-dispatch-title" data-mmg-office={bureauMode ? "preparation" : undefined} className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode?'mmg-chief-workspace':''} ${!bureauMode&&detailed?'mmg-detail-workspace':''} ${guided ? 'mmg-chief-guided' : ''}`}>
         <header className="flex flex-wrap items-start justify-between gap-4">

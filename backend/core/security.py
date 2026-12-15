@@ -50,11 +50,20 @@ PLIAGE_LEAD_ROLE = "WORKSHOP_PLIAGE_LEAD"
 PVC_PLIAGE_LEAD_ROLE = "WORKSHOP_PVC_PLIAGE_LEAD"
 SCOPED_WORKSHOP_ROLES = frozenset({PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE})
 PLIAGE_STATION_CODE = "AUTRES_PLIAGE"
+PLIAGE_CUTTING_STATION_CODE = "PLIAGE_COUPE"
 SCOPED_OPERATOR_PERMISSIONS = frozenset({"PROD_VIEW", "planning:start", "planning:pause", "planning:stop", "planning:report_issue"})
 
 
 def is_pliage_station(station):
     return station.code == PLIAGE_STATION_CODE and station.material == models.StationRange.AUTRES
+
+
+def is_pliage_cutting_station(station):
+    return station.code == PLIAGE_CUTTING_STATION_CODE and station.material == models.StationRange.AUTRES
+
+
+def is_pliage_workshop_station(station):
+    return is_pliage_station(station) or is_pliage_cutting_station(station)
 
 
 def valid_pliage_scope(user):
@@ -63,10 +72,10 @@ def valid_pliage_scope(user):
     if sum(is_pliage_station(station) for station in user.stations) != 1:
         return False
     if not user.workshop_operator_enabled:
-        return len(user.stations) == 1
+        return all(is_pliage_workshop_station(station) for station in user.stations)
     return (user.role == PVC_PLIAGE_LEAD_ROLE and user.access_mode == "EMAIL"
             and any(station.material == models.StationRange.PVC for station in user.stations)
-            and all(is_pliage_station(station) or station.material == models.StationRange.PVC
+            and all(is_pliage_workshop_station(station) or station.material == models.StationRange.PVC
                     for station in user.stations))
 
 
@@ -107,7 +116,7 @@ def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped
     if payload.get("supervisor_kiosk"):
         raise HTTPException(401, "Reconnectez-vous à la borne avec votre PIN.")
     if scoped_user and (user.role not in scoped_roles or not valid_pliage_scope(user)):
-        area = "PVC et AUTRES · Pliage" if user.role == PVC_PLIAGE_LEAD_ROLE else "AUTRES · Pliage"
+        area = "PVC et PLIAGE" if user.role == PVC_PLIAGE_LEAD_ROLE else "PLIAGE"
         raise HTTPException(403, f"Accès réservé à {area}")
     return payload
 
