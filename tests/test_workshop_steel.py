@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from backend import models, schemas
-from backend.core.security import get_current_user, get_pvc_dispatch_user
+from backend.core.security import get_current_user, get_pvc_dispatch_user, get_workshop_operator_user
 from backend.database import get_db
 from backend.routers import v2_workshop, v2_workshop_imports
 from backend.routers.workshop_kiosk import operator_workshops, Workshop
@@ -120,7 +120,8 @@ def test_pilot_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_
     def identity(request: Request):
         return {"sub": request.headers["x-actor"]}
 
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = identity
+    for dependency in (get_current_user, get_pvc_dispatch_user, get_workshop_operator_user):
+        app.dependency_overrides[dependency] = identity
     client = TestClient(app)
     office = {"x-actor": "bureau"}
     chief = {"x-actor": "chef-recette"}
