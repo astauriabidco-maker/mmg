@@ -5,6 +5,7 @@ Page numbers in the public contract are one-based. Crop indexes are zero-based.
 """
 from __future__ import annotations
 
+from datetime import date
 import errno
 import fcntl
 from functools import lru_cache
@@ -37,10 +38,83 @@ _PIECES = re.compile(
 )
 _ACCESSORY_WARNING = "Accessoire : longueur à préciser par le bureau avant préparation au débit."
 _CLIENT_WARNING = "Client non identifié : à renseigner."
+_WORKSHOP_DATE_LABEL = re.compile(
+    r"^[ \t]*(?:(?:date[ \t]+(?:prevue[ \t]+)?(?:de[ \t]+)?)?fin"
+    r"[ \t]+(?:(?:en|de(?:[ \t]+la)?)[ \t]+|d['’][ \t]*)?(?:atelier|fabrication|production)"
+    r"(?:[ \t]+prevue)?|echeance[ \t]+(?:(?:de|en)[ \t]+)?(?:atelier|fabrication|production)"
+    r"|date[ \t]+attendue[ \t]+(?:en[ \t]+)?atelier)"
+    r"(?=$|[ \t:=–—-])[ \t]*[:=–—-]?[ \t]*"
+)
+_WORKSHOP_DATE_VALUE = re.compile(
+    r"^(?:le[ \t]+)?(?:"
+    r"(?P<iso>[0-9]{4}-[0-9]{2}-[0-9]{2})|"
+    r"(?P<day>[0-9]{1,2})(?P<separator>[/.-])(?P<month>[0-9]{1,2})(?P=separator)(?P<year>[0-9]{4})|"
+    r"(?P<text_day>[0-9]{1,2})(?:er)?[ \t]+(?P<text_month>[a-z]+)\.?[ \t]+(?P<text_year>[0-9]{4})"
+    r")(?=$|[ \t;,.|])"
+)
+_FRENCH_MONTHS = {
+    label: number
+    for number, labels in enumerate((
+        ("janvier", "janv"), ("fevrier", "fevr", "fev"), ("mars",), ("avril", "avr"), ("mai",),
+        ("juin",), ("juillet", "juil"), ("aout",), ("septembre", "sept"), ("octobre", "oct"),
+        ("novembre", "nov"), ("decembre", "dec"),
+    ), start=1)
+    for label in labels
+}
+_WORKSHOP_DATE_CONFLICT = "Plusieurs dates de fin atelier différentes figurent dans le PDF. Renseignez l’échéance retenue."
+_WORKSHOP_DATE_UNCLEAR = "Date de fin atelier illisible ou ambiguë dans le PDF. Vérifiez l’échéance."
+_WORKSHOP_DATE_WARNINGS = {_WORKSHOP_DATE_CONFLICT, _WORKSHOP_DATE_UNCLEAR}
 
 
 def _fold(value: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", value) if not unicodedata.combining(c)).lower()
+
+
+def _read_workshop_date(value: str) -> date | None:
+    match = _WORKSHOP_DATE_VALUE.match(value)
+    if not match:
+        return None
+    suffix = value[match.end():].lstrip()
+    if re.match(r"(?:[/–—-]\s*|(?:ou|au|a|et)\s+)[0-9]", suffix):
+        return None
+    try:
+        if match["iso"]:
+            return date.fromisoformat(match["iso"])
+        if match["day"]:
+            return date(int(match["year"]), int(match["month"]), int(match["day"]))
+        return date(int(match["text_year"]), _FRENCH_MONTHS[match["text_month"]], int(match["text_day"]))
+    except (ValueError, KeyError):
+        return None
+
+
+def _workshop_due_date(texts: list[str], warnings: list[str]) -> str | None:
+    dates = set()
+    unclear = False
+    for text in texts:
+        # Keep legal terms outside the date search, including on an otherwise useful page.
+        text = re.split(r"(?m)^[ \t]*(?:conditions generales(?: de vente)?|cgv)\b", _fold(text), maxsplit=1)[0]
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            label = _WORKSHOP_DATE_LABEL.match(line)
+            if not label:
+                continue
+            value = line[label.end():].strip()
+            if not value and index + 1 < len(lines):
+                value = lines[index + 1].strip()
+            if not value:
+                continue
+            parsed = _read_workshop_date(value)
+            if parsed is None:
+                unclear = True
+            else:
+                dates.add(parsed)
+    if len(dates) > 1:
+        warnings.append(_WORKSHOP_DATE_CONFLICT)
+    elif unclear:
+        warnings.append(_WORKSHOP_DATE_UNCLEAR)
+    elif dates:
+        return dates.pop().isoformat()
+    return None
 
 
 def _number(value):
@@ -482,7 +556,8 @@ def parse_workshop_pdf(content: bytes) -> dict:
         pages = [_page_text(page) for page in doc]
         if any(re.search(r"(?m)^[ \t]*fiche de fabrication[ \t]*$", _fold(text)) for text, _ in pages):
             raise ValueError("Fiche de fabrication détectée : les composants ne sont pas des ouvrages. Utilisez le devis associé ; ce format nécessite une lecture dédiée.")
-        all_text = "\n".join(text for text, _ in pages if not _ignored_page(text))
+        main_pages = [text for text, _ in pages if not _ignored_page(text)]
+        all_text = "\n".join(main_pages)
         reference_match = re.search(r"(?i)\b((?:PVC|MMG)[- ]?\d{5,}[\w./-]*)\b", all_text)
         if not reference_match:
             reference_match = re.search(r"(?im)Offre\s+Nouveau\s+document[ \t]*\n[ \t]*([\w][\w./-]+)", all_text)
@@ -503,6 +578,7 @@ def parse_workshop_pdf(content: bytes) -> dict:
         # Only the historical PVC/ALU materials are inferred from the whole document.
         default_material = materials[0] if len(materials) == 1 and materials[0] in {"PVC", "ALU"} else None
         positions, crops, warnings = [], [], []
+        workshop_due_date = _workshop_due_date(main_pages, warnings)
         seen = {}
         for page_index, (text, offsets) in enumerate(pages):
             if _ignored_page(text):
@@ -626,7 +702,8 @@ def parse_workshop_pdf(content: bytes) -> dict:
             warnings.append("Référence de commande non identifiée : à renseigner.")
         if not client:
             warnings.append(_CLIENT_WARNING)
-        return {"reference": reference, "client_name": client, "positions": positions, "warnings": warnings, "_crops": crops}
+        return {"reference": reference, "client_name": client, "positions": positions,
+                "workshop_due_date": workshop_due_date, "warnings": warnings, "_crops": crops}
 
 
 def _storage_root() -> Path:
@@ -679,6 +756,10 @@ def create_preview(content: bytes, owner: str) -> dict:
 
 def _current_preview_content(saved, parsed):
     refreshed = {**saved, "positions": [dict(position) for position in saved["positions"]]}
+    if "workshop_due_date" in parsed:
+        refreshed["workshop_due_date"] = parsed["workshop_due_date"]
+        refreshed["warnings"] = [warning for warning in saved.get("warnings", []) if warning not in _WORKSHOP_DATE_WARNINGS]
+        refreshed["warnings"].extend(warning for warning in parsed.get("warnings", []) if warning in _WORKSHOP_DATE_WARNINGS)
     candidates = {(position["reference"], position["source_page"]): position for position in parsed["positions"]
                   if "instructions" in position}
     for position in refreshed["positions"]:

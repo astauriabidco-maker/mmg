@@ -90,7 +90,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
             if (controller.signal.aborted) return;
             setPreview(response.data);
             setForm({ reference: response.data.reference || '', client_name: response.data.client_name || '',
-                priority: 25, due_date: '', notes: '', positions: response.data.positions.map((position, index) => ({
+                priority: 25, due_date: response.data.workshop_due_date || '', notes: '', positions: response.data.positions.map((position, index) => ({
                     ...position, source_position_index: index, position_type: position.position_type || 'FABRICATION',
                 })) });
         } catch (err) { if (!controller.signal.aborted) setError(errorMessage(err)); }
@@ -152,7 +152,15 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                         <label>Référence<input required maxLength={200} className={inputClass} value={form.reference} onChange={e => setForm({ ...form, reference: e.target.value })} /></label>
                         <label>Client<input required maxLength={300} className={inputClass} value={form.client_name} onChange={e => setForm({ ...form, client_name: e.target.value })} /></label>
                         <label>Priorité<select required className={inputClass} value={form.priority} onChange={e => setForm({ ...form, priority: Number(e.target.value) })}><option value={0}>Basse</option><option value={25}>Normale</option><option value={50}>Haute</option><option value={100}>Urgente</option></select></label>
-                        <label>Échéance<input type="date" className={inputClass} value={form.due_date} onChange={e => setForm({ ...form, due_date: e.target.value })} /></label>
+                        <div>
+                            <label htmlFor="workshop-import-due-date">Fin atelier</label>
+                            <input id="workshop-import-due-date" type="date" className={inputClass} value={form.due_date}
+                                aria-describedby={preview.workshop_due_date ? 'workshop-import-due-date-source' : undefined}
+                                onChange={e => setForm({ ...form, due_date: e.target.value })} />
+                            {preview.workshop_due_date && <small id="workshop-import-due-date-source" className="block text-slate-600">
+                                Date lue dans le PDF : {preview.workshop_due_date.split('-').reverse().join('/')}. À vérifier par le Bureau.
+                            </small>}
+                        </div>
                     </div>
                     <label className="block">Notes bureau<textarea maxLength={10000} className={inputClass} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></label>
                     <h3 className="font-bold">Positions à valider ({form.positions.length})</h3>

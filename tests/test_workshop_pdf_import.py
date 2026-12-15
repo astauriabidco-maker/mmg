@@ -47,6 +47,51 @@ def private_storage(tmp_path, monkeypatch):
     return tmp_path / "private-workshop"
 
 
+@pytest.mark.parametrize(("fields", "expected"), [
+    ("Date de fin atelier : 18/12/2026\nDate de livraison : 22/12/2026", "2026-12-18"),
+    ("Échéance atelier : 2026-12-18", "2026-12-18"),
+    ("Date prévue de fin de fabrication\n18 déc. 2026", "2026-12-18"),
+    ("Fin de production prévue le 18-12-2026", "2026-12-18"),
+    ("Date de livraison : 22/12/2026\nDate du devis : 02/12/2026", None),
+    ("Fin de fabrication : 31/02/2026", None),
+    ("Date de fin atelier : 18/12/2026 ou 21/12/2026", None),
+    ("Date de fin atelier : 18/12/2026\nFin de fabrication : 19/12/2026", None),
+    ("Date de fin atelier : 18/12/2026\nFin de fabrication : 18.12.2026", "2026-12-18"),
+])
+def test_workshop_due_date_requires_an_explicit_unambiguous_end_date(fields, expected):
+    preview = service.parse_workshop_pdf(pdf_bytes(fields + "\n" + PVC))
+    assert preview["workshop_due_date"] == expected
+    assert len(preview["positions"]) == 3
+
+
+def test_workshop_due_date_does_not_read_legal_terms_or_plans():
+    preview = service.parse_workshop_pdf(pdf_bytes(
+        PVC + "\nConditions générales de vente\nDate de fin atelier : 18/12/2026",
+        "Plan annexe\nDate de fin de fabrication : 19/12/2026",
+    ))
+    assert preview["workshop_due_date"] is None
+
+
+def test_workshop_due_date_refreshes_legacy_preview_without_rewriting_manifest(private_storage, monkeypatch):
+    content = pdf_bytes("Date de fin atelier : 18/12/2026\n" + PVC)
+    parse = service.parse_workshop_pdf
+
+    def legacy_parse(data):
+        preview = parse(data)
+        preview.pop("workshop_due_date")
+        return preview
+
+    monkeypatch.setattr(service, "parse_workshop_pdf", legacy_parse)
+    original = service.create_preview(content, "bureau-test")
+    manifest = private_storage / original["source_id"] / "manifest.json"
+    signed = manifest.read_bytes()
+    monkeypatch.setattr(service, "parse_workshop_pdf", parse)
+    refreshed = service.create_preview(content, "bureau-test")
+    assert refreshed["source_id"] == original["source_id"]
+    assert refreshed["workshop_due_date"] == "2026-12-18"
+    assert manifest.read_bytes() == signed
+
+
 def test_pvc_header_dimensions_without_colons_and_accessories():
     result = service.parse_workshop_pdf(pdf_bytes(PVC))
     assert result["reference"] == "PVC99999999-TEST"

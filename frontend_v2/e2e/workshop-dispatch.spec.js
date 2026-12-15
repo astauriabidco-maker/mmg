@@ -710,6 +710,46 @@ for (const unavailable of [false, true]) test(`import bureau : croquis coté ${u
 });
 
 
+for (const scenario of [
+    { name: 'fin atelier détectée et corrigée', detected: '2026-12-18', validated: '2026-12-21' },
+    { name: 'fin atelier détectée puis effacée', detected: '2026-12-18', validated: '' },
+    { name: 'livraison seule', detected: null, validated: '' },
+]) test(`import bureau : date de ${scenario.name} et priorité normale`, async ({ page }) => {
+    await mockWorkshop(page, { roles: ['TECHNICO_COMMERCIAL'], permissions: ['SALES_EDIT'] });
+    let confirmation;
+    await page.route('**/v2/workshop-imports/**', route => {
+        if (route.request().url().endsWith('/preview')) return route.fulfill({ json: {
+            source_id: 'd'.repeat(64), reference: 'DEVIS-SYN-FIN-ATELIER', client_name: 'CLIENT FICTIF',
+            workshop_due_date: scenario.detected, warnings: [],
+            positions: [{ quantity: 2, width: 900, height: 1100, material: 'ALU', reference: 'A1',
+                description: 'Ouvrage de recette', position_type: 'FABRICATION', source_page: 1 }],
+        } });
+        if (route.request().url().endsWith('/confirm')) {
+            confirmation = route.request().postDataJSON();
+            return route.fulfill({ status: 201, json: { ...makeOrders()[1], reference: 'DEVIS-SYN-FIN-ATELIER' } });
+        }
+        return route.abort();
+    });
+    await page.getByRole('button', { name: 'Importer un PDF', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Importer un dossier atelier' });
+    await dialog.getByLabel('PDF de commande (10 Mo maximum)').setInputFiles({
+        name: 'fin-atelier-synthetique.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4'),
+    });
+    await dialog.getByRole('button', { name: 'Extraire et prévisualiser' }).click();
+    const due = dialog.getByLabel('Fin atelier', { exact: true });
+    await expect(due).toHaveValue(scenario.detected || '');
+    await expect(dialog.getByRole('combobox', { name: 'Priorité', exact: true })).toHaveValue('25');
+    if (scenario.detected) {
+        await expect(dialog.getByText('Date lue dans le PDF : 18/12/2026. À vérifier par le Bureau.')).toBeVisible();
+        await due.fill(scenario.validated);
+    } else {
+        await expect(dialog.getByText('Date lue dans le PDF', { exact: false })).toHaveCount(0);
+    }
+    await dialog.getByRole('button', { name: 'Enregistrer le brouillon', exact: true }).click();
+    await expect.poll(() => confirmation?.due_date).toBe(scenario.validated || null);
+    expect(confirmation.priority).toBe(25);
+});
+
 test('révision technique après transmission remet au contrôle sans valider', async ({page}) => {
     const state=await mockWorkshop(page,{roles:['SALES']});
     const card=page.getByRole('article',{name:'Commande AT-SYN-901',exact:true});
