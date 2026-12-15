@@ -190,7 +190,8 @@ def test_pliage_lead_can_manage_only_pliage_for_qualified_operators(db):
     admin = bearer("bureau", "ADMIN")
     worker = bearer("alice", "OPERATOR")
     station = m.Station(code=security.PLIAGE_STATION_CODE, display_name="Pliage", material="AUTRES", order_index=10)
-    db.add_all([station, m.Role(name=security.PLIAGE_LEAD_ROLE)])
+    db.add_all([station, m.Role(name=security.PLIAGE_LEAD_ROLE),
+                m.Station(code=security.PLIAGE_CUTTING_STATION_CODE, display_name="Coupe", material="AUTRES", order_index=5)])
     alice = db.query(m.User).filter_by(username="alice").one()
     bob = db.query(m.User).filter_by(username="bob").one()
     alice.stations.append(station)
@@ -229,6 +230,9 @@ def test_pliage_lead_can_manage_only_pliage_for_qualified_operators(db):
     assert [item["id"] for item in result.json()["operators"]] == [alice.id]
     handling = send(api, "POST", "", admin, CREATE, expected=201)
     send(api, "POST", "", lead, CREATE, expected=403)
+    cutting_request = {**CREATE, "category": "folding", "activity_type": "cutting"}
+    send(api, "POST", "", lead, cutting_request, expected=403)
+    assert [option["code"] for option in result.json()["categories"][0]["types"]] == ["folding"]
     send(api, "PATCH", f"/{handling['id']}/assignment", lead,
          {"revision": handling["revision"], "operator_id": alice.id}, expected=404)
 
@@ -377,6 +381,16 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     assert configured.json()["workshop_operator_enabled"] is True
     assert "workshop_operator_pin_hash" not in configured.json()
     assert {item["code"] for item in configured.json()["stations"]} == {"PVC_DEBIT", station.code}
+    enable_cutting = {"pvc_station_codes": ["PVC_DEBIT"], "pliage_cutting": True}
+    assert api.patch(access_route, headers=worker, json=enable_cutting).status_code == 403
+    assert api.patch(access_route, headers=admin, json=enable_cutting).status_code == 422
+    db.add(m.Station(code=security.PLIAGE_CUTTING_STATION_CODE, display_name="Coupe", material="AUTRES", order_index=5))
+    db.commit()
+    with_cutting = api.patch(access_route, headers=admin, json=enable_cutting)
+    assert with_cutting.status_code == 200, with_cutting.text
+    assert {item["code"] for item in with_cutting.json()["stations"]} == {"PVC_DEBIT", station.code, security.PLIAGE_CUTTING_STATION_CODE}
+    legacy_update = api.patch(access_route, headers=admin, json={"pvc_station_codes": ["PVC_DEBIT"]})
+    assert {item["code"] for item in legacy_update.json()["stations"]} == {"PVC_DEBIT", station.code, security.PLIAGE_CUTTING_STATION_CODE}
     for shop in ("PVC", "PLIAGE"):
         assert {"id": user_id, "display_name": "MOMO"} in api.get(f"/workshop-kiosk/operators?workshop={shop}").json()
     for shop in ("ALU", "AUTRES"):
@@ -446,3 +460,36 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     assert api.get("/v2/workshop/orders", headers=operator).status_code == 401
     assert api.get("/v2/workshop/orders", headers=chief).status_code == 200
     assert api.get("/v2/workshop/tasks", headers=chief).status_code == 403
+
+
+def test_pliage_cutting_is_a_separate_station_and_uses_its_own_eligibility(client, db):
+    cutting = m.Station(code=security.PLIAGE_CUTTING_STATION_CODE, display_name="Coupe", material="AUTRES", order_index=5)
+    folding = m.Station(code=security.PLIAGE_STATION_CODE, display_name="Pliage", material="AUTRES", order_index=10)
+    db.add_all([cutting, folding])
+    alice = db.query(m.User).filter_by(username="alice").one()
+    bob = db.query(m.User).filter_by(username="bob").one()
+    alice.stations.append(cutting)
+    bob.stations.append(folding)
+    db.commit()
+
+    catalog = client.get(PATH + "/catalog?workshop=PLIAGE", headers=OFFICE).json()
+    assert catalog["categories"] == [{"code": "folding", "label": "PLIAGE", "types": [
+        {"code": "cutting", "label": "Coupe"}, {"code": "folding", "label": "Pliage"},
+    ]}]
+    assert not any(c["code"] == "folding" for c in client.get(PATH + "/catalog?workshop=AUTRES", headers=OFFICE).json()["categories"])
+    roster = client.get("/workshop-kiosk/operators?workshop=PLIAGE").json()
+    assert {row["id"] for row in roster} == {alice.id, bob.id}
+    assert alice.id not in {row["id"] for row in client.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
+
+    item = send(client, "POST", "", OFFICE, {
+        **CREATE, "category": "folding", "activity_type": "cutting", "title": "Coupe de recette",
+    }, expected=201)
+    assert (item["station_code"], item["station_label"]) == (cutting.code, "Coupe")
+    route = f"/{item['id']}"
+    send(client, "PATCH", route + "/assignment", OFFICE, {"operator_id": bob.id, "revision": 1}, expected=422)
+    assigned_item = send(client, "PATCH", route + "/assignment", OFFICE, {"operator_id": alice.id, "revision": 1})
+    assert client.get(PATH + "?mine=true&workshop=AUTRES", headers=WORKER).json() == []
+    assert client.get(PATH + "?mine=true&workshop=PLIAGE", headers=WORKER).json() == [assigned_item]
+    started = send(client, "POST", route + "/start", WORKER, {"revision": assigned_item["revision"]})
+    completed = send(client, "POST", route + "/complete", WORKER, {"revision": started["revision"]})
+    assert completed["status"] == "COMPLETED"

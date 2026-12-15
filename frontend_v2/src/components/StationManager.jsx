@@ -3,6 +3,11 @@ import { Plus, Trash2, ArrowUp, ArrowDown, Save, RefreshCw, Edit2, X } from 'luc
 import api from '../services/api';
 import Alert from './ui/Alert';
 
+function stationWorkshop(station) {
+    return station.material === 'AUTRES' && ['AUTRES_PLIAGE', 'PLIAGE_COUPE'].includes(station.code)
+        ? 'PLIAGE' : station.material;
+}
+
 export default function StationManager() {
     const [stations, setStations] = useState([]);
     const [ranges, setRanges] = useState([]);
@@ -67,7 +72,8 @@ export default function StationManager() {
     };
 
     const handleMove = async (id, direction) => {
-        const materialStations = stations.filter(s => s.material === stations.find(st => st.id === id).material);
+        const workshop = stationWorkshop(stations.find(station => station.id === id));
+        const materialStations = stations.filter(station => stationWorkshop(station) === workshop);
         const index = materialStations.findIndex(s => s.id === id);
 
         if (direction === 'up' && index === 0) return;
@@ -91,7 +97,7 @@ export default function StationManager() {
     };
 
     const renderMaterialGroup = ({ code, label }) => {
-        const groupStations = stations.filter(station => station.material === code);
+        const groupStations = stations.filter(station => stationWorkshop(station) === code);
         return (
             <section key={code} aria-label={'Gamme ' + label} className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-6">
                 <h3 className="text-xl font-bold text-slate-800 mb-6 flex items-center justify-between">
@@ -210,6 +216,7 @@ export default function StationManager() {
             {loadError && <Alert tone="error" description="Les gammes et les postes n’ont pas pu être chargés." />}
             <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
                 {ranges.map(renderMaterialGroup)}
+                {stations.some(station => stationWorkshop(station) === 'PLIAGE') && renderMaterialGroup({ code: 'PLIAGE', label: 'PLIAGE' })}
             </div>
         </div>
     );

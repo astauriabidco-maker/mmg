@@ -6,12 +6,14 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
     const dialog = useRef(null);
     const submitting = useRef(false);
     const [selected, setSelected] = useState(() => (user.stations || []).filter(station => station.material === 'PVC').map(station => station.code));
+    const [cutting, setCutting] = useState(() => (user.stations || []).some(station => station.code === 'PLIAGE_COUPE'));
     const [pin, setPin] = useState('');
     const [confirmation, setConfirmation] = useState('');
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const validPin = pin === confirmation && (/^\d{4}$/.test(pin) || (user.workshop_operator_enabled && pin === ''));
     const pvcStations = stations.filter(station => station.material === 'PVC');
+    const cuttingConfigured = stations.some(station => station.code === 'PLIAGE_COUPE' && station.material === 'AUTRES');
 
     useEffect(() => {
         const modal = dialog.current;
@@ -27,6 +29,7 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
         try {
             await api.patch('/v2/config/users/' + encodeURIComponent(user.id) + '/supervisor-operator-access', {
                 pvc_station_codes: disable ? [] : selected,
+                ...(!disable && cuttingConfigured ? { pliage_cutting: cutting } : {}),
                 ...(!disable && pin ? { operator_pin: pin } : {}),
             });
             setPin('');
@@ -55,6 +58,10 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
                     }} />{station.display_name || station.code}
                 </label>)}
                 <p className="sm:col-span-2">Le poste Pliage est inclus dans cet accès.</p>
+                {cuttingConfigured && <label className="flex min-h-11 items-center gap-2 sm:col-span-2">
+                    <input type="checkbox" checked={cutting} onChange={event => setCutting(event.target.checked)} />
+                    Atelier PLIAGE · Coupe
+                </label>}
             </fieldset>
             <div className="grid gap-3 sm:grid-cols-2">
                 <label className="font-semibold">PIN opérateur

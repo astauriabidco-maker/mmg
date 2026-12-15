@@ -22,7 +22,7 @@ class Workshop(str, Enum):
 
 
 def station_workshop(station):
-    if security.is_pliage_station(station):
+    if security.is_pliage_workshop_station(station):
         return Workshop.PLIAGE
     code = (station.code or "").upper().replace("-", "_").replace(" ", "_")
     for workshop in Workshop:

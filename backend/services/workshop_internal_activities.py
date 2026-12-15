@@ -31,7 +31,11 @@ CATEGORIES = {
         "briefing": "Briefing et transmission des consignes", "training": "Accueil et formation",
     }),
     "other": ("Autre activité interne", {"other": "Activité à préciser"}),
-    "folding": ("Pliage", {"folding": "Pliage de pièces"}),
+    "folding": ("PLIAGE", {"cutting": "Coupe de pièces", "folding": "Pliage de pièces"}),
+}
+PLIAGE_POSTS = {
+    "cutting": (security.PLIAGE_CUTTING_STATION_CODE, "Coupe", security.is_pliage_cutting_station),
+    "folding": (security.PLIAGE_STATION_CODE, "Pliage", security.is_pliage_station),
 }
 OPERATOR_ACTIONS = {
     "start": "planning:start", "pause": "planning:pause",
@@ -51,34 +55,46 @@ def eligible_operator(db, user):
                 and execution.operator_permitted(db, user, "planning:start"))
 
 
-def has_pliage_station(user):
-    return any(security.is_pliage_station(station) for station in user.stations)
+def has_pliage_station(user, activity_type):
+    matches_station = PLIAGE_POSTS[activity_type][2]
+    return any(matches_station(station) for station in user.stations)
 
 
-def pliage_available(db):
-    return db.query(m.Station.id).filter_by(
-        code=security.PLIAGE_STATION_CODE, material=m.StationRange.AUTRES,
-    ).first() is not None
+def configured_pliage_posts(db):
+    codes = {post[0] for post in PLIAGE_POSTS.values()}
+    return {code for (code,) in db.query(m.Station.code).filter(
+        m.Station.material == m.StationRange.AUTRES, m.Station.code.in_(codes),
+    )}
 
 
 def catalog(db, user, workshop=None):
     scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if not scoped:
         execution.require(db, user, "planning:assign", "PROD_EDIT")
-    has_pliage = scoped or pliage_available(db)
+    configured_posts = configured_pliage_posts(db) if workshop != "AUTRES" else set()
+    if scoped and not has_pliage_station(user, "cutting"):
+        configured_posts.discard(security.PLIAGE_CUTTING_STATION_CODE)
     operators = db.query(m.User).filter(m.User.role.in_(["OPERATOR", security.PVC_PLIAGE_LEAD_ROLE]),
                                        m.User.is_active.is_(True)).order_by(m.User.username).all()
     eligible = []
     for worker in operators:
-        pliage = has_pliage_station(worker)
-        if eligible_operator(db, worker) and (pliage or not scoped):
+        pliage = has_pliage_station(worker, "folding")
+        cutting = has_pliage_station(worker, "cutting")
+        qualified_for_scope = (pliage and security.PLIAGE_STATION_CODE in configured_posts
+                               or cutting and security.PLIAGE_CUTTING_STATION_CODE in configured_posts)
+        if eligible_operator(db, worker) and (qualified_for_scope or not scoped):
             eligible.append({"id": worker.id, "label": operator_label(worker), "username": worker.username,
-                             "pliage": pliage, "pliage_only": security.scoped_workshop_operator(worker)})
+                             "pliage": pliage, "pliage_cutting": cutting,
+                             "pliage_only": security.scoped_workshop_operator(worker)})
     return {
         "categories": [
-            {"code": code, "label": label, "types": [{"code": key, "label": text} for key, text in types.items()]}
+            {"code": code, "label": label, "types": [
+                {"code": key, "label": PLIAGE_POSTS[key][1] if code == "folding" and workshop == "PLIAGE" else text}
+                for key, text in types.items()
+                if code != "folding" or PLIAGE_POSTS[key][0] in configured_posts
+            ]}
             for code, (label, types) in CATEGORIES.items()
-            if (code == "folding" and has_pliage and workshop != "AUTRES")
+            if (code == "folding" and configured_posts)
             or (code != "folding" and not scoped and workshop != "PLIAGE")
         ],
         "operators": eligible,
@@ -88,9 +104,11 @@ def catalog(db, user, workshop=None):
 def snapshot(activity, assignee, now):
     live_ms = max(0, int((now - activity.active_since).total_seconds() * 1000)) if activity.active_since else 0
     category, types = CATEGORIES[activity.category]
+    post = PLIAGE_POSTS[activity.activity_type] if activity.category == "folding" else None
     return {
         "id": activity.id, "category": activity.category, "category_label": category,
         "type_label": types[activity.activity_type], "title": activity.title,
+        **({"station_code": post[0], "station_label": post[1]} if post else {}),
         "instructions": activity.instructions, "estimated_minutes": activity.estimated_minutes,
         "assignee_id": activity.assignee_id, "assignee": operator_label(assignee) if assignee else None,
         "status": activity.status, "elapsed_seconds": (activity.elapsed_ms + live_ms) // 1000,
@@ -110,6 +128,8 @@ def listings(db, user, mine, workshop=None):
             .order_by(Activity.created_at.desc(), Activity.id.desc()))
     if scoped or workshop == "PLIAGE":
         rows = rows.filter(Activity.category == "folding")
+    if scoped and not has_pliage_station(user, "cutting"):
+        rows = rows.filter(Activity.activity_type == "folding")
     if workshop == "AUTRES":
         rows = rows.filter(Activity.category != "folding")
     if mine:
@@ -136,8 +156,11 @@ def perform(db, user, action, payload, activity_id=None):
     if scoped:
         if action in OPERATOR_ACTIONS:
             execution.require_operator(db, user, OPERATOR_ACTIONS[action])
-        elif action == "create" and payload["category"] != "folding":
-            execution.fail("Cette action ne relève pas du responsable Pliage.", 403)
+        elif action == "create":
+            if payload["category"] != "folding" or (
+                payload["activity_type"] == "cutting" and not has_pliage_station(user, "cutting")
+            ):
+                execution.fail("Cette action ne relève pas des postes de ce responsable.", 403)
     elif action in OPERATOR_ACTIONS:
         execution.require(db, user, "PROD_VIEW")
         execution.require(db, user, OPERATOR_ACTIONS[action])
@@ -154,10 +177,12 @@ def perform(db, user, action, payload, activity_id=None):
 
     if action == "create":
         category = CATEGORIES.get(payload["category"])
-        if payload["category"] == "folding" and not pliage_available(db):
-            execution.fail("Le poste Pliage doit être configuré dans AUTRES.", 422)
         if not category or payload["activity_type"] not in category[1]:
             execution.fail("Choisissez un type qui appartient à la catégorie.", 422)
+        if payload["category"] == "folding":
+            code, label, _ = PLIAGE_POSTS[payload["activity_type"]]
+            if code not in configured_pliage_posts(db):
+                execution.fail(f"Le poste {label} doit être configuré dans l’atelier PLIAGE.", 422)
         activity = Activity(
             category=payload["category"], activity_type=payload["activity_type"], title=payload["title"],
             instructions=payload["instructions"], estimated_minutes=payload["estimated_minutes"],
@@ -169,6 +194,8 @@ def perform(db, user, action, payload, activity_id=None):
         activities = db.query(Activity).filter_by(id=activity_id)
         if scoped:
             activities = activities.filter(Activity.category == "folding")
+            if not has_pliage_station(user, "cutting"):
+                activities = activities.filter(Activity.activity_type == "folding")
         activity = activities.populate_existing().with_for_update().one_or_none()
         if activity is None:
             execution.fail("Activité interne introuvable.", 404)
@@ -204,9 +231,10 @@ def apply_transition(db, activity, user, action, payload, now):
         if not eligible_operator(db, worker):
             execution.fail("L’opérateur sélectionné est inactif ou ne peut pas démarrer une tâche.", 422)
         if security.scoped_workshop_operator(worker) and activity.category != "folding":
-            execution.fail("Ce chef d’atelier intervient uniquement au Pliage dans AUTRES.", 422)
-        if activity.category == "folding" and not has_pliage_station(worker):
-            execution.fail("Cet opérateur n’est pas habilité au poste Pliage.", 422)
+            execution.fail("Ce chef d’atelier intervient uniquement dans l’atelier PLIAGE pour ces activités.", 422)
+        if activity.category == "folding" and not has_pliage_station(worker, activity.activity_type):
+            label = PLIAGE_POSTS[activity.activity_type][1]
+            execution.fail(f"Cet opérateur n’est pas habilité au poste {label}.", 422)
         activity.assignee_id = worker.id
         return worker
     if action == "unblock":
@@ -222,6 +250,8 @@ def apply_transition(db, activity, user, action, payload, now):
     if worker.role in security.SCOPED_WORKSHOP_ROLES:
         execution.require_operator(db, worker, OPERATOR_ACTIONS[action])
     if action == "start":
+        if activity.category == "folding" and activity.activity_type == "cutting" and not has_pliage_station(worker, "cutting"):
+            execution.fail("L’accès au poste Coupe est nécessaire pour démarrer.", 403)
         if activity.status not in ("PENDING", "PAUSED"):
             execution.fail("Cette activité ne peut pas démarrer dans son état actuel.")
         if (db.scalar(select(Activity.id).filter_by(running_user_id=user.id))

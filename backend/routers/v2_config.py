@@ -48,7 +48,7 @@ def _validate_pliage_profile(user):
     if user.role not in security.SCOPED_WORKSHOP_ROLES:
         return
     if not security.valid_pliage_scope(user):
-        raise HTTPException(400, "Ce profil exige uniquement le poste Pliage dans AUTRES, sans rôle complémentaire.")
+        raise HTTPException(400, "Ce profil exige le poste Pliage comme poste de référence, sans rôle complémentaire.")
     if user.access_mode != "EMAIL":
         raise HTTPException(400, "Le profil Responsable Pliage utilise la connexion Bureau avec mot de passe.")
 
@@ -380,8 +380,25 @@ def set_supervisor_operator_access(
             raise HTTPException(422, "Définissez le PIN opérateur à 4 chiffres.")
     else:
         stations = []
+    pliage_stations = [station for station in user.stations if security.is_pliage_workshop_station(station)]
+    had_cutting = any(security.is_pliage_cutting_station(station) for station in pliage_stations)
+    if payload.pliage_cutting is not None and payload.pliage_cutting != had_cutting:
+        if payload.pliage_cutting:
+            cutting_station = db.query(models.Station).filter_by(
+                code=security.PLIAGE_CUTTING_STATION_CODE, material=models.StationRange.AUTRES,
+            ).one_or_none()
+            if cutting_station is None:
+                raise HTTPException(422, "Le poste Coupe n’est pas encore configuré.")
+            pliage_stations.append(cutting_station)
+        else:
+            cutting_activities = db.query(models.WorkshopInternalActivity.id).filter_by(
+                category="folding", activity_type="cutting", assignee_id=user_id,
+            ).filter(models.WorkshopInternalActivity.status != "COMPLETED")
+            if cutting_activities.first():
+                raise HTTPException(409, "Traitez les tâches Coupe en cours avant de retirer cet accès.")
+            pliage_stations = [station for station in pliage_stations if not security.is_pliage_cutting_station(station)]
     retained_codes = {station.code for station in stations}
-    removed_codes = {station.code for station in user.stations if not security.is_pliage_station(station)} - retained_codes
+    removed_codes = {station.code for station in user.stations if not security.is_pliage_workshop_station(station)} - retained_codes
     active_sessions = db.query(models.WorkshopSession).join(models.Planning, models.Planning.id == models.WorkshopSession.task_id).filter(
         models.WorkshopSession.active_user_id == user_id,
     )
@@ -397,7 +414,7 @@ def set_supervisor_operator_access(
         user.workshop_operator_pin_hash = security.get_password_hash(payload.operator_pin)
     elif not stations:
         user.workshop_operator_pin_hash = None
-    user.stations = [station for station in user.stations if security.is_pliage_station(station)] + stations
+    user.stations = pliage_stations + stations
     db.commit()
     db.refresh(user)
     return user
