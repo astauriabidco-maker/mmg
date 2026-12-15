@@ -76,7 +76,8 @@ def scoped_workshop_operator(user):
             and valid_pliage_scope(user))
 
 
-def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped_kiosk=False) -> dict:
+def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped_kiosk=False,
+                       require_workshop_assignment=False) -> dict:
     """Décode le JWT et vérifie que l'utilisateur existe encore et est actif."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -97,14 +98,14 @@ def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped
             str(payload.get("cv", "")), _credential_version(user.workshop_operator_pin_hash)
         ):
             raise HTTPException(401, "Session opérateur expirée")
-        if not allow_scoped_kiosk:
-            raise HTTPException(403, "Authentification chef requise")
-    elif (user.password_reset_at is not None or payload.get("supervisor_kiosk")) and not hmac.compare_digest(
+        if not allow_scoped_kiosk or (require_workshop_assignment and payload.get("workshop_assignment") is not True):
+            raise HTTPException(403, "Cette session ne donne pas accès aux affectations.")
+    elif user.password_reset_at is not None and not hmac.compare_digest(
         str(payload.get("cv", "")), _credential_version(user.pin_hash)
     ):
         raise HTTPException(status_code=401, detail="Session expirée après réinitialisation")
-    if payload.get("supervisor_kiosk") and not scoped_workshop_operator(user):
-        raise HTTPException(401, "Session chef expirée")
+    if payload.get("supervisor_kiosk"):
+        raise HTTPException(401, "Reconnectez-vous à la borne avec votre PIN.")
     if scoped_user and (user.role not in scoped_roles or not valid_pliage_scope(user)):
         area = "PVC et AUTRES · Pliage" if user.role == PVC_PLIAGE_LEAD_ROLE else "AUTRES · Pliage"
         raise HTTPException(403, f"Accès réservé à {area}")
@@ -120,7 +121,8 @@ def get_workshop_operator_user(token: str = Depends(oauth2_scheme), db: Session 
 
 
 def get_pvc_dispatch_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    return authenticate_token(token, db, scoped_roles=(PVC_PLIAGE_LEAD_ROLE,))
+    return authenticate_token(token, db, scoped_roles=(PVC_PLIAGE_LEAD_ROLE,),
+                              allow_scoped_kiosk=True, require_workshop_assignment=True)
 
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):

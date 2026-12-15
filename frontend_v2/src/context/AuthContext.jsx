@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import api, { setKioskSupervisorToken } from '../services/api';
+import api from '../services/api';
 import { isKioskMode, kioskSession } from '../utils/workshopKiosk';
 
 const AuthContext = createContext();
@@ -9,8 +9,6 @@ export const AuthProvider = ({ children }) => {
     const queryClient = useQueryClient();
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [supervisorUnlocked, setSupervisorUnlocked] = useState(false);
-    const supervisorTimer = useRef(null);
 
     useEffect(() => {
         const kiosk = kioskSession();
@@ -40,34 +38,6 @@ export const AuthProvider = ({ children }) => {
         window.addEventListener('mmg-auth-expired', handleAuthExpired);
         return () => window.removeEventListener('mmg-auth-expired', handleAuthExpired);
     }, [queryClient]);
-
-    const lockKioskSupervisor = () => {
-        window.clearTimeout(supervisorTimer.current);
-        setKioskSupervisorToken('');
-        queryClient.removeQueries({ queryKey: ['workshop'] });
-        setSupervisorUnlocked(false);
-    };
-
-    useEffect(() => {
-        const expire = () => lockKioskSupervisor();
-        window.addEventListener('mmg-supervisor-expired', expire);
-        return () => {
-            window.clearTimeout(supervisorTimer.current);
-            window.removeEventListener('mmg-supervisor-expired', expire);
-            setKioskSupervisorToken('');
-        };
-    }, [queryClient]);
-
-    const unlockKioskSupervisor = async (password, signal) => {
-        if (!user?.kiosk || !user.workshopOperatorEnabled) return false;
-        const { data } = await api.post('/workshop-kiosk/supervisor-session', { password }, { signal });
-        if (signal?.aborted || !data.access_token) return false;
-        window.clearTimeout(supervisorTimer.current);
-        setKioskSupervisorToken(data.access_token);
-        setSupervisorUnlocked(true);
-        supervisorTimer.current = window.setTimeout(lockKioskSupervisor, Math.max(0, data.expires_in - 3) * 1000);
-        return true;
-    };
 
     const login = async (username, pin) => {
         try {
@@ -105,7 +75,7 @@ export const AuthProvider = ({ children }) => {
         const { data } = await api.post('/workshop-kiosk/token', { pin, operator_id: operatorId }, { signal });
         if (signal?.aborted) throw new Error('Connexion annulée');
         const loggedInUser = { username: data.username, display_name: data.display_name, role: data.role, roles: data.roles, stations: data.stations, permissions: data.permissions, kiosk: true,
-            workshopOperatorEnabled: Boolean(data.supervisor_operator) };
+            workshopOperatorEnabled: Boolean(data.supervisor_operator), workshopAssignmentEnabled: data.workshop_assignment === true };
         await queryClient.cancelQueries();
         if (signal?.aborted) throw new Error('Connexion annulée');
         queryClient.clear();
@@ -116,7 +86,6 @@ export const AuthProvider = ({ children }) => {
     };
 
     const logout = () => {
-        lockKioskSupervisor();
         sessionStorage.removeItem('mmg-kiosk-auth');
         void queryClient.cancelQueries();
         queryClient.clear();
@@ -132,7 +101,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     return (
-        <AuthContext.Provider value={{ user, login, loginKiosk, logout, loading, supervisorUnlocked, unlockKioskSupervisor, lockKioskSupervisor }}>
+        <AuthContext.Provider value={{ user, login, loginKiosk, logout, loading }}>
             {!loading && children}
         </AuthContext.Provider>
     );

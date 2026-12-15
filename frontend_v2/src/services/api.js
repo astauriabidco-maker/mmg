@@ -3,9 +3,7 @@ import axios from 'axios';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const SAME_ORIGIN_API_BASE_URL = '/api';
-let kioskSupervisorToken = '';
-export const setKioskSupervisorToken = token => { kioskSupervisorToken = token; };
-export const getAccessToken = () => isKioskMode() ? kioskSupervisorToken || kioskSession()?.token || '' : localStorage.getItem('token') || '';
+export const getAccessToken = () => isKioskMode() ? kioskSession()?.token || '' : localStorage.getItem('token') || '';
 
 const api = axios.create({
     baseURL: API_BASE_URL,
@@ -40,12 +38,7 @@ api.interceptors.response.use(
 
         const status = error?.response?.status;
         const url = error?.config?.url || '';
-        if (status === 401 && !url.endsWith('/token') && !url.endsWith('/supervisor-session') && originalRequest?.headers?.Authorization === `Bearer ${getAccessToken()}`) {
-            if (kioskSupervisorToken) {
-                kioskSupervisorToken = '';
-                window.dispatchEvent(new Event('mmg-supervisor-expired'));
-                return Promise.reject(error);
-            }
+        if (status === 401 && !url.endsWith('/token') && originalRequest?.headers?.Authorization === `Bearer ${getAccessToken()}`) {
             sessionStorage.removeItem('mmg-kiosk-auth');
             delete api.defaults.headers.common['Authorization'];
             localStorage.removeItem('token');

@@ -45,8 +45,9 @@ def current_actor(db: Session = Depends(get_db), identity: dict = Depends(get_in
 
 
 def require_lead_session(identity=Depends(get_internal_activity_user)):
-    if identity.get("kiosk") and identity.get("role") in SCOPED_WORKSHOP_ROLES:
-        raise HTTPException(403, "Authentification chef requise")
+    if (identity.get("kiosk") and identity.get("role") in SCOPED_WORKSHOP_ROLES
+            and identity.get("workshop_assignment") is not True):
+        raise HTTPException(403, "Cette session ne donne pas accès aux affectations.")
 
 
 def mutate(db, user, action, request, activity_id=None):

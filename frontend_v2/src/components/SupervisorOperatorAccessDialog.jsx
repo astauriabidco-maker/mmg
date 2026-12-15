@@ -45,7 +45,7 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
         onCancel={event => { if (pending) event.preventDefault(); else onClose(); }}
         className="m-auto max-h-[90dvh] w-full max-w-xl overflow-auto rounded-xl border bg-white p-6 backdrop:bg-slate-950/60">
         <h2 className="mb-2 text-xl font-bold">Accès opérateur de {user.first_name || user.username}</h2>
-        <p className="mb-4">Le PIN ouvre ses propres tâches à la borne. Les droits de chef restent accessibles avec son mot de passe.</p>
+        <p className="mb-4">Ce PIN ouvre ses propres tâches et les affectations PVC et Pliage à la borne.</p>
         <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(false); }}>
             <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2">
                 <legend className="mb-2 font-semibold">Postes où il intervient comme opérateur</legend>

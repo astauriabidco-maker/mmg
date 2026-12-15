@@ -1,7 +1,6 @@
 import WorkshopOperatorLot from '../components/WorkshopOperatorLot';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
-import SupervisorUnlockButton from '../components/SupervisorUnlockButton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { InternalActivitiesOperator } from '../components/WorkshopInternalActivities';
@@ -399,7 +398,6 @@ function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
             </div>{!user?.kiosk && !embedded && <Button variant="secondary" onClick={() => navigate(`/dashboard/${encodeURIComponent(firstStationCode)}`)}>Postes atelier</Button>}<Button variant="secondary" onClick={() => optionsDrawer.current?.close()}>Fermer les options</Button></dialog></div>
                 <div className="operator-session-controls">
                     
-                    {user?.kiosk && user.workshopOperatorEnabled && <SupervisorUnlockButton disabled={leaveBlocked || Boolean(dialog)} />}
                     {!embedded && <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && leaveBlocked} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>}
                     {user?.kiosk && (pending || attempt.current) && <p className="text-sm">Enregistrement à confirmer : restez sur cet écran avant de le libérer.</p>}
                 </div>

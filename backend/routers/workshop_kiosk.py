@@ -1,4 +1,4 @@
-"""PIN-only operator access. No assignments, task sessions or production writes."""
+"""PIN sign-in for operators and explicitly configured workshop supervisors."""
 from datetime import timedelta
 from enum import Enum
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -40,10 +40,6 @@ class KioskCredentials(BaseModel):
     operator_id: int | None = Field(default=None, gt=0, strict=True)
     pin: str = Field(min_length=4, max_length=4, pattern=r"^[0-9]{4}$", repr=False)
 
-class SupervisorCredentials(BaseModel):
-    password: str = Field(min_length=8, max_length=256, repr=False)
-
-
 def eligible_operator(user):
     return security.scoped_workshop_operator(user) or (user.role == "OPERATOR" and user.is_active
             and set(user.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"})
@@ -81,7 +77,8 @@ def kiosk_operators(response: Response, db: Session = Depends(database.get_db), 
 
 
 @router.post("/token")
-def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = Depends(database.get_db)):
+def kiosk_token(credentials: KioskCredentials, request: Request, response: Response,
+                db: Session = Depends(database.get_db)):
     # Use the socket peer, never a caller-controlled forwarded-IP header.
     key = (request.client.host if request.client else "unknown", "workshop-kiosk")
     remaining = kiosk_rate_limiter.check_blocked(key)
@@ -92,6 +89,12 @@ def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = D
         query = query.filter(models.User.id == credentials.operator_id)
     # Compatibility for terminals not yet refreshed during rollout; ambiguous PINs stay denied.
     candidates = query.all()
+    supervisor_key = None
+    if credentials.operator_id is not None and candidates and security.scoped_workshop_operator(candidates[0]):
+        supervisor_key = ("workshop-supervisor", str(credentials.operator_id))
+        remaining = kiosk_rate_limiter.check_blocked(supervisor_key)
+        if remaining:
+            raise HTTPException(429, "Trop de tentatives. Réessayez plus tard.", headers={"Retry-After": str(remaining)})
     matches = []
     for user in candidates:
         if not eligible_operator(user):
@@ -109,6 +112,8 @@ def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = D
     # Never choose the first account when legacy PINs collide. No identity disclosure.
     if len(matches) != 1:
         kiosk_rate_limiter.record_failure(key)
+        if supervisor_key is not None:
+            kiosk_rate_limiter.record_failure(supervisor_key)
         raise HTTPException(401, "Accès impossible avec ce PIN. Vérifiez-le ou contactez le responsable.")
     user = matches[0]
     permissions = operator_permissions(db, user)
@@ -116,37 +121,18 @@ def kiosk_token(credentials: KioskCredentials, request: Request, db: Session = D
         kiosk_rate_limiter.record_failure(key)
         raise HTTPException(401, "Accès impossible avec ce PIN. Vérifiez-le ou contactez le responsable.")
     kiosk_rate_limiter.reset(key)
+    if supervisor_key is not None:
+        kiosk_rate_limiter.reset(supervisor_key)
     stations = [station.code for station in user.stations]
     scoped = security.scoped_workshop_operator(user)
     pin_hash = user.workshop_operator_pin_hash if scoped else user.pin_hash
     token = security.create_access_token(
         {"sub": user.username, "role": user.role, "roles": user.role_names, "stations": stations,
-         "permissions": [] if scoped else permissions, "kiosk": True},
+         "permissions": [] if scoped else permissions, "kiosk": True, "workshop_assignment": scoped},
         expires_delta=timedelta(minutes=30), credential_hash=pin_hash,
     )
+    response.headers["Cache-Control"] = "no-store"
     return {"access_token": token, "token_type": "bearer", "username": user.username,
             "display_name": user.first_name or user.username, "role": user.role, "roles": user.role_names,
-            "stations": stations, "permissions": permissions, "supervisor_operator": scoped}
-
-
-@router.post("/supervisor-session")
-def supervisor_session(credentials: SupervisorCredentials, request: Request, response: Response,
-                       identity=Depends(security.get_workshop_operator_user), db: Session = Depends(database.get_db)):
-    if identity.get("role") != security.PVC_PLIAGE_LEAD_ROLE or identity.get("kiosk") is not True:
-        raise HTTPException(403, "Ouvrez d’abord votre session atelier.")
-    user = db.query(models.User).filter_by(username=identity["sub"]).one()
-    key = (request.client.host if request.client else "unknown", f"supervisor:{user.id}")
-    remaining = kiosk_rate_limiter.check_blocked(key)
-    if remaining:
-        raise HTTPException(429, "Trop de tentatives. Réessayez plus tard.", headers={"Retry-After": str(remaining)})
-    if not security.verify_password(credentials.password, user.pin_hash):
-        kiosk_rate_limiter.record_failure(key)
-        raise HTTPException(401, "Mot de passe chef incorrect.")
-    kiosk_rate_limiter.reset(key)
-    lifetime = timedelta(minutes=5)
-    token = security.create_access_token(
-        {"sub": user.username, "role": user.role, "roles": user.role_names, "supervisor_kiosk": True},
-        expires_delta=lifetime, credential_hash=user.pin_hash,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return {"access_token": token, "expires_in": int(lifetime.total_seconds())}
+            "stations": stations, "permissions": permissions, "supervisor_operator": scoped,
+            "workshop_assignment": scoped}

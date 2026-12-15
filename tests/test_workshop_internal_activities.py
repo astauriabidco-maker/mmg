@@ -387,24 +387,24 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     assert password_login.json()["workshop_operator_enabled"] is True
     assert password_login.json()["permissions"] == []
     chief = bearer(password_login.json()["access_token"])
+    assert session.json()["workshop_assignment"] is True
+    legacy_session = bearer(security.create_access_token(
+        {"sub": username, "role": security.PVC_PLIAGE_LEAD_ROLE, "kiosk": True},
+        credential_hash=db.get(m.User, user_id).workshop_operator_pin_hash,
+    ))
     for url in ("/v2/workshop/orders", "/v2/workshop/resources", PATH + "/catalog", PATH + "?mine=false"):
-        assert api.get(url, headers=operator).status_code == 403
-
-    assert api.post("/workshop-kiosk/supervisor-session", headers=chief, json={"password": password}).status_code == 403
-    assert api.post("/workshop-kiosk/supervisor-session", headers=operator,
-                    json={"password": "erreur-synthetique"}).status_code == 401
-    elevated = api.post("/workshop-kiosk/supervisor-session", headers=operator, json={"password": password})
-    assert elevated.status_code == 200 and elevated.json()["expires_in"] == 300, elevated.text
-    kiosk_chief = bearer(elevated.json()["access_token"])
-    assert api.get("/v2/workshop/orders", headers=kiosk_chief).status_code == 200
-    assert api.get("/v2/stock/products", headers=kiosk_chief).status_code == 403
+        assert api.get(url, headers=legacy_session).status_code == 403
+        assert api.get(url, headers=operator).status_code == 200
+    assert api.get("/v2/workshop/orders?bureau=true", headers=operator).status_code == 403
+    assert api.get("/v2/stock/products", headers=operator).status_code == 403
+    assert api.get("/v2/config/users", headers=operator).status_code == 403
 
     positions = [payload()["positions"][0], {**payload()["positions"][0], "reference": "P2"}]
     order = released(db, payload(source_id="single-chief-operator", positions=positions))
     target, other = (position["operations"][0]["id"] for position in order["positions"])
     self_assignment = f"/v2/workshop/tasks/{target}/assign"
-    assert api.patch(self_assignment, headers=operator, json={"assigned_to": username}).status_code == 403
-    assigned = api.patch(self_assignment, headers=kiosk_chief, json={"assigned_to": username})
+    assert api.patch(self_assignment, headers=legacy_session, json={"assigned_to": username}).status_code == 403
+    assigned = api.patch(self_assignment, headers=operator, json={"assigned_to": username})
     assert assigned.status_code == 200 and assigned.json()["assigned_to"] == username, assigned.text
     assert api.patch(f"/v2/workshop/tasks/{other}/assign", headers=chief, json={"assigned_to": "alice"}).status_code == 200
     for headers in (chief, operator):
@@ -418,11 +418,11 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
                          json={"request_id": "self-complete", "quantity": 3})
     assert completed.status_code == 200 and completed.json()["completed_quantity"] == 3, completed.text
 
-    folding = send(api, "POST", "", chief, {**CREATE, "category": "folding", "activity_type": "folding",
+    folding = send(api, "POST", "", operator, {**CREATE, "category": "folding", "activity_type": "folding",
                                           "title": "Pliage synthétique"}, expected=201)
     route = f"/{folding['id']}"
-    send(api, "PATCH", route + "/assignment", operator, {"revision": folding["revision"], "operator_id": user_id}, expected=403)
-    assigned_folding = send(api, "PATCH", route + "/assignment", chief, {"revision": folding["revision"], "operator_id": user_id})
+    send(api, "PATCH", route + "/assignment", legacy_session, {"revision": folding["revision"], "operator_id": user_id}, expected=403)
+    assigned_folding = send(api, "PATCH", route + "/assignment", operator, {"revision": folding["revision"], "operator_id": user_id})
     assert api.get(PATH, headers=operator).json() == [assigned_folding]
     running = send(api, "POST", route + "/start", operator, {"revision": assigned_folding["revision"]})
     assert running["status"] == "IN_PROGRESS" and running["assignee_id"] == user_id
@@ -433,6 +433,6 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
 
     assert api.patch(access_route, headers=admin, json={}).status_code == 200
     assert api.get("/v2/workshop/tasks", headers=operator).status_code == 401
-    assert api.get("/v2/workshop/orders", headers=kiosk_chief).status_code == 401
+    assert api.get("/v2/workshop/orders", headers=operator).status_code == 401
     assert api.get("/v2/workshop/orders", headers=chief).status_code == 200
     assert api.get("/v2/workshop/tasks", headers=chief).status_code == 403

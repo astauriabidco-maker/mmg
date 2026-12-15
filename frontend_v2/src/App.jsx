@@ -76,24 +76,25 @@ const DefaultDashboardRedirect = () => {
 };
 
 function UserRoutes({ children }) {
-    const { user, supervisorUnlocked } = useAuth();
-    const { pathname } = useLocation();
+    const { user } = useAuth();
+    const { pathname, search } = useLocation();
     if (userHasRole(user, PVC_PLIAGE_LEAD_ROLE)) {
-        if (user.kiosk && !supervisorUnlocked) {
+        if (user.kiosk && !user.workshopAssignmentEnabled) {
             return <Routes>
                 <Route path="/workshop/tasks" element={<WorkshopTasksPage />} />
                 <Route path="*" element={<Navigate to={pathname.startsWith(PLIAGE_HOME) ? '/workshop/tasks?atelier=AUTRES' : '/workshop/tasks'} replace />} />
             </Routes>;
         }
+        const startingWorkshop = new URLSearchParams(search).get('atelier') === 'AUTRES' ? PLIAGE_HOME : PVC_HOME;
         return (
             <Routes>
                 <Route path={PVC_HOME} element={<WorkshopPvcPliagePage workshop="PVC" />} />
                 <Route path={PLIAGE_HOME} element={<WorkshopPvcPliagePage workshop="PLIAGE" />} />
-                {user.workshopOperatorEnabled && !user.kiosk && <>
+                {user.workshopOperatorEnabled && <>
                     <Route path={PVC_HOME + '/mes-taches'} element={<WorkshopPvcPliagePage workshop="PVC" personal />} />
                     <Route path={PLIAGE_HOME + '/mes-taches'} element={<WorkshopPvcPliagePage workshop="PLIAGE" personal />} />
                 </>}
-                <Route path="*" element={<Navigate to={PVC_HOME} replace />} />
+                <Route path="*" element={<Navigate to={user.kiosk ? startingWorkshop + '/mes-taches' : PVC_HOME} replace />} />
             </Routes>
         );
     }

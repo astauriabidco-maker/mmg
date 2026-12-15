@@ -257,7 +257,7 @@ def atelier_visual(position_id: int, detail: bool = False, part: operator_sheets
     position = db.get(models.Order, position_id)
     if position is None or position.workshop_batch is None:
         raise HTTPException(404, "Visuel atelier introuvable.")
-    if service.pvc_lead(user) and not current_user.get("kiosk"):
+    if service.pvc_lead(user) and (not current_user.get("kiosk") or current_user.get("workshop_assignment") is True):
         if not service.pvc_position(position):
             raise HTTPException(404, "Visuel atelier introuvable.")
     elif not service.dispatcher(db, user):

@@ -8,7 +8,6 @@ import Alert from './ui/Alert';
 import Button from './ui/Button';
 import Input from './ui/Input';
 import mmgLogo from '../assets/mmg-make-metal.webp';
-import SupervisorUnlockButton from './SupervisorUnlockButton';
 
 const endpoint = '/v2/workshop/internal-activities';
 const fieldClass = 'block w-full rounded-lg border border-slate-400 bg-white px-3 py-2 text-slate-900';
@@ -171,12 +170,13 @@ function ReasonAction({ label, confirm, writer, blocked, onSubmit }) {
     </form>;
 }
 
-export function InternalActivitiesManager({ user, pliageOnly = false }) {
+export function InternalActivitiesManager({ user, pliageOnly = false, onDraftChange }) {
     const query = useActivityList(user, false);
     const catalog = useQuery({ queryKey: ['workshop', 'internal-activities-catalog', user?.username],
         queryFn: async () => (await api.get(endpoint + '/catalog')).data });
     const writer = useActivityWriter();
     const [category, setCategory] = useState('');
+    useEffect(() => { onDraftChange?.({ dirty: false, busy: writer.locked }); }, [writer.locked, onDraftChange]);
     const activities = query.data || [];
     const now = useActivityClock(activities);
     const displayed = activities.filter(activity => !category || activity.category === category);
@@ -289,7 +289,6 @@ export function InternalActivitiesOperator({ embedded = false, onDraftChange }) 
             <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
                 <div><h1 className="text-2xl font-black md:text-3xl">{user?.workshopOperatorEnabled ? 'Mes tâches de Pliage' : 'AUTRES · Activités internes'}</h1><p>{user?.display_name || user?.username}</p></div>
                 {!embedded && <div className="flex flex-wrap gap-2">
-                    {user?.kiosk && user.workshopOperatorEnabled && <SupervisorUnlockButton disabled={writer.locked || Boolean(reasonAction)} pliage />}
                     <Button variant="secondary" className="min-h-12" disabled={writer.locked} onClick={() => navigate('/workshop/tasks')}>Mes fiches de fabrication</Button>
                     <Button className="min-h-12" disabled={writer.locked} onClick={() => { logout(); navigate('/atelier', { replace: true }); }}>Terminé sur cet écran</Button>
                 </div>}

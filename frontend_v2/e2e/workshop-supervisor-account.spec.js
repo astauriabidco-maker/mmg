@@ -11,27 +11,33 @@ const task = {
     quantity: 1, completed_quantity: 0, available_quantity: 1,
 };
 
-test('la borne garde le même compte et demande le mot de passe avant les affectations', async ({ page }) => {
+test('un seul PIN ouvre les tâches et les affectations du chef sur la borne', async ({ page }) => {
+    await page.clock.install();
     await page.routeWebSocket(/\/ws\//, () => {});
     const assignmentReads = [];
+    const signIns = [];
     await page.route('**/api/**', async route => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
         if (path.endsWith('/workshop-kiosk/operators')) return route.fulfill({ json: [{ id: 1, display_name: 'MOMO' }] });
         if (path.endsWith('/workshop-kiosk/token')) {
+            signIns.push(path);
+            expect(request.postDataJSON()).toEqual({ operator_id: 1, pin: '4891' });
             return route.fulfill({ json: {
                 access_token: 'pin-recette', username, display_name: 'MOMO', role, roles: [role],
-                permissions, stations, supervisor_operator: true,
+                permissions, stations, supervisor_operator: true, workshop_assignment: true,
             } });
         }
-        if (path.endsWith('/workshop-kiosk/supervisor-session')) {
-            expect(request.headers().authorization).toBe('Bearer pin-recette');
-            return request.postDataJSON().password === 'synthetique-bureau' ?
-                route.fulfill({ json: { access_token: 'chef-recette', expires_in: 300 } }) :
-                route.fulfill({ status: 401, json: {} });
-        }
+        if (request.method() !== 'GET') throw new Error('Un seul appel de connexion PIN est attendu.');
         if (path.endsWith('/workshop/orders')) assignmentReads.push(request.headers().authorization);
         if (path.endsWith('/workshop/resources')) return route.fulfill({ json: { operators: [], stations: [], pvc_responsibles: ['MOMO'] } });
+        if (path.endsWith('/internal-activities/catalog')) {
+            expect(request.headers().authorization).toBe('Bearer pin-recette');
+            return route.fulfill({ json: {
+                operators: [{ id: 1, username, label: 'MOMO', pliage: true }],
+                categories: [{ code: 'folding', label: 'Pliage', types: [{ code: 'folding', label: 'Pliage' }] }],
+            } });
+        }
         if (path.endsWith('/workshop/tasks')) return route.fulfill({ json: [task] });
         return route.fulfill({ json: [] });
     });
@@ -41,24 +47,20 @@ test('la borne garde le même compte et demande le mot de passe avant les affect
     await page.getByLabel('PIN personnel', { exact: true }).fill('4891');
     await page.getByRole('button', { name: 'Accéder à mes tâches' }).click();
     await expect(page.getByRole('heading', { name: 'Position P1' })).toBeVisible();
-    await page.goto('/atelier/pvc');
-    await expect(page).toHaveURL(/\/workshop\/tasks$/);
-    expect(assignmentReads).toEqual([]);
 
-    await page.getByRole('button', { name: 'Affecter les tâches', exact: true }).click();
-    const modal = page.getByRole('dialog', { name: 'Ouvrir les affectations' });
-    await modal.getByLabel('Mot de passe chef').fill('erreur-synthetique');
-    await modal.getByRole('button', { name: 'Ouvrir', exact: true }).click();
-    await expect(modal.getByRole('alert')).toHaveText('Mot de passe chef incorrect.');
-    await modal.getByLabel('Mot de passe chef').fill('synthetique-bureau');
-    await modal.getByRole('button', { name: 'Ouvrir', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Mon espace chef d’atelier' })).toBeVisible();
+    const modes = page.getByRole('navigation', { name: 'Mode de travail' });
+    await modes.getByRole('button', { name: 'Affecter les tâches', exact: true }).click();
     await expect(page.getByText('Responsable PVC : MOMO')).toBeVisible();
-    expect(assignmentReads).toContain('Bearer chef-recette');
-    await page.getByRole('button', { name: 'Mes tâches', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Position P1' })).toBeVisible();
-    await page.goto('/atelier/pvc');
-    await expect(page).toHaveURL(/\/workshop\/tasks$/);
+    expect(assignmentReads).toContain('Bearer pin-recette');
+    await expect(page.getByLabel('Mot de passe chef')).toHaveCount(0);
+    await page.getByRole('button', { name: 'AUTRES · Pliage', exact: true }).click();
+    await expect(page.getByText('Créer une tâche de pliage')).toBeVisible();
+    await modes.getByRole('button', { name: 'Mes tâches', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Mes tâches de Pliage' })).toBeVisible();
+    expect(signIns).toEqual(['/api/workshop-kiosk/token']);
+    await modes.getByRole('button', { name: 'Affecter les tâches', exact: true }).click();
+    await page.clock.fastForward(91000);
+    await expect(page.getByRole('heading', { name: 'Bienvenue chez MMG' })).toBeVisible();
 });
 
 test('la session Bureau du chef propose ses tâches PVC et Pliage dans le même espace', async ({ page }) => {
