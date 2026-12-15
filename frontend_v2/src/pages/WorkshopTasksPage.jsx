@@ -1,7 +1,7 @@
 import WorkshopOperatorLot from '../components/WorkshopOperatorLot';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { InternalActivitiesOperator } from '../components/WorkshopInternalActivities';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -39,6 +39,48 @@ const actionPermissions = { start: 'planning:start', pause: 'planning:pause', co
 const pauseReasons = ['Pause prévue', 'Changement d’outil', 'Réglage du poste', 'Consigne du chef', 'Autre pause'];
 const blockingReasons = ['Pièce manquante', 'Matière manquante', 'Panne machine', 'Défaut qualité', 'Consigne technique à préciser', 'Sécurité au poste', 'Autre blocage'];
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3';
+const positionInstruction = task => task?.bureau_spec?.instructions?.trim() || '';
+const orderInstruction = task => task?.order_notes?.trim() || '';
+const compactInstructionMedia = '(min-width: 901px) and (max-height: 850px)';
+const isCompactInstructionLayout = () => window.matchMedia(compactInstructionMedia).matches;
+function subscribeCompactInstructionLayout(callback) {
+    const media = window.matchMedia(compactInstructionMedia);
+    media.addEventListener('change', callback);
+    return () => media.removeEventListener('change', callback);
+}
+
+function OrderBureauInstructions({ tasks }) {
+    const notesByPosition = new Map(tasks.filter(positionInstruction).map(task => [task.position_reference, positionInstruction(task)]));
+    const notes = [...notesByPosition.entries()];
+    const general = orderInstruction(tasks.find(orderInstruction));
+    if (!general && !notes.length) return null;
+
+    return <aside className="operator-order-instructions" aria-label="Consigne du Bureau">
+        <strong>Consigne du Bureau</strong>
+        {notes.slice(0, 2).map(([reference, note]) => <p key={reference}><b>Position {reference} · </b>{note}</p>)}
+        {notes.length > 2 && <small>{notes.length - 2} autre{notes.length > 3 ? 's' : ''} position{notes.length > 3 ? 's' : ''} avec consigne</small>}
+        {general && <p><b>Chantier · </b>{general}</p>}
+    </aside>;
+}
+
+function TaskBureauInstructions({ task, position, general, updated, acknowledge, openDetails }) {
+    return <section aria-label="Consignes du bureau" className="operator-bureau-note">
+        <AlertTriangle aria-hidden="true" />
+        <div>
+            {updated ? <h3 role="alert">Consigne mise à jour</h3> : <h3>Consignes du bureau</h3>}
+            <div className="operator-instruction-text">
+                {position && <p><b>Position · </b>{position}</p>}
+                {general && general !== position && <p><b>Chantier · </b>{general}</p>}
+                {!position && !general && <p>Aucune consigne complémentaire.</p>}
+            </div>
+            <small>Date attendue : {formatDate(task.due_date)} · Révision {task.revision ?? '—'}</small>
+        </div>
+        <div className="operator-bureau-actions">
+            <Button onClick={openDetails}>Détails</Button>
+            {updated && <Button onClick={acknowledge}>Consignes relues</Button>}
+        </div>
+    </section>;
+}
 
 const ownsRunningTask = (task, username) => running(task) && !task.machine_running &&
     (owner(task) === username || task.active_operators?.some(person => person.username === username));
@@ -105,8 +147,8 @@ function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
     const [pending, setPending] = useState(false);
     const [failure, setFailure] = useState(null);
     const [notice, setNotice] = useState(null);
-    const [bureauChanged, setBureauChanged] = useState(false);
-    const bureauSnapshot = useRef(null);
+    const [bureauChanges, setBureauChanges] = useState(() => new Map());
+    const bureauSnapshots = useRef(new Map());
     const [online, setOnline] = useState(() => navigator.onLine);
     const [socketConnected, setSocketConnected] = useState(false);
     const [now, setNow] = useState(Date.now());
@@ -213,18 +255,65 @@ function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
         .sort((a, b) => Number(Boolean(running(b) && (owner(b) === user?.username || b.active_operators?.some(person => person.username === user?.username)))) - Number(Boolean(running(a) && (owner(a) === user?.username || a.active_operators?.some(person => person.username === user?.username)))) || Number(canStartTask(b)) - Number(canStartTask(a)));
     const inView = (task, view) => view === 'all' || (view === 'done' ? myFinished(task) : view === 'waiting' ? !myFinished(task) && !ownSplitActive(task,user?.username) && !(running(task) && !task.split_assignment) && !canStartTask(task) : !myFinished(task) && (ownSplitActive(task,user?.username) || (running(task) && !task.split_assignment) || canStartTask(task)));
     const visibleTasks = filteredTasks.filter(task => inView(task, taskView));
-    const orderGroups = [...new Set(visibleTasks.map(task => task.order_id ?? task.order_reference))].map(key => ({ key, tasks: visibleTasks.filter(task => (task.order_id ?? task.order_reference) === key) }));
+    const orderKey = task => task.order_id ?? task.order_reference;
+    const orderGroups = [...new Set(visibleTasks.map(orderKey))].map(key => ({
+        key,
+        tasks: visibleTasks.filter(task => orderKey(task) === key),
+        assignedTasks: tasks.filter(task => orderKey(task) === key),
+    }));
     useEffect(() => {
         if (selectedId === null && filteredTasks.length) setSelectedId((filteredTasks.find(task => inView(task, 'ready')) || filteredTasks[0]).id);
     }, [filteredTasks, selectedId]);
     const selected = tasks.find(task => task.id === selectedId);
+    const taskInstruction = positionInstruction(selected);
+    const generalInstruction = orderInstruction(selected);
+    const bureauChange = bureauChanges.get(selected?.id);
+    const hasInstructions = Boolean(taskInstruction || generalInstruction);
+    const showInstructionsBeforeAction = hasInstructions || bureauChange === 'instruction';
+    const compactInstructions = useSyncExternalStore(subscribeCompactInstructionLayout, isCompactInstructionLayout);
     useEffect(() => {
-        if (!selected) { bureauSnapshot.current = null; setBureauChanged(false); return; }
-        const signature = JSON.stringify([selected.order_priority, selected.due_date]);
-        if (bureauSnapshot.current?.id === selected.id && bureauSnapshot.current.signature !== signature) setBureauChanged(true);
-        else if (bureauSnapshot.current?.id !== selected.id) setBureauChanged(false);
-        bureauSnapshot.current = { id: selected.id, signature };
-    }, [selected?.id, selected?.order_priority, selected?.due_date]);
+        if (!tasks.length) return;
+        const snapshots = new Map();
+        const changes = new Map();
+        for (const task of tasks) {
+            const instruction = JSON.stringify([positionInstruction(task), orderInstruction(task)]);
+            const schedule = JSON.stringify([task.order_priority, task.due_date]);
+            const previous = bureauSnapshots.current.get(task.id);
+            if (previous?.instruction !== undefined && previous.instruction !== instruction) {
+                changes.set(task.id, 'instruction');
+            } else if (previous?.schedule !== undefined && previous.schedule !== schedule) {
+                changes.set(task.id, 'schedule');
+            }
+            snapshots.set(task.id, { instruction, schedule });
+        }
+        bureauSnapshots.current = snapshots;
+        if (!changes.size) return;
+        setBureauChanges(current => {
+            const pending = new Map(current);
+            for (const [id, change] of changes) {
+                if (change === 'instruction' || !pending.has(id)) pending.set(id, change);
+            }
+            return pending;
+        });
+    }, [tasks]);
+    function acknowledgeBureauChange() {
+        setBureauChanges(current => {
+            const pending = new Map(current);
+            pending.delete(selected.id);
+            return pending;
+        });
+    }
+    const bureauNotice = bureauChange && <Alert tone="warning" announcement="assertive" className="operator-bureau-change">
+        <p>{bureauChange === 'instruction' ? 'Consigne mise à jour' : 'Consignes modifiées : vérifiez la priorité et la date avant de poursuivre.'}</p>
+        {dialog && bureauChange === 'instruction' && hasInstructions && <div className="operator-instruction-text">
+            {taskInstruction && <p><b>Position · </b>{taskInstruction}</p>}
+            {generalInstruction && generalInstruction !== taskInstruction && <p><b>Chantier · </b>{generalInstruction}</p>}
+        </div>}
+        <Button onClick={acknowledgeBureauChange}>Consignes relues</Button>
+    </Alert>;
+    const bureauInstructions = selected && <TaskBureauInstructions task={selected} position={taskInstruction}
+        general={generalInstruction} updated={bureauChange === 'instruction' && !dialog} acknowledge={acknowledgeBureauChange}
+        openDetails={() => detailsDrawer.current?.showModal()} />;
     const myShare = selected?.my_quantity_share;
     const ownActive = selected && !selected.machine_running && running(selected) &&
         (selected.split_assignment ? ownSplitActive(selected,user?.username) : owner(selected) === user?.username);
@@ -425,6 +514,7 @@ function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
                     </div>
                     {orderGroups.map(group => ({...group, tasks:group.tasks.filter(task=>!referenceSearch.trim()||`${task.order_reference} ${task.position_reference}`.toLocaleLowerCase().includes(referenceSearch.trim().toLocaleLowerCase()))})).filter(group=>group.tasks.length).map(group => <div key={group.key} className="operator-order-group">
                         <h3>Commande {group.tasks[0].order_reference}</h3>
+                        <OrderBureauInstructions tasks={group.assignedTasks} />
                         <div aria-label="Lots du chantier">{[...new Set(group.tasks.map(task => task.station))].map(code => {
                             const anchor = group.tasks.find(task => task.station === code);
                             const members = lotPositions(tasks, anchor);
@@ -467,6 +557,7 @@ waitingForResume ? <p role="status">Chargement de vos tâches…</p> :
 {!selected ? <div className="operator-empty"><h2>Votre poste est prêt</h2><p>Sélectionnez une fiche pour consulter le plan et commencer.</p><Button onClick={()=>taskDrawer.current?.showModal()}>Choisir une tâche</Button>{timerReviewButton}</div> : <>
 <section aria-label="Fiche technique de la position" className="operator-technical-panel">
 <header className="operator-technical-head"><div><p><strong>{stationLabel(selected)}</strong> · Commande {selected.order_reference}</p><h2><small>Position</small> {selected.position_reference}</h2></div><div className="operator-status"><WorkshopSignalBadges signals={signalsFor(selected)}/></div></header>
+{compactInstructions && showInstructionsBeforeAction && bureauInstructions}
 <div className="operator-plan"><WorkshopPositionCard key={selected.id} position={{...selected,reference:selected.position_reference,id:selected.position_id}} showOperations={false} prominent visualOnly /></div>
 <p className="operator-position-summary" aria-label="Repères de la position">
     {[
@@ -475,14 +566,15 @@ waitingForResume ? <p role="status">Chargement de vos tâches…</p> :
         selected.width != null || selected.height != null ? `${selected.width ?? '—'} × ${selected.height ?? '—'} mm` : null,
     ].filter(Boolean).join(' · ')}
 </p>
-<section aria-label="Consignes du bureau" className="operator-bureau-note"><AlertTriangle aria-hidden="true"/><div><h3>Consignes du bureau</h3><p>{selected.bureau_spec?.instructions || selected.order_notes || 'Aucune consigne complémentaire.'}</p><small>Date attendue : {formatDate(selected.due_date)} · Révision {selected.revision ?? '—'}</small></div><Button onClick={()=>detailsDrawer.current?.showModal()}>Détails</Button></section>
+{!showInstructionsBeforeAction && bureauInstructions}
 {next && <section aria-label="Relais vers le poste suivant" className="operator-next"><span><strong>Poste suivant · {stationLabel(next)}</strong> · {relayOwner(next)||'Sans opérateur'} · {relayStatus(next)} · {next.available_quantity} pièce(s) disponible(s)</span>{canGoToNext && <Button disabled={disabled} onClick={()=>{setStation('');setTeam('');selectOperation(next.id);}}>Passer au poste suivant</Button>}</section>}
 </section>
 <section className="operator-production-pane" aria-label="Production et actions">
 <section aria-label="Bilan de production" className="operator-production-summary">{[[summary.good,'Pièces bonnes','operator-good'],[summary.remaining,'Restantes à faire','operator-remaining'],[summary.scrap,'Rebuts cumulés','operator-scrap']].map(([count,label,style])=><div key={label} className={style}><span>{label}</span><strong>{count}</strong></div>)}</section>
 <div className="operator-operation-progress"><progress aria-label={myShare ? 'Avancement de votre part' : 'Avancement de l’opération'} value={summary.good} max={Math.max(1,Number(displayedQuantity)||1)}/><span>{summary.good} / {displayedQuantity} · {displayedQuantity>0?Math.round(summary.good/displayedQuantity*100):0} %</span></div>
-{bureauChanged && !dialog && <Alert tone="warning" announcement="assertive"><p>Consignes modifiées : vérifiez la priorité et la date avant de poursuivre.</p><Button onClick={()=>setBureauChanged(false)}>Consignes relues</Button></Alert>}
+{!dialog && bureauChange === 'schedule' && bureauNotice}
 <section aria-label="Prochaine action" className="operator-primary-zone">
+{!compactInstructions && showInstructionsBeforeAction && bureauInstructions}
 {blocked && <div className="operator-block-state" role="alert"><strong>Opération bloquée · contrôle du chef requis</strong><p>{selected.issue_notes || 'Le chef d’atelier doit lever ce blocage avant reprise.'}</p></div>}
 {selected.machine_running && <p className="operator-machine-notice">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Aucune pièce validée automatiquement.</p>}{!blocked && !blockRelease && !notice?.receipt && <p className="operator-action-help">{terminal ? (myShare ? 'Votre part est terminée.' : 'Cette opération est terminée.') : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Cycle autonome : terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Votre temps de participation est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le plan et les consignes.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : selected.active_lot ? 'Position dans un lot · suivi dans Mes fiches.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>}
 {myShare && <p className="operator-action-help"><strong>Votre part · {pieceCount(myShare.quantity)}</strong> · Position entière {selected.completed_quantity || 0} / {selected.quantity} bonnes</p>}
@@ -502,7 +594,7 @@ waitingForResume ? <p role="status">Chargement de vos tâches…</p> :
 <Button className="operator-issue-action" disabled={disabled || !ownActive || !can('planning:report_issue')} onClick={()=>{setDialog('issue');setReason('');}}><AlertTriangle aria-hidden="true"/>Signaler un blocage</Button>
 </div><div className="operator-context-actions">{!selected.split_assignment && primary?.action !== 'start' && !blocked && !terminal && !ownActive && !ownMachine && !ownOtherActive && <Button disabled={disabled || running(selected) || assignedParticipant || ownOtherActive || available(selected)<=0 || !can('planning:start')} onClick={()=>submit('start')}>{selected.status==='PAUSED'?'Reprendre':'Démarrer'}</Button>}{assignedParticipant && ownParticipation && <Button disabled={disabled || !can('planning:pause')} onClick={()=>{setDialog('leave');setReason('');}}>Quitter la tâche</Button>}</div><section className="operator-time-followup" aria-label="Temps de l’opération"><h3>Temps et suivi</h3><div className="operator-time-summary"><div><h3>Temps opérateur</h3><p aria-label="Temps actif">{formatTime(Number((myShare ? myShare.active_seconds : selected.active_seconds)||0)+elapsed)}</p><small>{ownActive?'Temps cumulé · en cours':'Temps cumulé'}{!online||tasksQuery.isError?' · estimation hors synchronisation':''}</small></div><div><h3>Temps machine</h3><p aria-label="Temps machine autonome">{formatTime(Number(selected.machine_seconds||0)+machineElapsed)}</p><small>Temps autonome</small></div><div><h3>Estimation du poste</h3><p>{selected.estimated_minutes==null?'Non renseignée':`${selected.estimated_minutes} min`}</p><small>{selected.lot_times?.length?'Temps commun dans Mes fiches':'Pièces bonnes uniquement'}</small></div></div>{timerReviewButton}</section><div className="operator-goals-slot"><WorkshopProductionGoals operatorSummary /></div>
 </section>                        <dialog ref={actionDrawer} className="operator-action-dialog" aria-label="Action de production" onCancel={event => { if (pending || attempt.current) event.preventDefault(); else setDialog(null); }}>{dialog && <form ref={formRef} className="operator-action-form mt-5 border rounded-xl p-4" onSubmit={event => { event.preventDefault(); submit(dialog); }}>
-                            {failure && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}<div className="operator-action-dialog-header"><h2>{dialog === 'complete' ? 'Déclarer la production' : dialog === 'machine-start' ? 'Cycle machine' : dialog === 'pause' ? 'Mettre en pause' : dialog === 'leave' ? 'Quitter la tâche' : 'Signaler un blocage'}</h2>{user?.kiosk && <Button variant="secondary" type="button" disabled={pending || Boolean(attempt.current)} onClick={returnToKiosk}>Terminé sur cet écran</Button>}</div>{bureauChanged && <Alert tone="warning" announcement="assertive"><p className="font-bold">Consignes modifiées pendant votre consultation. Vérifiez la priorité et la date avant de poursuivre.</p><Button variant="quiet" className="min-h-11" onClick={() => setBureauChanged(false)}>Consignes relues</Button></Alert>}{dialog === 'machine-start' ? <FormField controlId="workshop-machine-name" label="Identifiant de la machine" description="Utilisez toujours le même identifiant physique, par exemple SOUDEUSE-01. Votre chronomètre opérateur s’arrêtera ; seul le temps machine continuera."><Input className="min-h-14" required maxLength={120} value={machineName} disabled={pending || Boolean(attempt.current)} onChange={event => setMachineName(event.target.value)} /></FormField> : dialog === 'complete' ? <fieldset className="space-y-4" aria-label="Déclaration de production">
+                            {failure && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}<div className="operator-action-dialog-header"><h2>{dialog === 'complete' ? 'Déclarer la production' : dialog === 'machine-start' ? 'Cycle machine' : dialog === 'pause' ? 'Mettre en pause' : dialog === 'leave' ? 'Quitter la tâche' : 'Signaler un blocage'}</h2>{user?.kiosk && <Button variant="secondary" type="button" disabled={pending || Boolean(attempt.current)} onClick={returnToKiosk}>Terminé sur cet écran</Button>}</div>{bureauNotice}{dialog === 'machine-start' ? <FormField controlId="workshop-machine-name" label="Identifiant de la machine" description="Utilisez toujours le même identifiant physique, par exemple SOUDEUSE-01. Votre chronomètre opérateur s’arrêtera ; seul le temps machine continuera."><Input className="min-h-14" required maxLength={120} value={machineName} disabled={pending || Boolean(attempt.current)} onChange={event => setMachineName(event.target.value)} /></FormField> : dialog === 'complete' ? <fieldset className="space-y-4" aria-label="Déclaration de production">
                                 <legend className="text-xl font-bold">Pièces bonnes, rebuts et reste à produire</legend><p>{selected.order_reference} · Position {selected.position_reference} · {stationLabel(selected)}</p><p>Déjà réalisé{myShare ? ' sur votre part' : ''} : {summary.good} / {displayedQuantity} · Disponible maintenant : {available(selected)}</p>
                                 <FormField controlId="workshop-good-quantity" label="Quantité terminée maintenant" description="Pièces bonnes uniquement. Ajout au réalisé existant."><Input className="min-h-14" type="number" min="0" max={available(selected)} step="1" required value={quantity} disabled={pending || Boolean(attempt.current)} onChange={event => setQuantity(event.target.value)} /></FormField>
                                 <FormField controlId="workshop-scrap-quantity" label="Rebuts de cette déclaration"><Input className="min-h-14" type="number" min="0" max={available(selected)} step="1" required value={scrapQuantity} disabled={pending || Boolean(attempt.current)} onChange={event => setScrapQuantity(event.target.value)} /></FormField>

@@ -221,3 +221,52 @@ html[data-mmg-theme] #root .operator-reference .operator-timer-review-trigger {
     color: var(--mmg-warning-ink);
     font-size: 13px;
 }
+
+.operator-reference .operator-order-instructions {
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    background: var(--mmg-warning-bg);
+    color: var(--mmg-warning-ink);
+    border: 1px solid var(--mmg-warning-line);
+    border-radius: 10px;
+}
+.operator-reference .operator-order-instructions p {
+    margin: 3px 0 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.operator-reference .operator-primary-zone .operator-bureau-note {
+    margin-bottom: 8px;
+    min-height: 0;
+    padding-block: 8px;
+}
+.operator-reference .operator-instruction-text {
+    max-block-size: clamp(4.5rem, 11vh, 10rem);
+    overflow: auto;
+}
+.operator-reference .operator-instruction-text p + p { margin-top: 4px; }
+.operator-reference .operator-bureau-change { margin: 0; padding-block: 6px; }
+.operator-reference .operator-bureau-change button { min-height: 44px; }
+
+@media (max-height:850px) and (min-width:901px) {
+    .operator-reference .operator-primary-zone .operator-bureau-note {
+        margin-bottom: 4px;
+        padding-block: 6px;
+    }
+}
+
+.operator-reference .operator-bureau-note > div:first-of-type { min-width: 0; }
+.operator-reference .operator-bureau-note > .operator-bureau-actions {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 4px;
+}
+@media (max-width:1100px) {
+    html[data-mmg-theme] #root .operator-reference .operator-bureau-actions button {
+        min-height: 44px;
+        padding-inline: 8px;
+        font-size: 12px;
+    }
+}
