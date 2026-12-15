@@ -497,6 +497,64 @@ test('nouvelle consigne bureau signalée sans effacer le brouillon de quantité'
 });
 
 
+test('consignes du chantier avant démarrage et alerte si le texte seul change', async ({ page }, info) => {
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await page.clock.install({ time: new Date('2026-11-27T10:00:00Z') });
+    await session(page);
+    const general = 'Protéger les angles avant manutention.';
+    const initial = 'Vérifier le sens d’ouverture avant le débit.';
+    const revised = 'Présenter la paumelle gauche avant le débit.';
+    const final = 'Prévenir le chef avant de déplacer le lot.';
+    const state = await mockWorkshop(page, [
+        makeTask({ order_notes: general, bureau_spec: { instructions: initial } }),
+        makeTask({ id: 102, position_id: 21, position_reference: 'POS-TEST-B',
+            order_notes: general, bureau_spec: { instructions: 'Vérifier la cote du second ouvrant.' } }),
+        makeTask({ id: 103, order_id: 11, order_reference: 'SANS-CONSIGNE', position_id: 22,
+            position_reference: 'POS-TEST-C', order_notes: null }),
+    ], { closeSockets: true });
+    await page.goto('/workshop/tasks');
+    await openTasks(page);
+    const list = page.getByRole('region', { name: 'Mes opérations' });
+    const preview = list.getByRole('complementary', { name: 'Consigne du Bureau' });
+    await expect(preview).toHaveCount(1);
+    await expect(preview).toContainText('Position POS-TEST-A');
+    await expect(preview).toContainText(initial);
+    await expect(preview).toContainText('Position POS-TEST-B');
+    await expect(preview).toContainText(general);
+    await page.screenshot({ path: info.outputPath('consignes-liste-chantiers-synthetique.png'), fullPage: false });
+    await choose(page, 'POS-TEST-A');
+    const task = selected(page);
+    const action = task.getByRole('region', { name: 'Prochaine action' });
+    const notes = action.getByRole('region', { name: 'Consignes du bureau' });
+    await expect(notes.locator('.operator-instruction-text p')).toHaveText(['Position · ' + initial, 'Chantier · ' + general]);
+    const noteBox = await notes.boundingBox();
+    const startBox = await action.getByRole('button', { name: 'Démarrer', exact: true }).boundingBox();
+    expect(noteBox.y + noteBox.height).toBeLessThan(startBox.y);
+    await expect(task.getByRole('alert').filter({ hasText: 'Consigne mise à jour' })).toHaveCount(0);
+
+    state.tasks[0].bureau_spec.instructions = revised;
+    await page.clock.runFor(16000);
+    const alert = task.getByRole('alert').filter({ hasText: 'Consigne mise à jour' });
+    await expect(alert).toBeVisible();
+    await expect(notes).toContainText(revised);
+    await page.screenshot({ path: info.outputPath('consigne-mise-a-jour-synthetique.png'), fullPage: false });
+    await notes.getByRole('button', { name: 'Consignes relues' }).click();
+    await expect(alert).toHaveCount(0);
+
+    state.tasks[0].order_notes = final;
+    await page.clock.runFor(16000);
+    await expect(alert).toBeVisible();
+    await expect(notes).toContainText(final);
+    await expect(action.getByRole('button', { name: 'Démarrer', exact: true })).toBeEnabled();
+    state.tasks[1].bureau_spec.instructions = 'Contrôler le second ouvrant après correction.';
+    await page.clock.runFor(16000);
+    await choose(page, 'POS-TEST-B');
+    await expect(alert).toBeVisible();
+    await expect(notes).toContainText('Contrôler le second ouvrant après correction.');
+    expect(state.commands).toHaveLength(0);
+});
+
+
 test('réponse perdue après enregistrement : même requête, pièces comptées une seule fois', async ({ page }) => {
     await session(page);
     const state = await mockWorkshop(page, [makeTask({ status: 'IN_PROGRESS', active_operator: 'operator-a' })], { loseAfterCommit: true });
@@ -671,6 +729,15 @@ for(const size of [{width:1920,height:1080},{width:2560,height:1440},{width:768,
   await page.getByRole('button',{name:/^Mes fiches/}).click();await expect(page.getByRole('dialog',{name:'Mes fiches'})).toBeVisible();await expect(page.getByRole('button',{name:/Toutes les tâches/})).toBeVisible();await page.getByRole('button',{name:'Fermer les fiches',exact:true}).click();
   if(size.width>900){const metrics=await page.evaluate(()=>({document:document.documentElement.scrollHeight-innerHeight,main:document.querySelector('main').scrollHeight-document.querySelector('main').clientHeight,panels:[...document.querySelectorAll('.operator-technical-panel,.operator-production-pane')].map(e=>({bottom:e.getBoundingClientRect().bottom,overflow:e.scrollHeight-e.clientHeight})),buttons:[...document.querySelectorAll('main button')].map(e=>e.getBoundingClientRect()).filter(r=>r.height&&r.width).map(r=>r.bottom)}));expect(metrics.document).toBeLessThanOrEqual(1);expect(metrics.main).toBeLessThanOrEqual(1);for(const panel of metrics.panels){expect(panel.overflow).toBeLessThanOrEqual(1);expect(panel.bottom).toBeLessThanOrEqual(size.height-10);}expect(Math.max(...metrics.buttons)).toBeLessThanOrEqual(size.height);}
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(state.commands).toEqual([]);
+  if (size.width === 1024 && mode === 'blocked') {
+      state.tasks[0].bureau_spec.instructions = 'Contrôler la finition avant la reprise.';
+      state.sockets.at(-1).send('refresh');
+      await expect(detail.getByRole('alert').filter({ hasText: 'Consigne mise à jour' })).toBeVisible();
+      const bounds = await button.boundingBox();
+      expect(bounds.y + bounds.height).toBeLessThan(size.height);
+      const overflow = await page.locator('.operator-production-pane').evaluate(element => element.scrollHeight - element.clientHeight);
+      expect(overflow).toBeLessThanOrEqual(1);
+  }
   await page.screenshot({path:info.outputPath(`operator-integrated-${size.width}-${mode}-synthetic.png`),fullPage:true});
  });
 }
