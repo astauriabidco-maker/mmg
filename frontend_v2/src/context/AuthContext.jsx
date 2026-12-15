@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import api from '../services/api';
+import api, { setKioskSupervisorToken } from '../services/api';
 import { isKioskMode, kioskSession } from '../utils/workshopKiosk';
 
 const AuthContext = createContext();
@@ -9,6 +9,8 @@ export const AuthProvider = ({ children }) => {
     const queryClient = useQueryClient();
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [supervisorUnlocked, setSupervisorUnlocked] = useState(false);
+    const supervisorTimer = useRef(null);
 
     useEffect(() => {
         const kiosk = kioskSession();
@@ -23,7 +25,8 @@ export const AuthProvider = ({ children }) => {
             const roles = JSON.parse(localStorage.getItem('roles') || '[]');
             const stations = JSON.parse(localStorage.getItem('stations') || '[]');
             const permissions = JSON.parse(localStorage.getItem('permissions') || '[]');
-            setUser({ username, role, roles: roles.length ? roles : [role], stations, permissions });
+            const workshopOperatorEnabled = localStorage.getItem('mmg-workshop-operator') === '1';
+            setUser({ username, role, roles: roles.length ? roles : [role], stations, permissions, workshopOperatorEnabled });
             api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
         }
         setLoading(false);
@@ -38,6 +41,34 @@ export const AuthProvider = ({ children }) => {
         return () => window.removeEventListener('mmg-auth-expired', handleAuthExpired);
     }, [queryClient]);
 
+    const lockKioskSupervisor = () => {
+        window.clearTimeout(supervisorTimer.current);
+        setKioskSupervisorToken('');
+        queryClient.removeQueries({ queryKey: ['workshop'] });
+        setSupervisorUnlocked(false);
+    };
+
+    useEffect(() => {
+        const expire = () => lockKioskSupervisor();
+        window.addEventListener('mmg-supervisor-expired', expire);
+        return () => {
+            window.clearTimeout(supervisorTimer.current);
+            window.removeEventListener('mmg-supervisor-expired', expire);
+            setKioskSupervisorToken('');
+        };
+    }, [queryClient]);
+
+    const unlockKioskSupervisor = async (password, signal) => {
+        if (!user?.kiosk || !user.workshopOperatorEnabled) return false;
+        const { data } = await api.post('/workshop-kiosk/supervisor-session', { password }, { signal });
+        if (signal?.aborted || !data.access_token) return false;
+        window.clearTimeout(supervisorTimer.current);
+        setKioskSupervisorToken(data.access_token);
+        setSupervisorUnlocked(true);
+        supervisorTimer.current = window.setTimeout(lockKioskSupervisor, Math.max(0, data.expires_in - 3) * 1000);
+        return true;
+    };
+
     const login = async (username, pin) => {
         try {
             const formData = new FormData();
@@ -46,16 +77,19 @@ export const AuthProvider = ({ children }) => {
 
             const res = await api.post('/token', formData);
 
-            const { access_token, role, roles, stations, permissions } = res.data;
+            const { access_token, role, roles, stations, permissions, workshop_operator_enabled: workshopOperatorEnabled,
+                workshop_operator_permissions: workshopOperatorPermissions } = res.data;
+            const workspacePermissions = workshopOperatorEnabled ? workshopOperatorPermissions || [] : permissions || [];
             if (access_token) {
                 queryClient.clear();
-                const loggedInUser = { username, role, roles: roles || [role], stations: stations || [], permissions: permissions || [] };
+                const loggedInUser = { username, role, roles: roles || [role], stations: stations || [], permissions: workspacePermissions, workshopOperatorEnabled: Boolean(workshopOperatorEnabled) };
                 localStorage.setItem('token', access_token);
                 localStorage.setItem('username', username);
                 localStorage.setItem('role', role);
                 localStorage.setItem('roles', JSON.stringify(roles || [role]));
                 localStorage.setItem('stations', JSON.stringify(stations || []));
-                localStorage.setItem('permissions', JSON.stringify(permissions || []));
+                localStorage.setItem('permissions', JSON.stringify(workspacePermissions));
+                localStorage.setItem('mmg-workshop-operator', workshopOperatorEnabled ? '1' : '0');
 
                 api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`;
                 setUser(loggedInUser);
@@ -70,7 +104,8 @@ export const AuthProvider = ({ children }) => {
     const loginKiosk = async (pin, signal, operatorId) => {
         const { data } = await api.post('/workshop-kiosk/token', { pin, operator_id: operatorId }, { signal });
         if (signal?.aborted) throw new Error('Connexion annulée');
-        const loggedInUser = { username: data.username, display_name: data.display_name, role: data.role, roles: data.roles, stations: data.stations, permissions: data.permissions, kiosk: true };
+        const loggedInUser = { username: data.username, display_name: data.display_name, role: data.role, roles: data.roles, stations: data.stations, permissions: data.permissions, kiosk: true,
+            workshopOperatorEnabled: Boolean(data.supervisor_operator) };
         await queryClient.cancelQueries();
         if (signal?.aborted) throw new Error('Connexion annulée');
         queryClient.clear();
@@ -81,6 +116,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     const logout = () => {
+        lockKioskSupervisor();
         sessionStorage.removeItem('mmg-kiosk-auth');
         void queryClient.cancelQueries();
         queryClient.clear();
@@ -90,12 +126,13 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem('roles');
         localStorage.removeItem('stations');
         localStorage.removeItem('permissions');
+        localStorage.removeItem('mmg-workshop-operator');
         delete api.defaults.headers.common['Authorization'];
         setUser(null);
     };
 
     return (
-        <AuthContext.Provider value={{ user, login, loginKiosk, logout, loading }}>
+        <AuthContext.Provider value={{ user, login, loginKiosk, logout, loading, supervisorUnlocked, unlockKioskSupervisor, lockKioskSupervisor }}>
             {!loading && children}
         </AuthContext.Provider>
     );

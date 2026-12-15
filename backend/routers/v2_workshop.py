@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from ..core.security import get_current_user, get_pvc_dispatch_user
+from ..core.security import get_current_user, get_pvc_dispatch_user, get_workshop_operator_user
 from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..core.websocket import manager
 from ..database import get_db
@@ -35,6 +35,16 @@ def dispatch_view(db: Session = Depends(get_db), current_user: dict = Depends(ge
     if not service.pvc_lead(user):
         service.require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
     return current_user
+
+
+def operator_view(db: Session = Depends(get_db), current_user: dict = Depends(get_workshop_operator_user)):
+    user = service.actor(db, current_user)
+    service.require_operator(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
+    return current_user
+
+
+def visual_view(db: Session = Depends(get_db), current_user: dict = Depends(get_workshop_operator_user)):
+    return operator_view(db, current_user) if current_user.get("kiosk") else dispatch_view(db, current_user)
 
 
 class Request(BaseModel):
@@ -237,22 +247,21 @@ def order(order_id: int, bureau: bool = False, db: Session = Depends(get_db), cu
 
 
 @router.get("/tasks")
-def tasks(mine: bool = True, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def tasks(mine: bool = True, db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
     return service.list_tasks(db, current_user, mine=mine)
 
 
 @router.get("/positions/{position_id}/visual")
-def atelier_visual(position_id: int, detail: bool = False, part: operator_sheets.SheetPart | None = None, db: Session = Depends(get_db), current_user: dict = Depends(dispatch_view)):
+def atelier_visual(position_id: int, detail: bool = False, part: operator_sheets.SheetPart | None = None, db: Session = Depends(get_db), current_user: dict = Depends(visual_view)):
     user = service.actor(db, current_user)
     position = db.get(models.Order, position_id)
     if position is None or position.workshop_batch is None:
         raise HTTPException(404, "Visuel atelier introuvable.")
-    if service.pvc_lead(user):
+    if service.pvc_lead(user) and not current_user.get("kiosk"):
         if not service.pvc_position(position):
             raise HTTPException(404, "Visuel atelier introuvable.")
     elif not service.dispatcher(db, user):
-        stations = service.station_codes(user)
-        if not any(task.station in stations and service.own_task(user, task) for task in service.operations(db, position_id)):
+        if not any(service.can_work_task(user, task) for task in service.operations(db, position_id)):
             raise HTTPException(403, "Visuel réservé à votre affectation.")
     from .v2_workshop_imports import VISUAL_HEADERS, source_visual_path
     if part is not None:
@@ -391,13 +400,13 @@ async def review_technical_document(order_id: int, document_id: int, payload: Te
 
 
 @router.get("/positions/{position_id}/technical-documents")
-def position_technical_documents(position_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def position_technical_documents(position_id: int, db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
     return documents.list_for_position(db, position_id, current_user)
 
 
 @router.get("/positions/{position_id}/technical-documents/{document_id}")
 def open_technical_document(position_id: int, document_id: int, db: Session = Depends(get_db),
-                            current_user: dict = Depends(view)):
+                            current_user: dict = Depends(operator_view)):
     return technical_pdf_response(documents.open_published(db, position_id, document_id, current_user), document_id)
 
 
@@ -484,49 +493,49 @@ async def assign_quantity_shares(task_id: int, payload: QuantityAllocation, db: 
 
 @router.post("/tasks/{task_id}/start")
 async def start(task_id: int, payload: Action, db: Session = Depends(get_db),
-                current_user: dict = Depends(view)):
+                current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "start", payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/pause")
 async def pause(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
-                current_user: dict = Depends(view)):
+                current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "pause", payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/machine-start")
 async def machine_start(task_id: int, payload: MachineAction, db: Session = Depends(get_db),
-                        current_user: dict = Depends(view)):
+                        current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "machine-start", payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/join")
 async def join(task_id: int, payload: Action, db: Session = Depends(get_db),
-               current_user: dict = Depends(view)):
+               current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "join", payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/leave")
 async def leave(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
-                current_user: dict = Depends(view)):
+                current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "leave", payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/machine-stop")
 async def machine_stop(task_id: int, payload: Action, db: Session = Depends(get_db),
-                       current_user: dict = Depends(view)):
+                       current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "machine-stop", payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/complete")
 async def complete(task_id: int, payload: CompleteAction, db: Session = Depends(get_db),
-                   current_user: dict = Depends(view)):
+                   current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "complete", payload.model_dump(), current_user))
 
 
 @router.post("/tasks/{task_id}/issue")
 async def issue(task_id: int, payload: ReasonAction, db: Session = Depends(get_db),
-                current_user: dict = Depends(view)):
+                current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.execute_task(db, task_id, "issue", payload.model_dump(), current_user))
 
 
@@ -572,7 +581,7 @@ class ProductionGoal(Request):
 
 
 @router.get("/production-goals")
-def production_goals(db: Session = Depends(get_db), current_user: dict = Depends(view)):
+def production_goals(db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
     return goals.list_goals(db, current_user)
 
 
@@ -616,10 +625,10 @@ async def assign_station_lot(order_id: int, payload: StationAssignment, db: Sess
     return await mutate(db, lambda: workshop_lots.assign(db, order_id, payload.model_dump(), current_user))
 
 @router.post("/task-lots/start")
-async def start_station_lot(payload: LotStart, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+async def start_station_lot(payload: LotStart, db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: workshop_lots.start(db, payload.model_dump(), current_user))
 
 @router.post("/task-lots/{anchor_id}/{action}")
 async def finish_station_lot(anchor_id: int, action: Literal["report", "pause", "issue"], payload: LotFinish,
-                            db: Session = Depends(get_db), current_user: dict = Depends(view)):
+                            db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: workshop_lots.finish(db, anchor_id, action, payload.model_dump(), current_user))

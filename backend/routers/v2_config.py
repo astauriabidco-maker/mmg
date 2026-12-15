@@ -283,6 +283,8 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, db: Session = Dep
         db_user.access_mode = access_mode
     if user_update.role:
         primary_role = user_update.role.upper()
+        if db_user.workshop_operator_enabled and primary_role != db_user.role:
+            raise HTTPException(400, "Désactivez d’abord l’accès opérateur de ce chef d’atelier.")
         if primary_role in security.SCOPED_WORKSHOP_ROLES and db_user.role not in security.SCOPED_WORKSHOP_ROLES and not user_update.pin:
             raise HTTPException(400, "Définissez un mot de passe Bureau pour passer à Responsable Pliage.")
         db_user.role = primary_role
@@ -308,6 +310,8 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, db: Session = Dep
         db_user.pin_must_change = True
     
     if user_update.station_codes is not None:
+        if db_user.workshop_operator_enabled and set(user_update.station_codes) != {station.code for station in db_user.stations}:
+            raise HTTPException(400, "Modifiez les postes depuis l’accès opérateur de ce chef d’atelier.")
         stations = db.query(models.Station).filter(models.Station.code.in_(user_update.station_codes)).all()
         db_user.stations = stations
     _validate_pliage_profile(db_user)
@@ -351,6 +355,53 @@ def resend_user_invitation(
         "invitation_link": invitation_link,
         "message": "Invitation email planifiée.",
     }
+
+@router.patch("/users/{user_id}/supervisor-operator-access", response_model=schemas.User)
+def set_supervisor_operator_access(
+    user_id: int,
+    payload: schemas.SupervisorOperatorAccessUpdate,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(security.get_current_user),
+):
+    _config_user(db, current_user, {"ADMIN", "SUPER_ADMIN"}, "Privilèges insuffisants pour gérer les accès.")
+    user = db.query(models.User).filter_by(id=user_id).with_for_update().one_or_none()
+    if user is None:
+        raise HTTPException(404, "Utilisateur introuvable.")
+    if user.role != security.PVC_PLIAGE_LEAD_ROLE or not security.valid_pliage_scope(user):
+        raise HTTPException(400, "Ce compte doit être Chef PVC et Responsable Pliage.")
+    codes = set(payload.pvc_station_codes)
+    if codes or payload.operator_pin is not None:
+        stations = db.query(models.Station).filter(
+            models.Station.material == models.StationRange.PVC, models.Station.code.in_(codes),
+        ).all()
+        if not codes or {station.code for station in stations} != codes:
+            raise HTTPException(422, "Choisissez uniquement les postes PVC où le chef intervient comme opérateur.")
+        if payload.operator_pin is None and not user.workshop_operator_enabled:
+            raise HTTPException(422, "Définissez le PIN opérateur à 4 chiffres.")
+    else:
+        stations = []
+    retained_codes = {station.code for station in stations}
+    removed_codes = {station.code for station in user.stations if not security.is_pliage_station(station)} - retained_codes
+    active_sessions = db.query(models.WorkshopSession).join(models.Planning, models.Planning.id == models.WorkshopSession.task_id).filter(
+        models.WorkshopSession.active_user_id == user_id,
+    )
+    active_cycles = db.query(models.WorkshopMachineCycle).join(models.Planning, models.Planning.id == models.WorkshopMachineCycle.task_id).filter(
+        models.WorkshopMachineCycle.user_id == user_id, models.WorkshopMachineCycle.ended_at.is_(None),
+    )
+    active_folding = db.query(models.WorkshopInternalActivity.id).filter_by(running_user_id=user_id).first()
+    if ((not stations and (active_folding or active_sessions.first() or active_cycles.first()))
+            or (removed_codes and (active_sessions.filter(models.Planning.station.in_(removed_codes)).first()
+                                   or active_cycles.filter(models.Planning.station.in_(removed_codes)).first()))):
+        raise HTTPException(409, "Clôturez la session ou le cycle atelier avant de retirer cet accès.")
+    if payload.operator_pin is not None:
+        user.workshop_operator_pin_hash = security.get_password_hash(payload.operator_pin)
+    elif not stations:
+        user.workshop_operator_pin_hash = None
+    user.stations = [station for station in user.stations if security.is_pliage_station(station)] + stations
+    db.commit()
+    db.refresh(user)
+    return user
+
 
 @router.patch("/users/{user_id}/operator-access", response_model=schemas.User)
 def set_operator_access(

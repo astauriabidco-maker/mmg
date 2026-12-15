@@ -200,9 +200,7 @@ def published_for_position(db, position_id, current_user):
     if not position or not position.workshop_batch or position.workshop_batch.status in ("DRAFT", "CANCELLED"):
         workshop.fail("Documents atelier introuvables.", 404)
     if not workshop.dispatcher(db, user):
-        stations = workshop.station_codes(user)
-        if not any(task.station in stations and workshop.own_task(user, task)
-                   for task in workshop.operations(db, position_id)):
+        if not any(workshop.can_work_task(user, task) for task in workshop.operations(db, position_id)):
             workshop.fail("Documents réservés à votre affectation.", 403)
     return db.query(Document).filter(
         Document.batch_id == position.batch_id,

@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend import models
-from backend.core.security import get_current_user, get_pvc_dispatch_user
+from backend.core.security import get_current_user, get_pvc_dispatch_user, get_workshop_operator_user
 from backend.database import get_db
 from backend.routers.v2_workshop import router
 from backend.services import workshop_execution as workshop
@@ -197,7 +197,7 @@ def test_team_http_membership_and_responsible_quantity_permissions(db):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: who[0]
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: who[0]
     endpoint = f"/v2/workshop/tasks/{first['id']}"
     with TestClient(app) as client:
         response = client.patch(endpoint + "/assign", json={"assigned_to": "alice", "participant_usernames": ["bob"]})
@@ -335,7 +335,7 @@ def test_machine_http_validation_idempotence_and_quantity_guard(db):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
     endpoint = f"/v2/workshop/tasks/{first['id']}"
     with TestClient(app) as client:
         assert client.post(endpoint + "/start", json={"request_id": "http-human"}).status_code == 200
@@ -595,7 +595,7 @@ def test_http_schema_validation_and_postcommit_notification_failure(db, monkeypa
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
     async def broken_notification(message):
         raise RuntimeError("Synthetic notification outage")
     monkeypatch.setattr("backend.routers.v2_workshop.manager.broadcast", broken_notification)
@@ -712,7 +712,7 @@ def test_timer_stop_http_schema_authorization_and_committed_retry(db):
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
     identity = [ALICE]
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
     endpoint = f"/v2/workshop/tasks/{first['id']}/timer-stop"
     with TestClient(app) as client:
         request = {'request_id': 'http-review-stop', 'reason': 'Essai fictif'}
@@ -775,7 +775,7 @@ def test_scrap_only_http_report_needs_reason_and_survives_retry(db):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
     with TestClient(app) as client:
         endpoint = f"/v2/workshop/tasks/{first['id']}/complete"
         report = {'request_id': 'quality-http', 'quantity': 0, 'scrap_quantity': 1}
@@ -883,7 +883,7 @@ def test_bureau_schema_rejects_forged_attestation_and_extra_source_fields(db):
     batch = create(db, bureau_payload())
     app = FastAPI(); app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ADMIN
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ADMIN
     with TestClient(app) as client:
         endpoint = f"/v2/workshop/orders/{batch['id']}/bureau-review"
         review = valid_bureau_review()
@@ -919,7 +919,7 @@ def test_technical_pdf_approval_scope_versions_and_private_access(db):
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
     identity = [office]
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
 
     def order_path(order_id):
         return f"/v2/workshop/orders/{order_id}/technical-documents"
@@ -1020,7 +1020,7 @@ def test_technical_sheet_from_source_keeps_selected_regions_private_until_approv
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
     identity = [ADMIN]
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
     office_path = f"/v2/workshop/orders/{order['id']}"
     docs_path = f"{office_path}/technical-documents"
     atelier_path = f"/v2/workshop/positions/{position['id']}/technical-documents"
@@ -1072,7 +1072,7 @@ def test_position_assignment_and_piece_handoff_http(db, downstream):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: who[0]
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: who[0]
     with TestClient(app) as client:
         if downstream == "bob":
             assert client.patch(f"/v2/workshop/tasks/{second['id']}/assign",
@@ -1201,7 +1201,7 @@ def test_bureau_flow_http_flag_cannot_expose_private_identity_to_chief(db):
     def session():
         yield db
     app.dependency_overrides[get_db] = session
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: who[0]
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: who[0]
     with TestClient(app) as client:
         assert client.get('/v2/workshop/orders').status_code == 200
         assert client.get('/v2/workshop/orders?bureau=true').status_code == 403
@@ -1317,7 +1317,7 @@ def test_technical_revision_http_schema_auth_and_atomic_conflict(db):
     order = revision_ready(db)
     app = FastAPI(); app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ADMIN
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ADMIN
     with TestClient(app) as client:
         path = f"/v2/workshop/orders/{order['id']}/technical-revision"
         assert client.post(path, json={**technical_change(order), 'positions':[{'position_id': order['positions'][0]['id'], 'opening':'  '}]}).status_code == 422
@@ -1443,7 +1443,7 @@ def test_order_assignment_preserves_noneditable_operations(db,status):
 
 
 def test_order_assignment_http_preview_schema_revision_and_replay(db):
-    order=multi_order(db);app=FastAPI();app.include_router(router);app.dependency_overrides[get_db]=lambda:db;identity=[ADMIN];app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user]=lambda:identity[0]
+    order=multi_order(db);app=FastAPI();app.include_router(router);app.dependency_overrides[get_db]=lambda:db;identity=[ADMIN];app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user]=lambda:identity[0]
     body={'assigned_to':'alice','expected_revision':order['revision'],'material':'ALL'}
     path=f"/v2/workshop/orders/{order['id']}"
     with TestClient(app) as client:
@@ -1555,7 +1555,7 @@ def test_chief_block_never_changes_active_work_or_completed_work(db, state):
 def test_chief_block_endpoint_is_shared_with_operator_tasks(db):
     task = released(db)["positions"][0]["operations"][0];assign(db, task)
     app=FastAPI();app.include_router(router);identity=[ADMIN]
-    app.dependency_overrides[get_db]=lambda:db;app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user]=lambda:identity[0]
+    app.dependency_overrides[get_db]=lambda:db;app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user]=lambda:identity[0]
     with TestClient(app) as client:
         path=f"/v2/workshop/tasks/{task['id']}/block";body={"request_id":"http-block", "reason":"Blocage API fictif"}
         assert client.post(path,json={"request_id":"no-reason"}).status_code==422
@@ -1742,7 +1742,7 @@ def test_station_lots_http_strict_ids_and_committed_request_retry(db):
     _, tasks = lot_tasks(db)
     app = FastAPI(); app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: ALICE
     client = TestClient(app)
     assert client.post("/v2/workshop/task-lots/start",json={"request_id":"bad-http","task_ids":[True]}).status_code==422
     body={"request_id":"http-start-lot","task_ids":[t["id"] for t in tasks]}
@@ -1782,7 +1782,7 @@ def test_quantity_shares_two_operators_use_independent_clocks_and_counters(db, m
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
+    app.dependency_overrides[get_workshop_operator_user] = app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
     body = {
         "request_id": "test-quantity-allocation",
         "expected_revision": db.get(models.WorkshopBatch, order["id"]).revision,

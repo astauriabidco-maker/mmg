@@ -68,7 +68,8 @@ class User(Base):
     password_reset_expires_at = Column(DateTime, nullable=True)
     password_reset_at = Column(DateTime, nullable=True)
     last_login_at = Column(DateTime, nullable=True)
-    pin_hash = Column(String) # Hashed 4-digit PIN
+    pin_hash = Column(String) # Password or PIN, according to the existing access mode.
+    workshop_operator_pin_hash = Column(String, nullable=True)
     role = Column(String, default="OPERATOR") # Link to roles.name
     is_active = Column(Boolean, default=True)
     weekly_hours = Column(Float, nullable=False, default=35.0)
@@ -98,6 +99,10 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+
+    @property
+    def workshop_operator_enabled(self):
+        return bool(self.workshop_operator_pin_hash)
 
     @property
     def additional_roles(self):

@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from ..core.security import get_internal_activity_user
+from ..core.security import SCOPED_WORKSHOP_ROLES, get_internal_activity_user
 from ..database import get_db
 from ..services import workshop_execution as execution, workshop_internal_activities as activity
 
@@ -44,6 +44,11 @@ def current_actor(db: Session = Depends(get_db), identity: dict = Depends(get_in
     return execution.actor(db, identity)
 
 
+def require_lead_session(identity=Depends(get_internal_activity_user)):
+    if identity.get("kiosk") and identity.get("role") in SCOPED_WORKSHOP_ROLES:
+        raise HTTPException(403, "Authentification chef requise")
+
+
 def mutate(db, user, action, request, activity_id=None):
     try:
         return activity.perform(db, user, action, request.model_dump(mode="json"), activity_id)
@@ -52,29 +57,35 @@ def mutate(db, user, action, request, activity_id=None):
         raise HTTPException(409, "Modification concurrente. Rechargez l’activité avant de réessayer.") from error
 
 
-@router.get("/catalog")
+@router.get("/catalog", dependencies=[Depends(require_lead_session)])
 def catalog(db: Session = Depends(get_db), user=Depends(current_actor)):
     return activity.catalog(db, user)
 
 
 @router.get("")
-def get_activities(mine: bool = True, db: Session = Depends(get_db), user=Depends(current_actor)):
+def get_activities(mine: bool = True, db: Session = Depends(get_db), user=Depends(current_actor),
+                   identity=Depends(get_internal_activity_user)):
+    if not mine:
+        require_lead_session(identity)
     return activity.listings(db, user, mine)
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(require_lead_session)])
 def create(payload: CreateActivity, db: Session = Depends(get_db), user=Depends(current_actor)):
     return mutate(db, user, "create", payload)
 
 
-@router.patch("/{activity_id}/assignment")
+@router.patch("/{activity_id}/assignment", dependencies=[Depends(require_lead_session)])
 def assign(activity_id: int, payload: Assignment, db: Session = Depends(get_db), user=Depends(current_actor)):
     return mutate(db, user, "assign", payload, activity_id)
 
 
 @router.post("/{activity_id}/{action}")
 def act(activity_id: int, action: Literal["start", "pause", "block", "unblock", "complete"],
-        payload: ActivityAction, db: Session = Depends(get_db), user=Depends(current_actor)):
+        payload: ActivityAction, db: Session = Depends(get_db), user=Depends(current_actor),
+        identity=Depends(get_internal_activity_user)):
+    if action == "unblock":
+        require_lead_session(identity)
     if action in ("pause", "block", "unblock") and not payload.reason:
         raise HTTPException(422, "Renseignez le motif de cette action.")
     return mutate(db, user, action, payload, activity_id)

@@ -102,7 +102,7 @@ def assignment_plan(db, batch_id, payload, current_user, lock=False):
         if any(not w.pvc_task(task, stations) for task in tasks):
             w.fail("Affectation par lot réservée au PVC", 403)
     operator = db.query(m.User).filter_by(username=payload.get("assigned_to"), is_active=True).first()
-    if not operator or station not in w.station_codes(operator) or not w.permitted(db, operator, "planning:start") or (
+    if not operator or station not in w.station_codes(operator) or not w.operator_permitted(db, operator, "planning:start") or (
         w.pvc_lead(user) and not w.is_pvc_operator(db, operator)
     ):
         w.fail("Opérateur inactif ou non habilité sur ce poste", 422)
@@ -152,7 +152,7 @@ def assign(db, batch_id, payload, current_user):
 def start(db, payload, current_user):
     ids = ids_from(payload)
     user = w.actor(db, current_user)
-    w.require(db, user, "planning:start")
+    w.require_operator(db, user, "planning:start")
     anchor, batch = w.locked_task(db, ids[0])
     fingerprint, old = replay(db, user, "lot-start", payload)
     if old is not None:
@@ -164,7 +164,7 @@ def start(db, payload, current_user):
     active = active_lots(db)
     machine_tasks = {row[0] for row in db.query(m.WorkshopMachineCycle.active_task_id).filter(m.WorkshopMachineCycle.active_task_id.in_(ids)).all()}
     for task in tasks:
-        if task.station not in w.station_codes(user) or not w.own_task(user, task):
+        if not w.can_work_task(user, task):
             w.fail("Position non affectée à cet opérateur ou poste non autorisé", 403)
         if task.workshop_members:
             w.fail("Conservez le parcours collectif pour les opérations avec participants", 422)
@@ -191,7 +191,7 @@ def start(db, payload, current_user):
 
 def finish(db, anchor_id, action, payload, current_user):
     user = w.actor(db, current_user)
-    w.require(db, user, {"report": "planning:stop", "pause": "planning:pause", "issue": "planning:report_issue"}[action])
+    w.require_operator(db, user, {"report": "planning:stop", "pause": "planning:pause", "issue": "planning:report_issue"}[action])
     anchor, batch = w.locked_task(db, anchor_id)
     body = {**payload, "anchor_task_id": anchor_id}
     fingerprint, old = replay(db, user, "lot-"+action, body)
@@ -202,7 +202,7 @@ def finish(db, anchor_id, action, payload, current_user):
         w.fail("Lot actif nominatif requis", 403)
     tasks = db.query(m.Planning).filter(m.Planning.id.in_(lot["task_ids"])).order_by(m.Planning.id).populate_existing().with_for_update().all()
     for task in tasks:
-        if not w.own_task(user, task) or task.station not in w.station_codes(user) or w.value(task.status) != "IN_PROGRESS":
+        if not w.can_work_task(user, task) or w.value(task.status) != "IN_PROGRESS":
             w.fail("Le lot a changé. Rechargez avant de déclarer.", 409)
     session = db.get(m.WorkshopSession, lot["session_id"])
     if not session or session.ended_at is not None:

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ShieldCheck, ShieldAlert, Check, Plus, Trash2, X, Users, Eye, Settings2, Mail, KeyRound } from 'lucide-react';
 import api from '../services/api';
 import UserPinDialog from './UserPinDialog';
+import SupervisorOperatorAccessDialog from './SupervisorOperatorAccessDialog';
 import { useAuth } from '../context/AuthContext';
 import { PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE, SCOPED_WORKSHOP_ROLES, userHasAnyRole } from '../utils/roleNavigation';
 
@@ -106,6 +107,7 @@ const MODULE_PURPOSES = {
 export default function RBACMatrix() {
     const { user } = useAuth();
     const [pinUser, setPinUser] = useState(null);
+    const [supervisorUser, setSupervisorUser] = useState(null);
     const [pinNotice, setPinNotice] = useState('');
     const [operatorAccessSaving, setOperatorAccessSaving] = useState(null);
     const [operatorAccessError, setOperatorAccessError] = useState('');
@@ -396,6 +398,12 @@ export default function RBACMatrix() {
         <div className="min-w-0 space-y-5 font-sans">
             {pinNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 font-semibold text-emerald-800">{pinNotice}</p>}
             {operatorAccessError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{operatorAccessError}</p>}
+            {supervisorUser && <SupervisorOperatorAccessDialog user={supervisorUser} stations={stations}
+                onClose={() => setSupervisorUser(null)} onSaved={async () => {
+                    setSupervisorUser(null);
+                    setPinNotice('Accès opérateur enregistré pour ' + supervisorUser.username + '.');
+                    await fetchData();
+                }} />}
             {pinUser && <UserPinDialog key={pinUser.id} user={pinUser} onClose={() => setPinUser(null)}
                 onSaved={() => { setPinNotice('PIN modifié pour ' + pinUser.username + '.'); setPinUser(null); }} />}
 
@@ -744,6 +752,12 @@ export default function RBACMatrix() {
                                                         onClick={() => setOperatorAccess(existingUser)}
                                                         className="whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50">
                                                         {existingUser.is_active ? 'Désactiver le compte' : 'Réactiver le compte'}
+                                                    </button>
+                                                )}
+                                                {canManagePermissions && existingUser.role === PVC_PLIAGE_LEAD_ROLE && (
+                                                    <button type="button" className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700"
+                                                        onClick={() => { setPinNotice(''); setSupervisorUser(existingUser); }}>
+                                                        {existingUser.workshop_operator_enabled ? 'Gérer l’accès opérateur' : 'Activer l’accès opérateur'}
                                                     </button>
                                                 )}
                                                 {existingUser.is_active && canEditPin && ['OPERATOR', 'DEBIT_OPERATOR', 'QUALITY_CONTROLLER', 'WORKSHOP_LEAD', 'MAGASINIER'].includes(existingUser.role) && (

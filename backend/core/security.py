@@ -50,6 +50,7 @@ PLIAGE_LEAD_ROLE = "WORKSHOP_PLIAGE_LEAD"
 PVC_PLIAGE_LEAD_ROLE = "WORKSHOP_PVC_PLIAGE_LEAD"
 SCOPED_WORKSHOP_ROLES = frozenset({PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE})
 PLIAGE_STATION_CODE = "AUTRES_PLIAGE"
+SCOPED_OPERATOR_PERMISSIONS = frozenset({"PROD_VIEW", "planning:start", "planning:pause", "planning:stop", "planning:report_issue"})
 
 
 def is_pliage_station(station):
@@ -57,10 +58,25 @@ def is_pliage_station(station):
 
 
 def valid_pliage_scope(user):
-    return (user.role in SCOPED_WORKSHOP_ROLES and not user.secondary_roles
-            and len(user.stations) == 1 and is_pliage_station(user.stations[0]))
+    if user.role not in SCOPED_WORKSHOP_ROLES or user.secondary_roles:
+        return False
+    if sum(is_pliage_station(station) for station in user.stations) != 1:
+        return False
+    if not user.workshop_operator_enabled:
+        return len(user.stations) == 1
+    return (user.role == PVC_PLIAGE_LEAD_ROLE and user.access_mode == "EMAIL"
+            and any(station.material == models.StationRange.PVC for station in user.stations)
+            and all(is_pliage_station(station) or station.material == models.StationRange.PVC
+                    for station in user.stations))
 
-def authenticate_token(token: str, db: Session, *, scoped_roles=()) -> dict:
+
+def scoped_workshop_operator(user):
+    return (user.role == PVC_PLIAGE_LEAD_ROLE and user.is_active
+            and user.invitation_status == "ACTIVE" and user.workshop_operator_enabled
+            and valid_pliage_scope(user))
+
+
+def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped_kiosk=False) -> dict:
     """Décode le JWT et vérifie que l'utilisateur existe encore et est actif."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -72,14 +88,23 @@ def authenticate_token(token: str, db: Session, *, scoped_roles=()) -> dict:
     user = db.query(models.User).filter(models.User.username == username).first()
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User not found or inactive")
-    if user.password_reset_at is not None and not hmac.compare_digest(
-        str(payload.get("cv", "")), _credential_version(user.pin_hash)
-    ):
-        raise HTTPException(status_code=401, detail="Session expirée après réinitialisation")
     scoped_user = SCOPED_WORKSHOP_ROLES.intersection(user.role_names)
     scoped_token = SCOPED_WORKSHOP_ROLES.intersection([payload.get("role"), *(payload.get("roles") or [])])
     if scoped_user != scoped_token:
         raise HTTPException(401, "Session expirée après modification du profil")
+    if scoped_user and payload.get("kiosk") is True:
+        if not scoped_workshop_operator(user) or not hmac.compare_digest(
+            str(payload.get("cv", "")), _credential_version(user.workshop_operator_pin_hash)
+        ):
+            raise HTTPException(401, "Session opérateur expirée")
+        if not allow_scoped_kiosk:
+            raise HTTPException(403, "Authentification chef requise")
+    elif (user.password_reset_at is not None or payload.get("supervisor_kiosk")) and not hmac.compare_digest(
+        str(payload.get("cv", "")), _credential_version(user.pin_hash)
+    ):
+        raise HTTPException(status_code=401, detail="Session expirée après réinitialisation")
+    if payload.get("supervisor_kiosk") and not scoped_workshop_operator(user):
+        raise HTTPException(401, "Session chef expirée")
     if scoped_user and (user.role not in scoped_roles or not valid_pliage_scope(user)):
         area = "PVC et AUTRES · Pliage" if user.role == PVC_PLIAGE_LEAD_ROLE else "AUTRES · Pliage"
         raise HTTPException(403, f"Accès réservé à {area}")
@@ -87,7 +112,11 @@ def authenticate_token(token: str, db: Session, *, scoped_roles=()) -> dict:
 
 
 def get_internal_activity_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    return authenticate_token(token, db, scoped_roles=SCOPED_WORKSHOP_ROLES)
+    return authenticate_token(token, db, scoped_roles=SCOPED_WORKSHOP_ROLES, allow_scoped_kiosk=True)
+
+
+def get_workshop_operator_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    return authenticate_token(token, db, scoped_roles=(PVC_PLIAGE_LEAD_ROLE,), allow_scoped_kiosk=True)
 
 
 def get_pvc_dispatch_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
@@ -149,6 +178,12 @@ def get_permissions_for_roles(db: Session, role_names: list[str]) -> list[str]:
         for permission in role.permissions
     }
     return sorted(codes)
+
+def supervisor_operator_permissions(db: Session, user):
+    if not scoped_workshop_operator(user):
+        return []
+    return sorted(SCOPED_OPERATOR_PERMISSIONS.intersection(get_permissions_for_roles(db, ["OPERATOR"])))
+
 
 def assert_permission(db: Session, current_user: dict, permission_code: str):
     token_permissions = current_user.get("permissions") or []

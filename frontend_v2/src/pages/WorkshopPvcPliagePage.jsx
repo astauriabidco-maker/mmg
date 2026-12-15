@@ -6,22 +6,37 @@ import { useAuth } from '../context/AuthContext';
 import { PLIAGE_HOME, PVC_HOME } from '../utils/roleNavigation';
 import mmgLogo from '../assets/mmg-make-metal.webp';
 import WorkshopDispatchPage from './WorkshopDispatchPage';
+import WorkshopTasksPage from './WorkshopTasksPage';
+import './workshop-supervisor.css';
 
-export default function WorkshopPvcPliagePage({ workshop }) {
-    const { user, logout } = useAuth();
+export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
+    const { user, logout, lockKioskSupervisor } = useAuth();
     const navigate = useNavigate();
     const [assignmentDraft, setAssignmentDraft] = useState({ dirty: false, busy: false });
     const pvc = workshop === 'PVC';
+    const workshopPath = pvc ? PVC_HOME : PLIAGE_HOME;
+    const personalSuffix = personal ? '/mes-taches' : '';
+    const Workspace = personal ? 'div' : 'main';
+
+    function canLeave() {
+        return !assignmentDraft.busy && (!assignmentDraft.dirty || window.confirm('Quitter cet écran sans enregistrer ?'));
+    }
 
     function open(path) {
-        if (assignmentDraft.busy) return;
-        if (assignmentDraft.dirty && !window.confirm('Quitter la répartition sans enregistrer ?')) return;
+        if (!canLeave()) return;
         setAssignmentDraft({ dirty: false, busy: false });
         navigate(path);
     }
 
+    function openPersonal() {
+        if (!user.kiosk) { open(workshopPath + '/mes-taches'); return; }
+        if (!canLeave()) return;
+        lockKioskSupervisor();
+        navigate(pvc ? '/workshop/tasks' : '/workshop/tasks?atelier=AUTRES', { replace: true });
+    }
+
     return (
-        <main className="min-h-dvh bg-slate-50 p-4 text-slate-900 md:p-8">
+        <Workspace className={'min-h-dvh bg-slate-50 p-4 text-slate-900 md:p-8' + (personal ? ' mmg-supervisor-operator-shell' : '')}>
             <div className="mx-auto max-w-screen-2xl">
                 <header className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-300 pb-4">
                     <div className="flex items-center gap-4">
@@ -31,24 +46,33 @@ export default function WorkshopPvcPliagePage({ workshop }) {
                     <nav aria-label="Ateliers autorisés" className="flex flex-wrap gap-2">
                         <Button className="min-h-12" aria-current={pvc ? 'page' : undefined}
                             variant={pvc ? 'primary' : 'secondary'} disabled={assignmentDraft.busy}
-                            onClick={() => open(PVC_HOME)}>Atelier PVC</Button>
+                            onClick={() => open(PVC_HOME + personalSuffix)}>Atelier PVC</Button>
                         <Button className="min-h-12" aria-current={!pvc ? 'page' : undefined}
                             variant={!pvc ? 'primary' : 'secondary'} disabled={assignmentDraft.busy}
-                            onClick={() => open(PLIAGE_HOME)}>AUTRES · Pliage</Button>
+                            onClick={() => open(PLIAGE_HOME + personalSuffix)}>AUTRES · Pliage</Button>
                     </nav>
                     <Button className="min-h-12" variant="secondary" disabled={assignmentDraft.busy} onClick={() => {
-                        if (assignmentDraft.dirty && !window.confirm('Quitter la répartition sans enregistrer ?')) return;
+                        if (!canLeave()) return;
                         logout();
-                        navigate('/login', { replace: true });
+                        navigate(user.kiosk ? '/atelier' : '/login', { replace: true });
                     }}>Se déconnecter</Button>
                 </header>
-                {pvc ? <WorkshopDispatchPage scopedPVC onScopedDraftChange={setAssignmentDraft} /> : (
+                {user.workshopOperatorEnabled && <nav aria-label="Mode de travail" className="mb-4 flex flex-wrap gap-3">
+                    <Button className="min-h-12" variant={personal ? 'secondary' : 'primary'} aria-pressed={!personal}
+                        disabled={assignmentDraft.busy} onClick={() => { if (personal) open(workshopPath); }}>
+                        Affecter les tâches
+                    </Button>
+                    <Button className="min-h-12" variant={personal ? 'primary' : 'secondary'} aria-pressed={personal}
+                        disabled={assignmentDraft.busy} onClick={() => { if (!personal) openPersonal(); }}>Mes tâches</Button>
+                </nav>}
+                {personal ? <WorkshopTasksPage embedded workshop={workshop} onDraftChange={setAssignmentDraft} />
+                    : pvc ? <WorkshopDispatchPage scopedPVC onScopedDraftChange={setAssignmentDraft} /> : (
                     <section className="mx-auto max-w-6xl">
                         <h2 className="mb-4 text-2xl font-black">AUTRES · Pliage</h2>
                         <InternalActivitiesManager user={user} pliageOnly />
                     </section>
                 )}
             </div>
-        </main>
+        </Workspace>
     );
 }

@@ -46,8 +46,9 @@ def operator_label(user):
 
 
 def eligible_operator(db, user):
-    return bool(user and user.is_active and user.role == "OPERATOR"
-                and execution.permitted(db, user, "PROD_VIEW") and execution.permitted(db, user, "planning:start"))
+    return bool(user and user.is_active and (user.role == "OPERATOR" or security.scoped_workshop_operator(user))
+                and execution.operator_permitted(db, user, "PROD_VIEW")
+                and execution.operator_permitted(db, user, "planning:start"))
 
 
 def has_pliage_station(user):
@@ -65,13 +66,14 @@ def catalog(db, user):
     if not scoped:
         execution.require(db, user, "planning:assign", "PROD_EDIT")
     has_pliage = scoped or pliage_available(db)
-    operators = db.query(m.User).filter_by(role="OPERATOR", is_active=True).order_by(m.User.username).all()
+    operators = db.query(m.User).filter(m.User.role.in_(["OPERATOR", security.PVC_PLIAGE_LEAD_ROLE]),
+                                       m.User.is_active.is_(True)).order_by(m.User.username).all()
     eligible = []
     for worker in operators:
         pliage = has_pliage_station(worker)
         if eligible_operator(db, worker) and (pliage or not scoped):
             eligible.append({"id": worker.id, "label": operator_label(worker), "username": worker.username,
-                             "pliage": pliage})
+                             "pliage": pliage, "pliage_only": security.scoped_workshop_operator(worker)})
     return {
         "categories": [
             {"code": code, "label": label, "types": [{"code": key, "label": text} for key, text in types.items()]}
@@ -129,7 +131,9 @@ def prior_event(db, request_id, fingerprint):
 def perform(db, user, action, payload, activity_id=None):
     scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if scoped:
-        if action in OPERATOR_ACTIONS or (action == "create" and payload["category"] != "folding"):
+        if action in OPERATOR_ACTIONS:
+            execution.require_operator(db, user, OPERATOR_ACTIONS[action])
+        elif action == "create" and payload["category"] != "folding":
             execution.fail("Cette action ne relève pas du responsable Pliage.", 403)
     elif action in OPERATOR_ACTIONS:
         execution.require(db, user, "PROD_VIEW")
@@ -196,6 +200,8 @@ def apply_transition(db, activity, user, action, payload, now):
         worker = current_operator(db, payload["operator_id"])
         if not eligible_operator(db, worker):
             execution.fail("L’opérateur sélectionné est inactif ou ne peut pas démarrer une tâche.", 422)
+        if security.scoped_workshop_operator(worker) and activity.category != "folding":
+            execution.fail("Ce chef d’atelier intervient uniquement au Pliage dans AUTRES.", 422)
         if activity.category == "folding" and not has_pliage_station(worker):
             execution.fail("Cet opérateur n’est pas habilité au poste Pliage.", 422)
         activity.assignee_id = worker.id
@@ -210,6 +216,8 @@ def apply_transition(db, activity, user, action, payload, now):
     worker = current_operator(db, user.id)
     if not worker or not worker.is_active:
         execution.fail("Utilisateur inactif ou inconnu.", 403)
+    if worker.role in security.SCOPED_WORKSHOP_ROLES:
+        execution.require_operator(db, worker, OPERATOR_ACTIONS[action])
     if action == "start":
         if activity.status not in ("PENDING", "PAUSED"):
             execution.fail("Cette activité ne peut pas démarrer dans son état actuel.")

@@ -64,7 +64,7 @@ def archive(db, goal_id, current_user):
 
 def list_goals(db, current_user):
     user = execution.actor(db, current_user)
-    execution.require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
+    execution.require_operator(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
     query = db.query(m.WorkshopProductionGoal)
     if not execution.dispatcher(db, user):
         query = query.filter(m.WorkshopProductionGoal.operator_id == user.id)

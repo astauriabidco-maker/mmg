@@ -33,7 +33,7 @@ def assign_quantities(db, task_id, payload, current_user):
 
     operators = db.query(models.User).filter(models.User.username.in_(requested), models.User.is_active.is_(True)).all()
     if len(operators) != len(requested) or any(
-        task.station not in execution.station_codes(operator) or not execution.permitted(db, operator, "planning:start")
+        task.station not in execution.station_codes(operator) or not execution.operator_permitted(db, operator, "planning:start")
         for operator in operators
     ):
         execution.fail("Tous les opérateurs doivent être actifs et habilités à ce poste.", 422)

@@ -332,3 +332,107 @@ def test_pvc_pliage_lead_sees_only_pvc_positions_and_can_assign(db):
     assert ok.status_code == 200, ok.text
     assert ok.json()["assigned_to"] == "alice"
     assert db.get(m.Planning, alu_task.id).assigned_to is None
+
+
+def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
+    app = FastAPI()
+    for router in (v2_config.router, v2_stock.router, v2_workshop.router,
+                   workshop_internal_activities.router, workshop_kiosk.router):
+        app.include_router(router)
+    app.add_api_route("/token", login_for_access_token, methods=["POST"])
+    app.dependency_overrides[get_db] = lambda: db
+    api = TestClient(app, client=("single-workshop-account-test", 54321))
+
+    def bearer(token):
+        return {"Authorization": f"Bearer {token}"}
+
+    admin = bearer(security.create_access_token({"sub": "bureau", "role": "ADMIN"}))
+    worker = bearer(security.create_access_token({"sub": "alice", "role": "OPERATOR"}))
+    station = m.Station(code=security.PLIAGE_STATION_CODE, display_name="Pliage", material="AUTRES", order_index=10)
+    db.add_all([station, m.Role(name=security.PVC_PLIAGE_LEAD_ROLE)])
+    db.commit()
+
+    username = "recette-chef-operateur"
+    password = "mot-de-passe-de-recette-uniquement"
+    pin = "4891"
+    result = api.post("/v2/config/users", headers=admin, json={
+        "username": username, "first_name": "MOMO", "role": security.PVC_PLIAGE_LEAD_ROLE,
+        "access_mode": "EMAIL", "pin": password, "send_invite": False,
+        "station_codes": [security.PLIAGE_STATION_CODE],
+    })
+    assert result.status_code == 200, result.text
+    user_id = result.json()["user"]["id"]
+    access_route = f"/v2/config/users/{user_id}/supervisor-operator-access"
+    configure = {"operator_pin": pin, "pvc_station_codes": ["PVC_DEBIT"]}
+    assert api.patch(access_route, headers=worker, json=configure).status_code == 403
+    assert api.patch(access_route, headers=admin, json={**configure, "pvc_station_codes": ["ALU_DEBIT"]}).status_code == 422
+
+    configured = api.patch(access_route, headers=admin, json=configure)
+    assert configured.status_code == 200, configured.text
+    assert configured.json()["workshop_operator_enabled"] is True
+    assert "workshop_operator_pin_hash" not in configured.json()
+    assert {item["code"] for item in configured.json()["stations"]} == {"PVC_DEBIT", station.code}
+    for shop in ("PVC", "AUTRES"):
+        assert {"id": user_id, "display_name": "MOMO"} in api.get(f"/workshop-kiosk/operators?workshop={shop}").json()
+    assert all(item["id"] != user_id for item in api.get("/workshop-kiosk/operators?workshop=ALU").json())
+
+    assert api.post("/token", data={"username": username, "password": pin}).status_code == 400
+    assert api.post("/workshop-kiosk/token", json={"pin": pin}).status_code == 401
+    session = api.post("/workshop-kiosk/token", json={"operator_id": user_id, "pin": pin})
+    assert session.status_code == 200, session.text
+    assert session.json()["username"] == username
+    operator = bearer(session.json()["access_token"])
+    password_login = api.post("/token", data={"username": username, "password": password})
+    assert password_login.status_code == 200, password_login.text
+    assert password_login.json()["workshop_operator_enabled"] is True
+    assert password_login.json()["permissions"] == []
+    chief = bearer(password_login.json()["access_token"])
+    for url in ("/v2/workshop/orders", "/v2/workshop/resources", PATH + "/catalog", PATH + "?mine=false"):
+        assert api.get(url, headers=operator).status_code == 403
+
+    assert api.post("/workshop-kiosk/supervisor-session", headers=chief, json={"password": password}).status_code == 403
+    assert api.post("/workshop-kiosk/supervisor-session", headers=operator,
+                    json={"password": "erreur-synthetique"}).status_code == 401
+    elevated = api.post("/workshop-kiosk/supervisor-session", headers=operator, json={"password": password})
+    assert elevated.status_code == 200 and elevated.json()["expires_in"] == 300, elevated.text
+    kiosk_chief = bearer(elevated.json()["access_token"])
+    assert api.get("/v2/workshop/orders", headers=kiosk_chief).status_code == 200
+    assert api.get("/v2/stock/products", headers=kiosk_chief).status_code == 403
+
+    positions = [payload()["positions"][0], {**payload()["positions"][0], "reference": "P2"}]
+    order = released(db, payload(source_id="single-chief-operator", positions=positions))
+    target, other = (position["operations"][0]["id"] for position in order["positions"])
+    self_assignment = f"/v2/workshop/tasks/{target}/assign"
+    assert api.patch(self_assignment, headers=operator, json={"assigned_to": username}).status_code == 403
+    assigned = api.patch(self_assignment, headers=kiosk_chief, json={"assigned_to": username})
+    assert assigned.status_code == 200 and assigned.json()["assigned_to"] == username, assigned.text
+    assert api.patch(f"/v2/workshop/tasks/{other}/assign", headers=chief, json={"assigned_to": "alice"}).status_code == 200
+    for headers in (chief, operator):
+        assert [row["id"] for row in api.get("/v2/workshop/tasks?mine=false", headers=headers).json()] == [target]
+    assert api.post(f"/v2/workshop/tasks/{other}/start", headers=operator, json={"request_id": "other-start"}).status_code == 403
+
+    started = api.post(f"/v2/workshop/tasks/{target}/start", headers=operator, json={"request_id": "self-start"})
+    assert started.status_code == 200 and started.json()["active_operator"] == username, started.text
+    assert api.patch(access_route, headers=admin, json={}).status_code == 409
+    completed = api.post(f"/v2/workshop/tasks/{target}/complete", headers=operator,
+                         json={"request_id": "self-complete", "quantity": 3})
+    assert completed.status_code == 200 and completed.json()["completed_quantity"] == 3, completed.text
+
+    folding = send(api, "POST", "", chief, {**CREATE, "category": "folding", "activity_type": "folding",
+                                          "title": "Pliage synthétique"}, expected=201)
+    route = f"/{folding['id']}"
+    send(api, "PATCH", route + "/assignment", operator, {"revision": folding["revision"], "operator_id": user_id}, expected=403)
+    assigned_folding = send(api, "PATCH", route + "/assignment", chief, {"revision": folding["revision"], "operator_id": user_id})
+    assert api.get(PATH, headers=operator).json() == [assigned_folding]
+    running = send(api, "POST", route + "/start", operator, {"revision": assigned_folding["revision"]})
+    assert running["status"] == "IN_PROGRESS" and running["assignee_id"] == user_id
+    assert api.patch(access_route, headers=admin, json={}).status_code == 409
+    finished = send(api, "POST", route + "/complete", operator, {"revision": running["revision"]})
+    assert finished["status"] == "COMPLETED"
+    assert db.query(m.User).filter_by(username=username).count() == 1
+
+    assert api.patch(access_route, headers=admin, json={}).status_code == 200
+    assert api.get("/v2/workshop/tasks", headers=operator).status_code == 401
+    assert api.get("/v2/workshop/orders", headers=kiosk_chief).status_code == 401
+    assert api.get("/v2/workshop/orders", headers=chief).status_code == 200
+    assert api.get("/v2/workshop/tasks", headers=chief).status_code == 403

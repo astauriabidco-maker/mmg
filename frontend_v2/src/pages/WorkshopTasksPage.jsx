@@ -1,6 +1,7 @@
 import WorkshopOperatorLot from '../components/WorkshopOperatorLot';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
+import SupervisorUnlockButton from '../components/SupervisorUnlockButton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { InternalActivitiesOperator } from '../components/WorkshopInternalActivities';
@@ -74,13 +75,15 @@ function formatDate(value, withTime = false) {
     return withTime ? date.toLocaleString('fr-FR') : date.toLocaleDateString('fr-FR');
 }
 
-export default function WorkshopTasksPage() {
+export default function WorkshopTasksPage({ embedded = false, workshop, onDraftChange } = {}) {
     const [params] = useSearchParams();
     const { user } = useAuth();
-    return user?.kiosk && params.get("atelier") === "AUTRES" ? <InternalActivitiesOperator /> : <WorkshopProductionTasksPage />;
+    const internal = workshop === 'PLIAGE' || (user?.kiosk && params.get('atelier') === 'AUTRES');
+    return internal ? <InternalActivitiesOperator embedded={embedded} onDraftChange={onDraftChange} />
+        : <WorkshopProductionTasksPage embedded={embedded} onDraftChange={onDraftChange} />;
 }
 
-function WorkshopProductionTasksPage() {
+function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
     const { user, logout } = useAuth();
     const queryClient = useQueryClient();
     const navigate = useNavigate();
@@ -109,6 +112,8 @@ function WorkshopProductionTasksPage() {
     const [now, setNow] = useState(Date.now());
     const busy = useRef(false);
     const attempt = useRef(null);
+    const leaveBlocked = pending || lotBusy || Boolean(attempt.current);
+    useEffect(() => { onDraftChange?.({ dirty: Boolean(dialog), busy: leaveBlocked }); }, [dialog, leaveBlocked, onDraftChange]);
     const onLotLockChange = useCallback(value => { setLotBusy(value); busy.current = value; }, []);
     const formRef = useRef(null);
     const workspaceRef = useRef(null);
@@ -391,10 +396,11 @@ function WorkshopProductionTasksPage() {
                 
                 <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
                 <Button variant="quiet" busy={pending} className="min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => { void refetch(); void queryClient.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }}>Actualiser</Button>
-            </div>{!user?.kiosk && <Button variant="secondary" onClick={() => navigate(`/dashboard/${encodeURIComponent(firstStationCode)}`)}>Postes atelier</Button>}<Button variant="secondary" onClick={() => optionsDrawer.current?.close()}>Fermer les options</Button></dialog></div>
+            </div>{!user?.kiosk && !embedded && <Button variant="secondary" onClick={() => navigate(`/dashboard/${encodeURIComponent(firstStationCode)}`)}>Postes atelier</Button>}<Button variant="secondary" onClick={() => optionsDrawer.current?.close()}>Fermer les options</Button></dialog></div>
                 <div className="operator-session-controls">
                     
-                    <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && (pending || lotBusy || Boolean(attempt.current))} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>
+                    {user?.kiosk && user.workshopOperatorEnabled && <SupervisorUnlockButton disabled={leaveBlocked || Boolean(dialog)} />}
+                    {!embedded && <Button variant="secondary" className={`${buttonStyle} bg-white`} disabled={user?.kiosk && leaveBlocked} onClick={user?.kiosk ? returnToKiosk : logout}>{user?.kiosk ? 'Terminé sur cet écran' : 'Déconnexion'}</Button>}
                     {user?.kiosk && (pending || attempt.current) && <p className="text-sm">Enregistrement à confirmer : restez sur cet écran avant de le libérer.</p>}
                 </div>
             </header>

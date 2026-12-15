@@ -1,0 +1,5 @@
+html[data-mmg-theme] #root .mmg-supervisor-operator-shell main.operator-reference {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+}

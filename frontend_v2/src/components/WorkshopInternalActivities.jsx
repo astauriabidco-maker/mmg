@@ -8,6 +8,7 @@ import Alert from './ui/Alert';
 import Button from './ui/Button';
 import Input from './ui/Input';
 import mmgLogo from '../assets/mmg-make-metal.webp';
+import SupervisorUnlockButton from './SupervisorUnlockButton';
 
 const endpoint = '/v2/workshop/internal-activities';
 const fieldClass = 'block w-full rounded-lg border border-slate-400 bg-white px-3 py-2 text-slate-900';
@@ -205,7 +206,8 @@ export function InternalActivitiesManager({ user, pliageOnly = false }) {
                         {item.estimated_minutes && <> · Prévu {item.estimated_minutes} min</>}</p>
                     {item.reason && <p className="mt-1 text-slate-700">Motif · {item.reason}</p>}
                     {item.status === 'PENDING' && catalog.data && <AssignActivity activity={item} operators={item.category === 'folding'
-                        ? catalog.data.operators.filter(operator => operator.pliage) : catalog.data.operators}
+                        ? catalog.data.operators.filter(operator => operator.pliage)
+                        : catalog.data.operators.filter(operator => !operator.pliage_only)}
                         writer={writer} blocked={query.isError || catalog.isError} />}
                     {item.status === 'BLOCKED' && <div className="mt-3"><ReasonAction label="Levée du blocage" confirm="Lever le blocage" writer={writer} blocked={query.isError}
                         onSubmit={reason => writer.submit('POST', '/' + item.id + '/unblock', { revision: item.revision, reason })} /></div>}
@@ -240,7 +242,7 @@ export function WorkshopPliagePage() {
     );
 }
 
-export function InternalActivitiesOperator() {
+export function InternalActivitiesOperator({ embedded = false, onDraftChange }) {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
     const query = useActivityList(user, true);
@@ -254,6 +256,7 @@ export function InternalActivitiesOperator() {
     const controlsDisabled = writer.locked || query.isError;
     const clockLock = useRef(false);
     clockLock.current = writer.locked;
+    useEffect(() => { onDraftChange?.({ dirty: Boolean(reasonAction), busy: writer.locked }); }, [reasonAction, writer.locked, onDraftChange]);
 
     useEffect(() => {
         if (!user?.kiosk) return undefined;
@@ -284,11 +287,12 @@ export function InternalActivitiesOperator() {
     return <main className="min-h-dvh bg-slate-50 p-4 text-slate-900 md:p-8">
         <div className="mx-auto max-w-6xl">
             <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-                <div><h1 className="text-2xl font-black md:text-3xl">AUTRES · Activités internes</h1><p>{user?.display_name || user?.username}</p></div>
-                <div className="flex flex-wrap gap-2">
+                <div><h1 className="text-2xl font-black md:text-3xl">{user?.workshopOperatorEnabled ? 'Mes tâches de Pliage' : 'AUTRES · Activités internes'}</h1><p>{user?.display_name || user?.username}</p></div>
+                {!embedded && <div className="flex flex-wrap gap-2">
+                    {user?.kiosk && user.workshopOperatorEnabled && <SupervisorUnlockButton disabled={writer.locked || Boolean(reasonAction)} pliage />}
                     <Button variant="secondary" className="min-h-12" disabled={writer.locked} onClick={() => navigate('/workshop/tasks')}>Mes fiches de fabrication</Button>
                     <Button className="min-h-12" disabled={writer.locked} onClick={() => { logout(); navigate('/atelier', { replace: true }); }}>Terminé sur cet écran</Button>
-                </div>
+                </div>}
             </header>
             {query.isError && <Alert tone="error">Connexion indisponible. Le chronomètre actif continue jusqu’à la prochaine action confirmée.</Alert>}
             <WriteNotice writer={writer} />

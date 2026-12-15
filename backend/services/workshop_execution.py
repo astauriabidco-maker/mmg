@@ -54,6 +54,17 @@ def permitted(db, user, code):
     return roles_have_permission(db, user.role_names, code)
 
 
+def operator_permitted(db, user, code):
+    if user.role in security.SCOPED_WORKSHOP_ROLES:
+        return code in security.supervisor_operator_permissions(db, user)
+    return permitted(db, user, code)
+
+
+def require_operator(db, user, *codes):
+    if not any(operator_permitted(db, user, code) for code in codes):
+        fail("Permission requise: " + " ou ".join(codes), 403)
+
+
 def require(db, user, *codes):
     if not any(permitted(db, user, code) for code in codes):
         fail("Permission requise: " + " ou ".join(codes), 403)
@@ -94,7 +105,8 @@ def require_pvc_batch(batch):
 
 
 def is_pvc_operator(db, user):
-    return (user.role == "OPERATOR" and permitted(db, user, "planning:start")
+    return ((user.role == "OPERATOR" or security.scoped_workshop_operator(user))
+            and operator_permitted(db, user, "planning:start")
             and any(s.material == m.StationRange.PVC for s in user.stations))
 
 
@@ -107,6 +119,11 @@ def own_task(user, task):
     return (user.id in {member.user_id for member in task.workshop_members} or
             (task.assigned_to == user.username if task.assigned_to else
              bool(task.team and user.team == task.team)))
+
+
+def can_work_task(user, task):
+    return (task.station in station_codes(user) and own_task(user, task)
+            and (not pvc_lead(user) or value(task.order.material) == "PVC"))
 
 
 def batch_by_id(db, batch_id, lock=False):
@@ -614,16 +631,15 @@ def _operator_block_releases(db, tasks, user):
 
 def list_tasks(db, current_user, mine=True):
     user = actor(db, current_user)
-    require(db, user, "PROD_VIEW")
-    restricted = mine or not dispatcher(db, user)
+    require_operator(db, user, "PROD_VIEW")
+    restricted = mine or not dispatcher(db, user) or pvc_lead(user)
     tasks = db.query(m.Planning).join(m.Order).join(m.WorkshopBatch).options(
         joinedload(m.Planning.order).joinedload(m.Order.workshop_batch), selectinload(m.Planning.workshop_members)
     ).filter(
         m.Planning.workshop_sequence.isnot(None), m.WorkshopBatch.status != "DRAFT"
     ).order_by(m.Planning.priority.desc(), m.Planning.id).all()
     if restricted:
-        allowed_stations = station_codes(user)
-        tasks = [task for task in tasks if own_task(user, task) and task.station in allowed_stations]
+        tasks = [task for task in tasks if can_work_task(user, task)]
     releases = _operator_block_releases(db, tasks, user) if restricted else {}
     snapshot = _load_execution_snapshot(db, list({task.order_id for task in tasks}))
     now = utcnow()
@@ -661,7 +677,7 @@ def resources(db, current_user):
     users = db.query(m.User).filter_by(is_active=True).options(selectinload(m.User.stations)).all() if is_dispatcher else [user]
     lead_names = [" ".join(filter(None, [u.first_name, u.last_name])) or u.username for u in users
                   if pvc_lead(u) and security.valid_pliage_scope(u)] if is_dispatcher else []
-    users = [u for u in users if is_pvc_operator(db, u)] if scoped else [u for u in users if permitted(db, u, "planning:start")]
+    users = [u for u in users if is_pvc_operator(db, u)] if scoped else [u for u in users if operator_permitted(db, u, "planning:start")]
     stations = db.query(m.Station).order_by(m.Station.order_index, m.Station.id).all()
     if scoped:
         stations = [s for s in stations if s.material == m.StationRange.PVC]
@@ -863,7 +879,7 @@ def assign_position(db, position_id, username, expected_revision, current_user):
         fail("Le dossier a changé. Vérifiez les postes avant de relancer l’affectation.")
 
     operator = db.query(m.User).filter_by(username=username, is_active=True).first()
-    if not operator or not permitted(db, operator, "planning:start"):
+    if not operator or not operator_permitted(db, operator, "planning:start"):
         fail("Opérateur inactif ou non autorisé à démarrer une opération", 422)
     eligible_stations = station_codes(operator)
     if scoped:
@@ -903,7 +919,7 @@ def order_assignment_plan(db, batch_id, username, expected_revision, material, c
     if batch.revision != expected_revision:
         fail("Le dossier a changé. Rechargez avant de confirmer l’affectation.")
     operator = db.query(m.User).filter_by(username=username, is_active=True).first()
-    if not operator or not permitted(db, operator, "planning:start"):
+    if not operator or not operator_permitted(db, operator, "planning:start"):
         fail("Opérateur inactif ou non autorisé à démarrer une opération", 422)
     positions = [position for position in batch.positions if material == "ALL" or value(position.material) == material]
     if not positions:
@@ -987,7 +1003,7 @@ def assign_task(db, task_id, payload, current_user):
     team = payload.get("team", task.team)
     if target:
         operator = db.query(m.User).filter_by(username=target, is_active=True).first()
-        if not operator or task.station not in station_codes(operator) or not permitted(db, operator, "planning:start"):
+        if not operator or task.station not in station_codes(operator) or not operator_permitted(db, operator, "planning:start"):
             fail("Opérateur non autorisé sur ce poste", 422)
         if scoped and not is_pvc_operator(db, operator):
             fail("Opérateur non habilité en PVC", 422)
@@ -995,7 +1011,7 @@ def assign_task(db, task_id, payload, current_user):
             fail("Opérateur extérieur à l'équipe", 422)
     if team:
         members = db.query(m.User).filter_by(team=team, is_active=True).all()
-        if not any(task.station in station_codes(u) and permitted(db, u, "planning:start") for u in members):
+        if not any(task.station in station_codes(u) and operator_permitted(db, u, "planning:start") for u in members):
             fail("Équipe inconnue ou sans opérateur autorisé sur ce poste", 422)
     if "participant_usernames" in payload:
         names = payload["participant_usernames"]
@@ -1032,6 +1048,8 @@ def open_operator_session(db, task, user, now, responsible):
     operator = db.query(m.User).filter_by(id=user.id).populate_existing().with_for_update().one()
     if not operator.is_active:
         fail("Utilisateur inactif ou inconnu", 403)
+    if pvc_lead(operator) and (not operator_permitted(db, operator, "planning:start") or not can_work_task(operator, task)):
+        fail("Opération non affectée à cet opérateur ou poste non autorisé", 403)
     if db.query(m.WorkshopInternalActivity).filter_by(running_user_id=user.id).first():
         fail("Cet opérateur a déjà un chronomètre actif sur une activité interne")
     if db.query(m.WorkshopSession).filter_by(active_user_id=user.id).first():
@@ -1063,12 +1081,12 @@ def execute_task(db, task_id, action, payload, current_user):
                   "join": "planning:start", "leave": "planning:pause"}.get(action)
     if not permission:
         fail("Action inconnue", 422)
-    require(db, user, permission)
+    require_operator(db, user, permission)
     task, batch = locked_task(db, task_id)
     from .workshop_lots import active_lot
     if active_lot(db, task.id):
         fail("Cette position appartient à un lot actif. Utilisez les actions du lot.")
-    if task.station not in station_codes(user) or not own_task(user, task):
+    if not can_work_task(user, task):
         fail("Opération non affectée à cet opérateur ou poste non autorisé", 403)
     request_id = payload.get("request_id")
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:

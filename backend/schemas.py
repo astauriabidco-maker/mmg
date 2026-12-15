@@ -49,12 +49,19 @@ class OperatorAccessUpdate(BaseModel):
     is_active: StrictBool
 
 
+class SupervisorOperatorAccessUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pvc_station_codes: list[str] = Field(default_factory=list, max_length=50)
+    operator_pin: str | None = Field(default=None, pattern=r"^[0-9]{4}$", repr=False)
+
+
 class User(UserBase):
     id: int
     is_active: bool
     invitation_status: Optional[str] = None
     invited_at: Optional[datetime] = None
     pin_must_change: bool = False
+    workshop_operator_enabled: bool = False
     last_login_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
 

@@ -377,4 +377,6 @@ async def login_for_access_token(request: Request, form_data: OAuth2PasswordRequ
         "roles": role_names,
         "stations": [s.code for s in user.stations],
         "permissions": permissions,
+        "workshop_operator_enabled": security.scoped_workshop_operator(user),
+        "workshop_operator_permissions": security.supervisor_operator_permissions(db, user),
     }

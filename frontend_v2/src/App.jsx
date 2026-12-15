@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import VisualFoundation from './components/VisualFoundation';
@@ -76,12 +76,23 @@ const DefaultDashboardRedirect = () => {
 };
 
 function UserRoutes({ children }) {
-    const { user } = useAuth();
+    const { user, supervisorUnlocked } = useAuth();
+    const { pathname } = useLocation();
     if (userHasRole(user, PVC_PLIAGE_LEAD_ROLE)) {
+        if (user.kiosk && !supervisorUnlocked) {
+            return <Routes>
+                <Route path="/workshop/tasks" element={<WorkshopTasksPage />} />
+                <Route path="*" element={<Navigate to={pathname.startsWith(PLIAGE_HOME) ? '/workshop/tasks?atelier=AUTRES' : '/workshop/tasks'} replace />} />
+            </Routes>;
+        }
         return (
             <Routes>
                 <Route path={PVC_HOME} element={<WorkshopPvcPliagePage workshop="PVC" />} />
                 <Route path={PLIAGE_HOME} element={<WorkshopPvcPliagePage workshop="PLIAGE" />} />
+                {user.workshopOperatorEnabled && !user.kiosk && <>
+                    <Route path={PVC_HOME + '/mes-taches'} element={<WorkshopPvcPliagePage workshop="PVC" personal />} />
+                    <Route path={PLIAGE_HOME + '/mes-taches'} element={<WorkshopPvcPliagePage workshop="PLIAGE" personal />} />
+                </>}
                 <Route path="*" element={<Navigate to={PVC_HOME} replace />} />
             </Routes>
         );
