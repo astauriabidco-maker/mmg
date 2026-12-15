@@ -82,10 +82,11 @@ function UserRoutes({ children }) {
         if (user.kiosk && !user.workshopAssignmentEnabled) {
             return <Routes>
                 <Route path="/workshop/tasks" element={<WorkshopTasksPage />} />
-                <Route path="*" element={<Navigate to={pathname.startsWith(PLIAGE_HOME) ? '/workshop/tasks?atelier=AUTRES' : '/workshop/tasks'} replace />} />
+                <Route path="*" element={<Navigate to={pathname.startsWith(PLIAGE_HOME) ? '/workshop/tasks?atelier=PLIAGE' : '/workshop/tasks'} replace />} />
             </Routes>;
         }
-        const startingWorkshop = new URLSearchParams(search).get('atelier') === 'AUTRES' ? PLIAGE_HOME : PVC_HOME;
+        const requestedWorkshop = new URLSearchParams(search).get('atelier');
+        const startingWorkshop = ['PLIAGE', 'AUTRES'].includes(requestedWorkshop) ? PLIAGE_HOME : PVC_HOME;
         return (
             <Routes>
                 <Route path={PVC_HOME} element={<WorkshopPvcPliagePage workshop="PVC" />} />

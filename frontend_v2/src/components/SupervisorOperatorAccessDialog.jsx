@@ -54,7 +54,7 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
                         setSelected(codes => event.target.checked ? [...codes, station.code] : codes.filter(code => code !== station.code));
                     }} />{station.display_name || station.code}
                 </label>)}
-                <p className="sm:col-span-2">AUTRES · Pliage est inclus dans cet accès.</p>
+                <p className="sm:col-span-2">Le poste Pliage est inclus dans cet accès.</p>
             </fieldset>
             <div className="grid gap-3 sm:grid-cols-2">
                 <label className="font-semibold">PIN opérateur

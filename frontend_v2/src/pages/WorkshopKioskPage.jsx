@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { AlignJustify, ArrowLeft, ArrowRight, Boxes, Delete, Hammer, Layers3, PanelTop, UserRound } from 'lucide-react';
+import { AlignJustify, ArrowLeft, ArrowRight, Boxes, Delete, FoldVertical, Hammer, Layers3, PanelTop, UserRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import Button from '../components/ui/Button';
@@ -14,6 +14,7 @@ const workshops = [
     { code: 'PVC', label: 'PVC', Icon: PanelTop },
     { code: 'ACIER', label: 'ACIER', Icon: Hammer },
     { code: 'VOLET_ROULANT', label: 'VOLET ROULANT', Icon: AlignJustify },
+    { code: 'PLIAGE', label: 'PLIAGE', Icon: FoldVertical },
     { code: 'AUTRES', label: 'AUTRES', Icon: Boxes },
 ];
 
@@ -89,7 +90,10 @@ export default function WorkshopKioskPage() {
         const controller = new AbortController(); request.current = controller;
         try {
             await loginKiosk(pin, controller.signal, selected.id);
-            if (mounted.current && !controller.signal.aborted) navigate(workshop.code === 'AUTRES' ? '/workshop/tasks?atelier=AUTRES' : '/workshop/tasks', { replace: true });
+            if (mounted.current && !controller.signal.aborted) {
+                const internalWorkshop = workshop.code === 'PLIAGE' || workshop.code === 'AUTRES';
+                navigate(internalWorkshop ? '/workshop/tasks?atelier=' + workshop.code : '/workshop/tasks', { replace: true });
+            }
         } catch (failure) {
             if (mounted.current && !controller.signal.aborted) {
                 setError(failure.response?.status === 429 ? 'Trop de tentatives. Patientez avant de réessayer ou contactez le responsable.' : failure.response?.status === 401 ? 'PIN non reconnu pour cet opérateur. Vérifiez votre PIN ou changez d’opérateur.' : 'Connexion indisponible. Réessayez lorsque le réseau est rétabli.');

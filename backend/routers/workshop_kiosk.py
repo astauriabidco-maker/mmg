@@ -17,13 +17,16 @@ class Workshop(str, Enum):
     PVC = "PVC"
     ACIER = "ACIER"
     VOLET_ROULANT = "VOLET_ROULANT"
+    PLIAGE = "PLIAGE"
     AUTRES = "AUTRES"
 
 
 def station_workshop(station):
+    if security.is_pliage_station(station):
+        return Workshop.PLIAGE
     code = (station.code or "").upper().replace("-", "_").replace(" ", "_")
     for workshop in Workshop:
-        if code == workshop.value or code.startswith(f"{workshop.value}_"):
+        if workshop is not Workshop.PLIAGE and (code == workshop.value or code.startswith(f"{workshop.value}_")):
             return workshop
     if code == "VR" or code.startswith("VR_"):
         return Workshop.VOLET_ROULANT
@@ -69,7 +72,7 @@ def kiosk_operators(response: Response, db: Session = Depends(database.get_db), 
     if workshop is Workshop.AUTRES:
         activity = models.WorkshopInternalActivity
         internal_assignees = {operator_id for (operator_id,) in db.query(activity.assignee_id).filter(
-            activity.assignee_id.isnot(None), activity.status != "COMPLETED",
+            activity.assignee_id.isnot(None), activity.status != "COMPLETED", activity.category != "folding",
         ).distinct()}
     result = [{"id": user.id, "display_name": labels[user.id] if counts[labels[user.id].casefold()] == 1 else f"{labels[user.id]} ({user.username})"}
               for user in users if workshop is None or workshop in operator_workshops(user) or user.id in internal_assignees]

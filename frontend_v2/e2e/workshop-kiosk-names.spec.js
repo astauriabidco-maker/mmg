@@ -27,9 +27,9 @@ async function enter(page,pin='1111'){await page.getByLabel('PIN personnel',{exa
 test('sélection du nom puis PIN lié, accès aux tâches et retour sans mutation',async({page},info)=>{
  const calls=await mock(page);await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();
  await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
- await expect(page.getByText('Atelier PVC',{exact:true})).toHaveCSS('color','rgb(101, 59, 144)');
+ await expect(page.getByText('Atelier PVC',{exact:true})).toHaveCSS('color',/rgb\((?:101, 59, 144|213, 193, 255)\)/);
  await choose(page);
- await expect(page.getByText('Atelier PVC',{exact:true})).toHaveCSS('color','rgb(101, 59, 144)');
+ await expect(page.getByText('Atelier PVC',{exact:true})).toHaveCSS('color',/rgb\((?:101, 59, 144|213, 193, 255)\)/);
  await expect(page.getByRole('heading',{name:'Alice Martin',exact:true})).toBeVisible();await enter(page);
  await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();
  const summary=page.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('Restantes à faire1');
@@ -69,7 +69,7 @@ test('compte devenu indisponible et limitation : aucune connexion de substitutio
  await expect(page.getByRole('alert')).toContainText('Trop de tentatives');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();expect(writes(calls)).toEqual([]);
 });
 
-test('l’accueil présente le logo MMG puis les cinq ateliers', async ({ page }, info) => {
+test('l’accueil présente le logo MMG puis les six ateliers', async ({ page }, info) => {
     for (const viewport of [
         { width: 2560, height: 1440 }, { width: 1024, height: 768 },
         { width: 390, height: 844 }, { width: 844, height: 390 },
@@ -80,28 +80,43 @@ test('l’accueil présente le logo MMG puis les cinq ateliers', async ({ page }
         const logo = welcome.getByRole('img', { name: 'MMG', exact: true });
         await expect(logo).toBeVisible();
         await logo.evaluate(image => image.decode());
-        await expect(welcome.locator('span')).toHaveCSS('color', 'rgb(149, 40, 38)');
+        const night = await page.locator('.mmg-kiosk-home').evaluate(element => getComputedStyle(element).colorScheme === 'dark');
+        await expect(welcome.locator('span')).toHaveCSS('color', night ? 'rgb(244, 248, 255)' : 'rgb(149, 40, 38)');
         const question = page.getByRole('heading', { name: 'Dans quel atelier travaillez-vous ?', exact: true });
         const imageBox = await logo.boundingBox();
         const questionBox = await question.boundingBox();
         expect(imageBox.y + imageBox.height).toBeLessThan(questionBox.y);
         const choices = page.getByRole('region', { name: 'Choix de l’atelier' });
-        await expect(choices.getByRole('button')).toHaveText(['ALU','PVC','ACIER','VOLET ROULANT','AUTRES']);
+        await expect(choices.getByRole('button')).toHaveText(['ALU','PVC','ACIER','VOLET ROULANT','PLIAGE','AUTRES']);
         const lastChoice = await choices.getByRole('button', { name: 'AUTRES', exact: true }).boundingBox();
         expect(lastChoice.y + lastChoice.height).toBeLessThanOrEqual(viewport.height);
+        if (viewport.width === 844) {
+            const aluminium = await choices.getByRole('button', { name: 'ALU', exact: true }).boundingBox();
+            const shutters = await choices.getByRole('button', { name: 'VOLET ROULANT', exact: true }).boundingBox();
+            const folding = await choices.getByRole('button', { name: 'PLIAGE', exact: true }).boundingBox();
+            expect(shutters.y).toBeGreaterThan(aluminium.y);
+            expect(folding.y).toBe(shutters.y);
+            expect(lastChoice.y).toBe(shutters.y);
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-        for (const [name, background] of [
+        const colors = night ? [
+            ['ALU', 'rgb(74, 225, 240)'], ['PVC', 'rgb(189, 155, 255)'],
+            ['ACIER', 'rgb(150, 186, 255)'], ['VOLET ROULANT', 'rgb(100, 232, 182)'],
+            ['PLIAGE', 'rgb(255, 174, 159)'], ['AUTRES', 'rgb(255, 220, 101)'],
+        ] : [
             ['ALU', 'rgb(6, 107, 159)'], ['PVC', 'rgb(101, 59, 144)'],
             ['ACIER', 'rgb(40, 60, 81)'], ['VOLET ROULANT', 'rgb(0, 104, 92)'],
-            ['AUTRES', 'rgb(255, 255, 255)'],
-        ]) {
+            ['PLIAGE', 'rgb(149, 40, 38)'], ['AUTRES', 'rgb(255, 255, 255)'],
+        ];
+        for (const [name, background] of colors) {
             const choice = choices.getByRole('button', { name, exact: true });
             await expect(choice).toHaveCSS('background-color', background);
-            await expect(choice).toHaveCSS('color', name === 'AUTRES' ? 'rgb(7, 83, 121)' : 'rgb(255, 255, 255)');
+            const foreground = night ? 'rgb(7, 24, 44)' : name === 'AUTRES' ? 'rgb(7, 83, 121)' : 'rgb(255, 255, 255)';
+            await expect(choice).toHaveCSS('color', foreground);
             await expect(choice.locator('.mmg-kiosk-workshop-icon')).toBeVisible();
         }
         const marks = await choices.locator('.mmg-kiosk-workshop-icon').evaluateAll(icons => icons.map(icon => icon.innerHTML));
-        expect(new Set(marks).size).toBe(5);
+        expect(new Set(marks).size).toBe(6);
         await page.screenshot({ path: info.outputPath('accueil-' + viewport.width + '.png'), fullPage: true });
     }
 });
@@ -125,7 +140,7 @@ for(const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,80
 }
 
 
-test('la borne ouvre les cinq ateliers avant toute lecture de noms et filtre la liste au changement', async ({page}) => {
+test('la borne ouvre les six ateliers avant toute lecture de noms et filtre la liste au changement', async ({page}) => {
  const seen=[];
  await page.route('**/api/workshop-kiosk/operators?*', route => {
     const workshop = new URL(route.request().url()).searchParams.get('workshop');
@@ -135,7 +150,7 @@ test('la borne ouvre les cinq ateliers avant toute lecture de noms et filtre la 
  await page.setViewportSize({width:390,height:844});
  await page.goto('/atelier');
  const entry=page.getByRole('region',{name:'Choix de l’atelier'});
- await expect(entry.getByRole('button')).toHaveText(['ALU','PVC','ACIER','VOLET ROULANT','AUTRES']);
+ await expect(entry.getByRole('button')).toHaveText(['ALU','PVC','ACIER','VOLET ROULANT','PLIAGE','AUTRES']);
  expect(seen).toEqual([]);
  await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveCount(0);
  await page.screenshot({path:test.info().outputPath('atelier-390.png'),fullPage:true});

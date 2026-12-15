@@ -63,7 +63,7 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
                         onClick={() => open(PVC_HOME + personalSuffix)}>Atelier PVC</Button>
                     <Button className="min-h-12" aria-current={!pvc ? 'page' : undefined}
                         variant="secondary" disabled={assignmentDraft.busy}
-                        onClick={() => open(PLIAGE_HOME + personalSuffix)}>AUTRES · Pliage</Button>
+                        onClick={() => open(PLIAGE_HOME + personalSuffix)}>Atelier Pliage</Button>
                 </nav>
             </WorkshopSupervisorHeader>
             <div className="mmg-supervisor-frame mmg-supervisor-content">
@@ -78,8 +78,8 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
                 {personal ? <WorkshopTasksPage embedded workshop={workshop} onDraftChange={setAssignmentDraft} />
                     : pvc ? <WorkshopDispatchPage scopedPVC onScopedDraftChange={setAssignmentDraft} /> : (
                     <section>
-                        <h2 className="mb-4 text-2xl font-black">AUTRES · Pliage</h2>
-                        <InternalActivitiesManager user={user} pliageOnly onDraftChange={setAssignmentDraft} />
+                        <h2 className="mb-4 text-2xl font-black">Atelier Pliage</h2>
+                        <InternalActivitiesManager user={user} workshop="PLIAGE" onDraftChange={setAssignmentDraft} />
                     </section>
                 )}
             </div>

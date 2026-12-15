@@ -7,6 +7,9 @@ const title = 'Déchargement des palettes fictives';
 test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clôture', async ({ browser, baseURL }) => {
     const manager = await browser.newContext({ baseURL, serviceWorkers: 'block' });
     const worker = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+    const foldingTask = { id: 42, title: 'Pliage fictif dédié', category: 'folding',
+        category_label: 'Pliage', type_label: 'Pliage de pièces', status: 'PENDING', assignee_id: 21,
+        assignee: 'Recette interne', elapsed_seconds: 0, revision: 1 };
     try {
         await manager.addInitScript(() => {
             localStorage.setItem('token', 'synthetic-chief');
@@ -27,7 +30,7 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
             const ep = u.pathname.replace(/^\/api(?=\/)/, '');
             const json = (body, status = 200) => route.fulfill({ json: body, status });
             if (ep === '/workshop-kiosk/operators') {
-                expect(u.searchParams.get('workshop')).toBe('AUTRES');
+                expect(['AUTRES', 'PLIAGE']).toContain(u.searchParams.get('workshop'));
                 return json([{ id: 21, display_name: 'Recette interne' }]);
             }
             if (ep === '/workshop-kiosk/token') {
@@ -36,14 +39,18 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
                     display_name: 'Recette interne', role: 'OPERATOR', roles: ['OPERATOR'], permissions, stations: [] });
             }
             if (ep === path + '/catalog') return json({
-                categories: [{ code: 'handling', label: 'Manutention et quai', types: [{ code: 'unloading', label: 'Déchargement' }] }],
+                categories: [
+                    { code: 'handling', label: 'Manutention et quai', types: [{ code: 'unloading', label: 'Déchargement' }] },
+                    { code: 'folding', label: 'Pliage', types: [{ code: 'folding', label: 'Pliage de pièces' }] },
+                ],
                 operators: [{ id: 21, label: 'Recette interne', username: 'test-interne' }],
             });
             if (ep === path && req.method() === 'GET') {
                 expect(u.searchParams.get('mine')).toBe(String(mine));
-                if (!task || (mine && !task.assignee_id)) return json([]);
+                if (!task || (mine && !task.assignee_id)) return json(mine ? [foldingTask] : []);
                 const elapsed = task.status === 'IN_PROGRESS' ? Math.floor((Date.now() - startedAt) / 1000) : task.elapsed_seconds;
-                return json([{ ...task, elapsed_seconds: elapsed }]);
+                const handling = { ...task, elapsed_seconds: elapsed };
+                return json(mine ? [handling, foldingTask] : [handling]);
             }
             if (ep.startsWith(path)) {
                 const data = req.postDataJSON();
@@ -96,12 +103,22 @@ test('AUTRES : catégorie, création, affectation, connexion PIN, chrono et clô
         await kiosk.getByRole('button', { name: 'Accéder à mes tâches', exact: true }).click();
         await expect(kiosk).toHaveURL(/\/workshop\/tasks\?atelier=AUTRES$/);
         const sheet = kiosk.getByRole('article', { name: 'Fiche de l’activité interne' });
+        await expect(kiosk.getByRole('button', { name: /Pliage fictif dédié/ })).toHaveCount(0);
         await sheet.getByRole('button', { name: 'Démarrer', exact: true }).click();
         await expect(sheet.getByLabel('Chronomètre de l’activité')).not.toHaveText('00:00:00');
         await sheet.getByRole('button', { name: 'Terminer l’activité', exact: true }).click();
         await expect(sheet.getByRole('status')).toContainText('Le temps a été enregistré.');
         await expect(office.getByRole('region', { name: 'Activités terminées' }).getByRole('article', { name: title }))
             .toContainText('Terminée');
+        await kiosk.getByRole('button', { name: 'Terminé sur cet écran', exact: true }).click();
+        await kiosk.getByRole('button', { name: 'PLIAGE', exact: true }).click();
+        await kiosk.getByRole('button', { name: 'Recette interne', exact: true }).click();
+        await kiosk.getByRole('textbox', { name: 'PIN personnel', exact: true }).fill('1234');
+        await kiosk.getByRole('button', { name: 'Accéder à mes tâches', exact: true }).click();
+        await expect(kiosk).toHaveURL(/\/workshop\/tasks\?atelier=PLIAGE$/);
+        await expect(kiosk.getByRole('heading', { name: 'Mes tâches de Pliage' })).toBeVisible();
+        await expect(sheet.getByRole('heading', { name: foldingTask.title, exact: true })).toBeVisible();
+        await expect(kiosk.getByRole('button', { name: new RegExp(title) })).toHaveCount(0);
         expect(mutations.map(([ep]) => ep)).toEqual([path, path + '/41/assignment', path + '/41/start', path + '/41/complete']);
         expect(mutations.every(([, data]) => !('order_id' in data) && !('quantity' in data))).toBe(true);
     } finally {
@@ -150,7 +167,7 @@ test('Responsable Pliage : écran dédié, création et affectation sans accès 
     });
     await page.goto('/manager?view=workshop-dispatch');
     await expect(page).toHaveURL(/\/atelier\/pliage$/);
-    await expect(page.getByRole('heading', { name: 'AUTRES · Pliage' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Atelier Pliage' })).toBeVisible();
     await expect(page.getByText('Responsable Pliage · MOMO')).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Catégorie', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Se déconnecter' })).toBeVisible();

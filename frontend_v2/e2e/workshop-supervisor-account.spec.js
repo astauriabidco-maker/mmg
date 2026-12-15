@@ -19,7 +19,10 @@ test('un seul PIN ouvre les tâches et les affectations du chef sur la borne', a
     await page.route('**/api/**', async route => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
-        if (path.endsWith('/workshop-kiosk/operators')) return route.fulfill({ json: [{ id: 1, display_name: 'MOMO' }] });
+        if (path.endsWith('/workshop-kiosk/operators')) {
+            expect(new URL(request.url()).searchParams.get('workshop')).toBe('PLIAGE');
+            return route.fulfill({ json: [{ id: 1, display_name: 'MOMO' }] });
+        }
         if (path.endsWith('/workshop-kiosk/token')) {
             signIns.push(path);
             expect(request.postDataJSON()).toEqual({ operator_id: 1, pin: '4891' });
@@ -42,10 +45,13 @@ test('un seul PIN ouvre les tâches et les affectations du chef sur la borne', a
         return route.fulfill({ json: [] });
     });
     await page.goto('/atelier');
-    await page.getByRole('button', { name: 'PVC', exact: true }).click();
+    await page.getByRole('button', { name: 'PLIAGE', exact: true }).click();
     await page.getByRole('button', { name: 'MOMO', exact: true }).click();
     await page.getByLabel('PIN personnel', { exact: true }).fill('4891');
     await page.getByRole('button', { name: 'Accéder à mes tâches' }).click();
+    await expect(page).toHaveURL(/\/atelier\/pliage\/mes-taches$/);
+    await expect(page.getByRole('heading', { name: 'Mes tâches de Pliage' })).toBeVisible();
+    await page.getByRole('button', { name: 'Atelier PVC', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Position P1' })).toBeVisible();
 
     const modes = page.getByRole('navigation', { name: 'Mode de travail' });
@@ -53,7 +59,7 @@ test('un seul PIN ouvre les tâches et les affectations du chef sur la borne', a
     await expect(page.getByText('Responsable PVC : MOMO')).toBeVisible();
     expect(assignmentReads).toContain('Bearer pin-recette');
     await expect(page.getByLabel('Mot de passe chef')).toHaveCount(0);
-    await page.getByRole('button', { name: 'AUTRES · Pliage', exact: true }).click();
+    await page.getByRole('button', { name: 'Atelier Pliage', exact: true }).click();
     await expect(page.getByText('Créer une tâche de pliage')).toBeVisible();
     await modes.getByRole('button', { name: 'Mes tâches', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Mes tâches de Pliage' })).toBeVisible();
@@ -104,7 +110,7 @@ test('la session Bureau du chef garde les couleurs MMG en PVC et au Pliage', asy
     await expect(start).toHaveCSS('background-color', 'rgb(6, 107, 159)');
     await page.screenshot({ path: info.outputPath('chef-pvc-27-pouces.png') });
 
-    await page.getByRole('button', { name: 'AUTRES · Pliage', exact: true }).click();
+    await page.getByRole('button', { name: 'Atelier Pliage', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Mes tâches de Pliage' })).toBeVisible();
     await affect.click();
     await expect(page).toHaveURL(/\/atelier\/pliage$/);
