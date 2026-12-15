@@ -72,7 +72,7 @@ def test_catalog_assignment_clock_blockage_and_completion_without_orders(client,
     clock = [datetime(2026, 12, 13, 9)]
     monkeypatch.setattr(activity, "utcnow", lambda: clock[0])
     catalog = client.get(PATH + "/catalog", headers=OFFICE)
-    assert catalog.status_code == 200 and len(catalog.json()["categories"]) == 8
+    assert catalog.status_code == 200 and len(catalog.json()["categories"]) == 9
     handling = next(item for item in catalog.json()["categories"] if item["code"] == "handling")
     assert {"loading", "unloading"} < {item["code"] for item in handling["types"]}
     assert client.get(PATH + "/catalog", headers=WORKER).status_code == 403
@@ -114,6 +114,26 @@ def test_catalog_assignment_clock_blockage_and_completion_without_orders(client,
     assert db.query(m.WorkshopInternalActivityEvent).count() == 9
     for model in (m.WorkshopBatch, m.Order, m.Planning, m.ProductionLog):
         assert db.query(model).count() == 0
+
+
+def test_vehicle_maintenance_is_an_internal_activity_of_autres(client, db):
+    catalog = client.get(PATH + "/catalog?workshop=AUTRES", headers=OFFICE).json()
+    vehicles = next(category for category in catalog["categories"] if category["code"] == "vehicles")
+    assert vehicles["label"] == "Entretien et réparations des véhicules"
+    assert {item["code"] for item in vehicles["types"]} == {"maintenance", "repair", "tyres", "roadworthiness", "garage"}
+    pliage = client.get(PATH + "/catalog?workshop=PLIAGE", headers=OFFICE).json()
+    assert all(category["code"] != "vehicles" for category in pliage["categories"])
+
+    task = assigned(client, db, category="vehicles", activity_type="repair", title="Panne fictive · utilitaire de recette")
+    assert task["category_label"] == vehicles["label"]
+    assert task["type_label"] == "Réparation ou dépannage"
+    assert client.get(PATH + "?mine=true&workshop=AUTRES", headers=WORKER).json() == [task]
+
+    route = f"/{task['id']}"
+    started = send(client, "POST", route + "/start", WORKER, {"revision": task["revision"]})
+    completed = send(client, "POST", route + "/complete", WORKER, {"revision": started["revision"]})
+    assert completed["status"] == "COMPLETED"
+    assert db.query(m.Order).count() == 0
 
 
 def test_an_operator_cannot_charge_two_chronometers(client, db):

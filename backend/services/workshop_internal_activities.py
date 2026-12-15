@@ -24,6 +24,13 @@ CATEGORIES = {
     "equipment": ("Entretien et préparation des équipements", {
         "maintenance": "Entretien courant", "setup": "Préparation des équipements", "consumable": "Remplacement d’un consommable",
     }),
+    "vehicles": ("Entretien et réparations des véhicules", {
+        "maintenance": "Entretien courant et révision",
+        "repair": "Réparation ou dépannage",
+        "tyres": "Pneumatiques",
+        "roadworthiness": "Contrôle technique",
+        "garage": "Dépôt ou retrait au garage",
+    }),
     "safety": ("Sécurité et contrôles d’atelier", {
         "inspection": "Vérification des protections", "circulation": "Contrôle des zones de circulation",
     }),
