@@ -31,7 +31,7 @@ function resolveSurface(pathname, search) {
   if (pathname === '/login') return 'A01';
   if (/^\/portal\/sign\/[^/]+\/?$/.test(pathname)) return 'A02';
   if (/^\/dashboard\/[^/]+\/?$/.test(pathname)) return 'A03';
-  if (/^\/workshop\/tasks\/?$/.test(pathname)) return 'A04';
+  if (/^\/workshop\/tasks\/?$/.test(pathname) || /^\/atelier\/(?:pvc|pliage)\/mes-taches\/?$/.test(pathname)) return 'A04';
   if (/^\/atelier\/?$/.test(pathname)) return 'A17';
   if (/^\/sales\/[^/]+\/?$/.test(pathname)) return 'A05';
   if (pathname === '/crm') return 'A06';

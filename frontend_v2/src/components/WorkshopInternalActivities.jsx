@@ -7,7 +7,7 @@ import { userHasPermission } from '../utils/roleNavigation';
 import Alert from './ui/Alert';
 import Button from './ui/Button';
 import Input from './ui/Input';
-import mmgLogo from '../assets/mmg-make-metal.webp';
+import WorkshopSupervisorHeader from './WorkshopSupervisorHeader';
 
 const endpoint = '/v2/workshop/internal-activities';
 const fieldClass = 'block w-full rounded-lg border border-slate-400 bg-white px-3 py-2 text-slate-900';
@@ -221,21 +221,13 @@ export function WorkshopPliagePage() {
     const navigate = useNavigate();
 
     return (
-        <main className="min-h-dvh bg-slate-50 p-4 text-slate-900 md:p-8">
-            <div className="mx-auto max-w-6xl">
-                <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-300 pb-5">
-                    <div className="flex flex-wrap items-center gap-4 md:gap-6">
-                        <img src={mmgLogo} alt="MMG Make Metal" width="160" className="w-32 md:w-40" />
-                        <div>
-                            <h1 className="text-2xl font-black md:text-3xl">AUTRES · Pliage</h1>
-                            <p className="text-slate-700">Responsable Pliage · {user.username}</p>
-                        </div>
-                    </div>
-                    <Button className="min-h-12" variant="secondary" onClick={() => {
-                        logout();
-                        navigate('/login', { replace: true });
-                    }}>Se déconnecter</Button>
-                </header>
+        <main className="mmg-supervisor-workspace" data-mmg-brand-view="workshop_supervisor">
+            <WorkshopSupervisorHeader title="AUTRES · Pliage" subtitle={`Responsable Pliage · ${user.username}`}
+                onExit={() => {
+                    logout();
+                    navigate('/login', { replace: true });
+                }} />
+            <div className="mmg-supervisor-frame mmg-supervisor-content">
                 <InternalActivitiesManager user={user} pliageOnly />
             </div>
         </main>
@@ -254,6 +246,7 @@ export function InternalActivitiesOperator({ embedded = false, onDraftChange }) 
     const selected = activities.find(item => item.id === selectedId) || running || activities[0];
     const now = useActivityClock(activities);
     const controlsDisabled = writer.locked || query.isError;
+    const Heading = embedded ? 'h2' : 'h1';
     const clockLock = useRef(false);
     clockLock.current = writer.locked;
     useEffect(() => { onDraftChange?.({ dirty: Boolean(reasonAction), busy: writer.locked }); }, [reasonAction, writer.locked, onDraftChange]);
@@ -284,10 +277,10 @@ export function InternalActivitiesOperator({ embedded = false, onDraftChange }) 
         });
     }
 
-    return <main className="min-h-dvh bg-slate-50 p-4 text-slate-900 md:p-8">
-        <div className="mx-auto max-w-6xl">
+    return <main className={embedded ? 'mmg-supervisor-internal-operator' : 'min-h-dvh bg-slate-50 p-4 text-slate-900 md:p-8'}>
+        <div className={embedded ? undefined : 'mx-auto max-w-6xl'}>
             <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-                <div><h1 className="text-2xl font-black md:text-3xl">{user?.workshopOperatorEnabled ? 'Mes tâches de Pliage' : 'AUTRES · Activités internes'}</h1><p>{user?.display_name || user?.username}</p></div>
+                <div><Heading className="text-2xl font-black md:text-3xl">{user?.workshopOperatorEnabled ? 'Mes tâches de Pliage' : 'AUTRES · Activités internes'}</Heading><p>{user?.display_name || user?.username}</p></div>
                 {!embedded && <div className="flex flex-wrap gap-2">
                     <Button variant="secondary" className="min-h-12" disabled={writer.locked} onClick={() => navigate('/workshop/tasks')}>Mes fiches de fabrication</Button>
                     <Button className="min-h-12" disabled={writer.locked} onClick={() => { logout(); navigate('/atelier', { replace: true }); }}>Terminé sur cet écran</Button>

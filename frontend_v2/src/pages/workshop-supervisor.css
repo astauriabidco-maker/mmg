@@ -1,5 +1,126 @@
+.mmg-supervisor-workspace {
+    min-block-size: 100dvh;
+    background: var(--mmg-workshop-canvas, var(--canvas));
+    color: var(--ink);
+}
+
+.mmg-supervisor-frame {
+    max-inline-size: 96rem;
+    margin-inline: auto;
+    padding-inline: clamp(0.75rem, 3vw, 2rem);
+}
+
+.mmg-supervisor-header {
+    background: var(--bar);
+    border-block-end: var(--bar-rule);
+    color: var(--bar-fg);
+}
+
+.mmg-supervisor-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    padding-block: 0.75rem;
+}
+
+.mmg-supervisor-identity {
+    display: flex;
+    flex: 1 1 24rem;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+    min-inline-size: 0;
+}
+
+.mmg-supervisor-identity img {
+    flex: none;
+    inline-size: clamp(6.5rem, 13vw, 9.25rem);
+    block-size: auto;
+    mix-blend-mode: multiply;
+}
+
+.mmg-supervisor-identity h1 {
+    font-size: 1.375rem;
+    font-weight: 780;
+    line-height: 1.2;
+}
+
+.mmg-supervisor-identity p {
+    margin-block-start: 0.25rem;
+    color: var(--muted);
+}
+
+.mmg-supervisor-workshops,
+.mmg-supervisor-modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.mmg-supervisor-workshops .mmg-button[aria-current="page"] {
+    background: var(--accent-wash);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+}
+
+.mmg-supervisor-content {
+    padding-block: 1.25rem 2rem;
+}
+
+.mmg-supervisor-modes {
+    margin-block-end: 1rem;
+}
+
+html[data-mmg-theme] #root .mmg-supervisor-content > .mmg-chief-workspace {
+    padding-inline: 0;
+    padding-block-start: 0;
+}
+
 html[data-mmg-theme] #root .mmg-supervisor-operator-shell main.operator-reference {
     height: auto;
     min-height: 0;
     overflow: visible;
+    padding-inline: 0;
+    padding-block-start: 0;
+}
+
+@media (max-width: 62rem) {
+    .mmg-supervisor-workshops {
+        flex: 1 0 100%;
+        order: 1;
+    }
+}
+
+@media (max-width: 36rem) {
+    .mmg-supervisor-identity {
+        flex: 1 1 13rem;
+        gap: 0.75rem;
+    }
+
+    .mmg-supervisor-identity h1 {
+        font-size: 1.125rem;
+    }
+
+    .mmg-supervisor-workshops {
+        flex: 1 0 100%;
+    }
+
+    .mmg-supervisor-workshops > .mmg-button,
+    .mmg-supervisor-modes > .mmg-button {
+        flex: 1 1 auto;
+    }
+
+    .mmg-supervisor-exit {
+        min-inline-size: 3rem;
+        padding-inline: 0.75rem;
+    }
+
+    .mmg-supervisor-exit > span {
+        display: none;
+    }
+
+    .mmg-supervisor-content {
+        padding-block-start: 1rem;
+    }
 }

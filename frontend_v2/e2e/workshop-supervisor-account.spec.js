@@ -63,7 +63,7 @@ test('un seul PIN ouvre les tâches et les affectations du chef sur la borne', a
     await expect(page.getByRole('heading', { name: 'Bienvenue chez MMG' })).toBeVisible();
 });
 
-test('la session Bureau du chef propose ses tâches PVC et Pliage dans le même espace', async ({ page }) => {
+test('la session Bureau du chef garde les couleurs MMG en PVC et au Pliage', async ({ page }, info) => {
     await page.addInitScript(({ identity, rights, posts, assignedRole }) => {
         localStorage.setItem('token', 'synthetic-chief-office');
         localStorage.setItem('username', identity);
@@ -78,14 +78,42 @@ test('la session Bureau du chef propose ses tâches PVC et Pliage dans le même 
         const path = new URL(route.request().url()).pathname;
         if (path.endsWith('/workshop/resources')) return route.fulfill({ json: { operators: [], stations: [], pvc_responsibles: ['MOMO'] } });
         if (path.endsWith('/workshop/tasks')) return route.fulfill({ json: [task] });
+        if (path.endsWith('/internal-activities/catalog')) {
+            return route.fulfill({ json: {
+                operators: [{ id: 1, username, label: 'MOMO', pliage: true }],
+                categories: [{ code: 'folding', label: 'Pliage', types: [{ code: 'folding', label: 'Pliage' }] }],
+            } });
+        }
         return route.fulfill({ json: [] });
     });
+    await page.setViewportSize({ width: 2560, height: 1440 });
     await page.goto('/atelier/pvc');
-    await page.getByRole('button', { name: 'Mes tâches', exact: true }).click();
+    const header = page.locator('.mmg-supervisor-header');
+    const modes = page.getByRole('navigation', { name: 'Mode de travail' });
+    const officialLogo = header.getByRole('img', { name: 'MMG Make Metal' });
+    const affect = modes.getByRole('button', { name: 'Affecter les tâches', exact: true });
+    const mine = modes.getByRole('button', { name: 'Mes tâches', exact: true });
+    await expect(officialLogo).toBeVisible();
+    await expect(officialLogo).toHaveJSProperty('naturalWidth', 528);
+    await expect(affect).toHaveCSS('background-color', 'rgb(6, 107, 159)');
+    await mine.click();
     await expect(page.getByRole('heading', { name: 'Position P1' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Démarrer', exact: true })).toBeEnabled();
+    const start = page.getByRole('button', { name: 'Démarrer', exact: true });
+    await expect(start).toBeEnabled();
+    await expect(mine).toHaveCSS('background-color', 'rgb(6, 107, 159)');
+    await expect(start).toHaveCSS('background-color', 'rgb(6, 107, 159)');
+    await page.screenshot({ path: info.outputPath('chef-pvc-27-pouces.png') });
+
     await page.getByRole('button', { name: 'AUTRES · Pliage', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Mes tâches de Pliage' })).toBeVisible();
-    await page.getByRole('button', { name: 'Affecter les tâches', exact: true }).click();
+    await affect.click();
     await expect(page).toHaveURL(/\/atelier\/pliage$/);
+    for (const [width, height] of [[1024, 768], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        await expect(officialLogo).toBeVisible();
+        await expect(affect).toHaveCSS('background-color', 'rgb(6, 107, 159)');
+        await expect(mine).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.screenshot({ path: info.outputPath(`chef-pliage-${width}.png`) });
+    }
 });
