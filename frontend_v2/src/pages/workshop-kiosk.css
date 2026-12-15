@@ -161,3 +161,55 @@ html #root .mmg-atelier-install-float a { display:inline-block; padding:10px 0; 
  html #root .mmg-kiosk-workshop-grid>.mmg-kiosk-workshop { grid-column:auto; min-height:54px; padding:8px; font-size:17px; }
  html #root .mmg-kiosk-workshop .mmg-kiosk-workshop-arrow { display:none; }
 }
+
+/* MMG Atelier — accueil tactile bleu nuit. Scope limité à l’accueil PIN. */
+html #root .mmg-kiosk-home {
+ --surface:#172c48; --ink:#f4f8ff; --muted:#c0cfe2; --line:#526b8b;
+ --mmg-control-line:#8ba3c1; --accent:#4ae1f0; --on-accent:#07182c;
+ --accent-ink:#8aeef7; --accent-wash:#203e5c; --subtle:#24435e; --focus:#ffdc65;
+ background:#08182e; color:var(--ink); color-scheme:dark;
+}
+html #root .mmg-kiosk-home .mmg-kiosk-welcome { color:var(--ink); }
+html #root .mmg-kiosk-home .mmg-kiosk-brand { color:var(--ink); }
+html #root .mmg-kiosk-home .mmg-kiosk-brand>img {
+ mix-blend-mode:normal; filter:none; background:#fff; border-radius:12px; padding:16px 24px;
+}
+html #root .mmg-kiosk-home .mmg-kiosk-workshop {
+ --workshop-choice-bg:#4ae1f0; --workshop-choice-fg:#07182c;
+ --workshop-choice-border:var(--workshop-choice-bg); font-size:clamp(20px,2vw,26px);
+ min-height:112px; border-width:2px;
+}
+html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="PVC"] { --workshop-choice-bg:#bd9bff; }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="ACIER"] { --workshop-choice-bg:#96baff; }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="VOLET_ROULANT"] { --workshop-choice-bg:#64e8b6; }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="AUTRES"] { --workshop-choice-bg:#ffdc65; }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop:hover { background:var(--workshop-choice-bg); filter:brightness(1.1); }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop:active { filter:brightness(.9); }
+html #root .mmg-kiosk-home .mmg-kiosk-person:not(.mmg-kiosk-workshop) {
+ background:#193b5d; color:#f4f8ff; border:2px solid #67e5f2; min-height:104px;
+}
+html #root .mmg-kiosk-home .mmg-kiosk-person:not(.mmg-kiosk-workshop):hover { background:#275778; }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop-label { color:#d5c1ff; }
+html #root .mmg-kiosk-home[data-workshop="ALU"] .mmg-kiosk-workshop-label { color:#8aeef7; }
+html #root .mmg-kiosk-home[data-workshop="ACIER"] .mmg-kiosk-workshop-label { color:#bcd3ff; }
+html #root .mmg-kiosk-home[data-workshop="VOLET_ROULANT"] .mmg-kiosk-workshop-label { color:#97f4cf; }
+html #root .mmg-kiosk-home[data-workshop="AUTRES"] .mmg-kiosk-workshop-label { color:#ffdc65; }
+html #root .mmg-kiosk-home .mmg-kiosk-pin input { background:#08182e; color:#f4f8ff; caret-color:#4ae1f0; }
+html #root .mmg-kiosk-home .mmg-kiosk-keypad button { background:#244668; color:#fff; border-color:#8ba3c1; font-weight:650; }
+html #root .mmg-kiosk-home .mmg-kiosk-keypad button:hover:not(:disabled) { background:#326187; }
+html #root .mmg-kiosk-home .mmg-kiosk-keypad button:active:not(:disabled) { background:#437ba4; }
+html #root .mmg-kiosk-home .mmg-kiosk-pin>button[type="submit"] { background:#4ae1f0; color:#07182c; border:2px solid #4ae1f0; }
+html #root .mmg-kiosk-home .mmg-kiosk-pin>button[type="submit"]:disabled { background:#36516c; color:#c0cfe2; border-color:#526b8b; opacity:1; }
+html #root .mmg-kiosk-home .mmg-kiosk-session-note { color:#c0cfe2; }
+html #root .mmg-kiosk-home ::selection { background:#4ae1f0; color:#07182c; }
+html #root .mmg-kiosk-home { scrollbar-color:#8ba3c1 #08182e; }
+@media (max-width:600px) {
+ html #root .mmg-kiosk-home .mmg-kiosk-workshop { min-height:80px; font-size:clamp(16px,4vw,20px); }
+}
+@media (max-height:560px) and (min-width:601px) {
+ html #root .mmg-kiosk-home .mmg-kiosk-workshop { min-height:64px; font-size:18px; }
+}
+
+html #root .mmg-kiosk-home .mmg-kiosk-workshop { flex-direction:column; justify-content:center; }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop>span { flex:0 1 auto; overflow-wrap:normal; word-break:normal; }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop-arrow { display:none; }
