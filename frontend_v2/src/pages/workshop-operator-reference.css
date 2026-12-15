@@ -221,3 +221,57 @@ html[data-mmg-theme] #root .operator-reference .operator-timer-review-trigger {
     color: var(--mmg-warning-ink);
     font-size: 13px;
 }
+
+/* MMG Atelier — continuité bleu nuit limitée à l’espace opérateur. */
+html[data-mmg-theme] #root main.operator-reference {
+ --canvas:#08182e; --surface:#172c48; --subtle:#203c59; --ink:#f4f8ff; --muted:#c0cfe2;
+ --line:#526b8b; --mmg-control-line:#8ba3c1; --focus:#ffdc65;
+ --accent:#4ae1f0; --on-accent:#07182c; --accent-ink:#8aeef7; --accent-wash:#203e5c;
+ --mmg-success-bg:#123e34; --mmg-success-ink:#96f4c8; --mmg-success-line:#5bc89b;
+ --mmg-warning-bg:#493a19; --mmg-warning-ink:#ffdf85; --mmg-warning-text:#ffdf85; --mmg-warning-line:#bb9b4b;
+ --mmg-error-bg:#482631; --mmg-error-ink:#ffb1b8; --mmg-error-line:#d07c88;
+ --mmg-info-bg:#183c57; --mmg-info-ink:#9beaf5; --mmg-info-line:#589fbb;
+ --mmg-workshop-success:#96f4c8; --mmg-workshop-warning:#ffdc65; --mmg-workshop-running:#a7bdff;
+ --op-paper:var(--surface); --op-bg:var(--canvas); --op-accent:var(--accent); --op-line:var(--line); --op-ink:var(--ink); --op-muted:var(--muted);
+ background:var(--canvas); color:var(--ink); color-scheme:dark; scrollbar-color:#8ba3c1 #08182e;
+}
+html[data-mmg-theme] #root .operator-reference button:not(:disabled){background:#244668;color:#f4f8ff;border-color:#8ba3c1;}
+html[data-mmg-theme] #root .operator-reference button:hover:not(:disabled){filter:brightness(1.12);}
+html[data-mmg-theme] #root .operator-reference button:active:not(:disabled){filter:brightness(.92);}
+html[data-mmg-theme] #root .operator-reference .operator-main-action:not(:disabled){background:#c2f35d;color:#10200c;border-color:#c2f35d;}
+html[data-mmg-theme] #root .operator-reference .operator-pause:not(:disabled){background:#ffdc65;color:#302300;border-color:#ffdc65;}
+html[data-mmg-theme] #root .operator-reference .operator-machine-action:not(:disabled){background:#a7bdff;color:#111e3c;border-color:#a7bdff;}
+html[data-mmg-theme] #root .operator-reference .operator-issue-action:not(:disabled){background:#ff9b9f;color:#380c17;border-color:#ff9b9f;}
+html[data-mmg-theme] #root .operator-reference .operator-scrap-action:not(:disabled){background:#482631;color:#ffb1b8;border-color:#d07c88;}
+html[data-mmg-theme] #root .operator-reference .operator-session-controls>button:not(:disabled){background:#4ae1f0;color:#07182c;border-color:#4ae1f0;}
+html[data-mmg-theme] #root .operator-reference .operator-action-form button[type=submit]:not(:disabled){background:#4ae1f0;color:#07182c;border-color:#4ae1f0;}
+html[data-mmg-theme] #root .operator-reference :is(input,textarea,select){background:#0d2038;color:#f4f8ff;border-color:#8ba3c1;caret-color:#4ae1f0;}
+html[data-mmg-theme] #root .operator-reference input::placeholder{color:#b8cce3;opacity:1;}
+html[data-mmg-theme] #root .operator-reference textarea::placeholder{color:#b8cce3;opacity:1;}
+html[data-mmg-theme] #root .operator-reference input[type=checkbox]{accent-color:#4ae1f0;}
+html[data-mmg-theme] #root .operator-reference button:disabled{background:#263e57!important;color:#b7c8dc!important;border-color:#526b8b!important;opacity:1;}
+html[data-mmg-theme] #root .operator-reference .operator-production-summary .operator-good{background:#123e34;color:#96f4c8;border-color:#5bc89b;}
+html[data-mmg-theme] #root .operator-reference .operator-production-summary .operator-remaining{background:#203c59;color:#f4f8ff;}
+html[data-mmg-theme] #root .operator-reference .operator-bureau-note button{background:#ffdc65;color:#302300;border-color:#ffdc65;}
+html[data-mmg-theme] #root .operator-reference .operator-position-visual{background:#fff;color:#152238;color-scheme:light;}
+html[data-mmg-theme] #root .operator-reference .operator-position-visual>div:first-child>div{background:#fff;color:#152238;}
+html[data-mmg-theme] #root .operator-reference .operator-position-plan-trigger{background:#fff;color:#152238;}
+html[data-mmg-theme] #root .operator-reference .operator-position-plan-trigger span{background:#244668;color:#fff;}
+html[data-mmg-theme] #root .operator-reference :is(.operator-options-dialog,.operator-task-dialog,.operator-action-dialog,.operator-details-dialog){background:#172c48;color:#f4f8ff;}
+html[data-mmg-theme] #root .operator-reference dialog::backdrop{background:#020913c7;}
+html[data-mmg-theme] #root .operator-reference .operator-task-choice[aria-pressed=true]{border:3px solid #4ae1f0;background:#204a66;color:#fff;}
+html[data-mmg-theme] #root .operator-reference .operator-task-choice.border-red-400{background:#482631!important;color:#ffb1b8!important;border-color:#d07c88!important;}
+html[data-mmg-theme] #root .operator-reference .operator-task-dialog .operator-task-choice.border-orange-400{background:#493a19!important;color:#ffdf85!important;border-color:#bb9b4b!important;}
+html[data-mmg-theme] #root .operator-reference .workshop-lot-table :is(th,td){color:var(--ink);}
+html[data-mmg-theme] #root .operator-reference .workshop-lot-table thead{background:#203c59;}
+html[data-mmg-theme] #root .operator-reference .workshop-lot-table button:not(:disabled){white-space:normal;overflow-wrap:normal;word-break:normal;}
+html[data-mmg-theme] #root .operator-reference :focus-visible{outline:3px solid #ffdc65;outline-offset:3px;}
+html[data-mmg-theme] #root .operator-reference ::selection{background:#4ae1f0;color:#07182c;}
+
+html[data-mmg-theme]:has(#root main.operator-reference){--mmg-workshop-canvas:#08182e;background:#08182e;}
+html[data-mmg-theme] #root main.operator-reference{--mmg-workshop-canvas:#08182e;}
+
+html[data-mmg-theme] #root main.operator-reference{--mmg-ok-bg:#123e34;--mmg-ok-ink:#96f4c8;--mmg-ok-line:#5bc89b;}
+html[data-mmg-theme] #root .operator-reference .operator-action-form .bg-blue-50{background:#183c57;color:#c5f1ff;}
+html[data-mmg-theme] #root .operator-reference .operator-action-form .text-red-900{color:#ffb1b8;}
+html[data-mmg-theme] #root .operator-reference .operator-action-form .text-amber-900{color:#ffdf85;}
