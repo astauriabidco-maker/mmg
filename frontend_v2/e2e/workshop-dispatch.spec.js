@@ -1494,7 +1494,7 @@ test('MOMO responsable PVC et Pliage peut affecter une tâche dans son espace PV
     await expect(form.getByRole('status')).toContainText('Affectation enregistrée');
     expect(state.writes[0].body.assigned_to).toBe('operateur-pvc');
     await page.screenshot({path: info.outputPath('momo-affectation-pvc.png'), fullPage: true});
-    await page.getByRole('button', { name: 'AUTRES · Pliage', exact: true }).click();
+    await page.getByRole('button', { name: 'Atelier Pliage', exact: true }).click();
     await expect(page).toHaveURL(/\/atelier\/pliage$/);
     await expect(page.getByText('Créer une tâche de pliage')).toBeVisible();
 });

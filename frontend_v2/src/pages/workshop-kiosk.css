@@ -81,7 +81,7 @@ html #root .mmg-kiosk-pin { width:min(100%,460px); }
 html #root .mmg-kiosk-pin .mmg-kiosk-change { width:auto; justify-self:start; text-decoration:none; }
 html #root .mmg-kiosk-session-note { color:var(--muted); margin:0; }
 
-html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(5,minmax(0,1fr)); }
+html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(6,minmax(0,1fr)); }
 html #root .mmg-kiosk-workshop {
  --workshop-choice-bg:var(--workshop-signature,var(--accent));
  --workshop-choice-fg:var(--on-accent);
@@ -92,6 +92,7 @@ html #root .mmg-kiosk-workshop {
 html #root :is(.mmg-kiosk-home,.mmg-kiosk-workshop)[data-workshop="PVC"] { --workshop-signature:#653b90; }
 html #root :is(.mmg-kiosk-home,.mmg-kiosk-workshop)[data-workshop="ACIER"] { --workshop-signature:#283c51; }
 html #root :is(.mmg-kiosk-home,.mmg-kiosk-workshop)[data-workshop="VOLET_ROULANT"] { --workshop-signature:#00685c; }
+html #root :is(.mmg-kiosk-home,.mmg-kiosk-workshop)[data-workshop="PLIAGE"] { --workshop-signature:var(--mmg-brand-red,#952826); }
 html #root .mmg-kiosk-workshop[data-workshop="AUTRES"] {
  --workshop-choice-bg:var(--surface);
  --workshop-choice-fg:var(--accent-ink);
@@ -130,15 +131,11 @@ html #root .mmg-atelier-install-float :is(p,li,a) { font-size:14px; line-height:
 html #root .mmg-atelier-install-float a { display:inline-block; padding:10px 0; text-decoration:underline; }
 
 @media (max-width:1060px) {
- html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(6,minmax(0,1fr)); }
- html #root .mmg-kiosk-workshop { grid-column:span 2; }
- html #root .mmg-kiosk-workshop:nth-child(4) { grid-column:2 / span 2; }
+ html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
  html #root .mmg-kiosk-home:has(.mmg-atelier-install-float) { padding-bottom:148px; }
 }
 @media (max-width:600px) {
- html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
- html #root .mmg-kiosk-workshop:nth-child(4) { grid-column:span 2; }
- html #root .mmg-kiosk-workshop:last-child { grid-column:2 / span 2; }
+ html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
  html #root .mmg-kiosk-workshop { min-height:72px; padding:10px; gap:6px; font-size:clamp(14px,4vw,19px); }
  html #root .mmg-kiosk-workshop svg { width:17px; height:17px; }
  html #root .mmg-kiosk-workshop .mmg-kiosk-workshop-arrow { display:none; }
@@ -157,9 +154,13 @@ html #root .mmg-atelier-install-float a { display:inline-block; padding:10px 0; 
  html #root .mmg-kiosk-home:has(.mmg-kiosk-brand) { gap:12px; padding-block:12px; }
  html #root .mmg-kiosk-home:has(.mmg-kiosk-brand):has(.mmg-atelier-install-float) { padding-bottom:128px; }
  html #root .mmg-kiosk-operators:has(.mmg-kiosk-workshop-grid) h2 { margin-bottom:12px; }
- html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
+ html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; }
  html #root .mmg-kiosk-workshop-grid>.mmg-kiosk-workshop { grid-column:auto; min-height:54px; padding:8px; font-size:17px; }
  html #root .mmg-kiosk-workshop .mmg-kiosk-workshop-arrow { display:none; }
+}
+
+@media (max-height:560px) and (min-width:601px) and (max-width:1060px) {
+ html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
 
 /* MMG Atelier — accueil tactile bleu nuit. Scope limité à l’accueil PIN. */
@@ -182,6 +183,7 @@ html #root .mmg-kiosk-home .mmg-kiosk-workshop {
 html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="PVC"] { --workshop-choice-bg:#bd9bff; }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="ACIER"] { --workshop-choice-bg:#96baff; }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="VOLET_ROULANT"] { --workshop-choice-bg:#64e8b6; }
+html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="PLIAGE"] { --workshop-choice-bg:#ffae9f; }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="AUTRES"] { --workshop-choice-bg:#ffdc65; }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop:hover { background:var(--workshop-choice-bg); filter:brightness(1.1); }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop:active { filter:brightness(.9); }
@@ -193,6 +195,7 @@ html #root .mmg-kiosk-home .mmg-kiosk-workshop-label { color:#d5c1ff; }
 html #root .mmg-kiosk-home[data-workshop="ALU"] .mmg-kiosk-workshop-label { color:#8aeef7; }
 html #root .mmg-kiosk-home[data-workshop="ACIER"] .mmg-kiosk-workshop-label { color:#bcd3ff; }
 html #root .mmg-kiosk-home[data-workshop="VOLET_ROULANT"] .mmg-kiosk-workshop-label { color:#97f4cf; }
+html #root .mmg-kiosk-home[data-workshop="PLIAGE"] .mmg-kiosk-workshop-label { color:#ffae9f; }
 html #root .mmg-kiosk-home[data-workshop="AUTRES"] .mmg-kiosk-workshop-label { color:#ffdc65; }
 html #root .mmg-kiosk-home .mmg-kiosk-pin input { background:#08182e; color:#f4f8ff; caret-color:#4ae1f0; }
 html #root .mmg-kiosk-home .mmg-kiosk-keypad button { background:#244668; color:#fff; border-color:#8ba3c1; font-weight:650; }

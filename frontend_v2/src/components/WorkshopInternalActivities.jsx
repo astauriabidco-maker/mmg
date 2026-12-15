@@ -28,10 +28,10 @@ function ActivityStatus({ activity }) {
     return <span className={'rounded-full px-3 py-1 text-sm font-bold ' + statusColors[activity.status]}>{statusLabel(activity)}</span>;
 }
 
-function useActivityList(user, mine) {
+function useActivityList(user, mine, workshop) {
     return useQuery({
-        queryKey: ['workshop', 'internal-activities', user?.username, mine],
-        queryFn: async () => (await api.get(endpoint, { params: { mine } })).data,
+        queryKey: ['workshop', 'internal-activities', user?.username, mine, workshop],
+        queryFn: async () => (await api.get(endpoint, { params: { mine, workshop } })).data,
         refetchInterval: 5000,
     });
 }
@@ -170,10 +170,11 @@ function ReasonAction({ label, confirm, writer, blocked, onSubmit }) {
     </form>;
 }
 
-export function InternalActivitiesManager({ user, pliageOnly = false, onDraftChange }) {
-    const query = useActivityList(user, false);
-    const catalog = useQuery({ queryKey: ['workshop', 'internal-activities-catalog', user?.username],
-        queryFn: async () => (await api.get(endpoint + '/catalog')).data });
+export function InternalActivitiesManager({ user, workshop, onDraftChange }) {
+    const pliageOnly = workshop === 'PLIAGE';
+    const query = useActivityList(user, false, workshop);
+    const catalog = useQuery({ queryKey: ['workshop', 'internal-activities-catalog', user?.username, workshop],
+        queryFn: async () => (await api.get(endpoint + '/catalog', { params: { workshop } })).data });
     const writer = useActivityWriter();
     const [category, setCategory] = useState('');
     useEffect(() => { onDraftChange?.({ dirty: false, busy: writer.locked }); }, [writer.locked, onDraftChange]);
@@ -189,7 +190,8 @@ export function InternalActivitiesManager({ user, pliageOnly = false, onDraftCha
         {!pliageOnly && <div><h2 className="text-xl font-bold">Activités internes</h2><p className="text-slate-700">Suivi des tâches d’exploitation et du temps passé dans l’atelier.</p></div>}
         {(query.isError || catalog.isError) && <Alert tone="error">La synchronisation des activités internes a échoué. Les actions reprendront après actualisation.</Alert>}
         <WriteNotice writer={writer} />
-        {catalog.data && <CreateActivity categories={catalog.data.categories} writer={writer} pliageOnly={pliageOnly} blocked={query.isError || catalog.isError} />}
+        {catalog.data?.categories.length > 0 && <CreateActivity categories={catalog.data.categories} writer={writer} pliageOnly={pliageOnly} blocked={query.isError || catalog.isError} />}
+        {pliageOnly && catalog.data?.categories.length === 0 && <p>Le poste Pliage doit être configuré pour créer une activité.</p>}
         {catalog.data && !pliageOnly && <label className="block max-w-sm">Filtrer par catégorie<select className={fieldClass} value={category} onChange={event => setCategory(event.target.value)}>
             <option value="">Toutes les catégories</option>
             {catalog.data.categories.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
@@ -222,28 +224,30 @@ export function WorkshopPliagePage() {
 
     return (
         <main className="mmg-supervisor-workspace" data-mmg-brand-view="workshop_supervisor">
-            <WorkshopSupervisorHeader title="AUTRES · Pliage" subtitle={`Responsable Pliage · ${user.username}`}
+            <WorkshopSupervisorHeader title="Atelier Pliage" subtitle={`Responsable Pliage · ${user.username}`}
                 onExit={() => {
                     logout();
                     navigate('/login', { replace: true });
                 }} />
             <div className="mmg-supervisor-frame mmg-supervisor-content">
-                <InternalActivitiesManager user={user} pliageOnly />
+                <InternalActivitiesManager user={user} workshop="PLIAGE" />
             </div>
         </main>
     );
 }
 
-export function InternalActivitiesOperator({ embedded = false, onDraftChange }) {
+export function InternalActivitiesOperator({ embedded = false, workshop, onDraftChange }) {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
     const query = useActivityList(user, true);
     const writer = useActivityWriter();
     const [selectedId, setSelectedId] = useState(null);
     const [reasonAction, setReasonAction] = useState(null);
-    const activities = query.data || [];
-    const running = activities.find(item => item.status === 'IN_PROGRESS');
-    const selected = activities.find(item => item.id === selectedId) || running || activities[0];
+    const allActivities = query.data || [];
+    const activities = allActivities.filter(item => (item.category === 'folding') === (workshop === 'PLIAGE'));
+    const running = allActivities.find(item => item.status === 'IN_PROGRESS');
+    const selected = activities.find(item => item.id === selectedId)
+        || activities.find(item => item.id === running?.id) || activities[0];
     const now = useActivityClock(activities);
     const controlsDisabled = writer.locked || query.isError;
     const Heading = embedded ? 'h2' : 'h1';
@@ -280,7 +284,7 @@ export function InternalActivitiesOperator({ embedded = false, onDraftChange }) 
     return <main className={embedded ? 'mmg-supervisor-internal-operator' : 'min-h-dvh bg-slate-50 p-4 text-slate-900 md:p-8'}>
         <div className={embedded ? undefined : 'mx-auto max-w-6xl'}>
             <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-                <div><Heading className="text-2xl font-black md:text-3xl">{user?.workshopOperatorEnabled ? 'Mes tâches de Pliage' : 'AUTRES · Activités internes'}</Heading><p>{user?.display_name || user?.username}</p></div>
+                <div><Heading className="text-2xl font-black md:text-3xl">{workshop === 'PLIAGE' ? 'Mes tâches de Pliage' : 'AUTRES · Activités internes'}</Heading><p>{user?.display_name || user?.username}</p></div>
                 {!embedded && <div className="flex flex-wrap gap-2">
                     <Button variant="secondary" className="min-h-12" disabled={writer.locked} onClick={() => navigate('/workshop/tasks')}>Mes fiches de fabrication</Button>
                     <Button className="min-h-12" disabled={writer.locked} onClick={() => { logout(); navigate('/atelier', { replace: true }); }}>Terminé sur cet écran</Button>
@@ -288,6 +292,13 @@ export function InternalActivitiesOperator({ embedded = false, onDraftChange }) 
             </header>
             {query.isError && <Alert tone="error">Connexion indisponible. Le chronomètre actif continue jusqu’à la prochaine action confirmée.</Alert>}
             <WriteNotice writer={writer} />
+            {running && !activities.includes(running) && <Alert tone="warning">
+                Une activité est en cours dans l’autre atelier.
+                {!embedded && <Button variant="secondary" disabled={writer.locked} onClick={() =>
+                    navigate('/workshop/tasks?atelier=' + (running.category === 'folding' ? 'PLIAGE' : 'AUTRES'))}>
+                    Ouvrir la tâche en cours
+                </Button>}
+            </Alert>}
             {query.isPending ? <p role="status">Chargement des activités…</p> : !selected ? <p>Aucune activité interne attribuée.</p> :
                 <div className="grid items-start gap-4 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]">
                     <nav aria-label="Mes activités internes" className="grid gap-2">

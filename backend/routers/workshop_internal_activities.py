@@ -13,6 +13,7 @@ from ..services import workshop_execution as execution, workshop_internal_activi
 router = APIRouter(prefix="/v2/workshop/internal-activities", tags=["Workshop internal activities"])
 ShortCode = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+InternalWorkshop = Literal["PLIAGE", "AUTRES"]
 
 
 class Request(BaseModel):
@@ -59,16 +60,16 @@ def mutate(db, user, action, request, activity_id=None):
 
 
 @router.get("/catalog", dependencies=[Depends(require_lead_session)])
-def catalog(db: Session = Depends(get_db), user=Depends(current_actor)):
-    return activity.catalog(db, user)
+def catalog(workshop: InternalWorkshop | None = None, db: Session = Depends(get_db), user=Depends(current_actor)):
+    return activity.catalog(db, user, workshop)
 
 
 @router.get("")
-def get_activities(mine: bool = True, db: Session = Depends(get_db), user=Depends(current_actor),
-                   identity=Depends(get_internal_activity_user)):
+def get_activities(mine: bool = True, workshop: InternalWorkshop | None = None,
+                   db: Session = Depends(get_db), user=Depends(current_actor), identity=Depends(get_internal_activity_user)):
     if not mine:
         require_lead_session(identity)
-    return activity.listings(db, user, mine)
+    return activity.listings(db, user, mine, workshop)
 
 
 @router.post("", status_code=201, dependencies=[Depends(require_lead_session)])

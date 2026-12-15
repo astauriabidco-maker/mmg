@@ -241,6 +241,11 @@ def test_pliage_lead_can_manage_only_pliage_for_qualified_operators(db):
                             {"revision": folding["revision"], "operator_id": alice.id})
     assert api.get(PATH + "?mine=false", headers=lead).json() == [assigned_folding]
     assert len(api.get(PATH + "?mine=false", headers=admin).json()) == 2
+    assert api.get(PATH + "?mine=false&workshop=PLIAGE", headers=admin).json() == [assigned_folding]
+    assert api.get(PATH + "?mine=false&workshop=AUTRES", headers=admin).json() == [handling]
+    assert [row["code"] for row in api.get(PATH + "/catalog?workshop=PLIAGE", headers=admin).json()["categories"]] == ["folding"]
+    assert "folding" not in {row["code"] for row in api.get(PATH + "/catalog?workshop=AUTRES", headers=admin).json()["categories"]}
+    assert api.get(PATH + "?mine=false&workshop=AUTRES", headers=lead).json() == []
     send(api, "POST", route + "/start", lead, {"revision": assigned_folding["revision"]}, expected=403)
     started = send(api, "POST", route + "/start", worker, {"revision": assigned_folding["revision"]})
     blocked = send(api, "POST", route + "/block", worker, {"revision": started["revision"], "reason": "Outil absent"})
@@ -372,9 +377,10 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     assert configured.json()["workshop_operator_enabled"] is True
     assert "workshop_operator_pin_hash" not in configured.json()
     assert {item["code"] for item in configured.json()["stations"]} == {"PVC_DEBIT", station.code}
-    for shop in ("PVC", "AUTRES"):
+    for shop in ("PVC", "PLIAGE"):
         assert {"id": user_id, "display_name": "MOMO"} in api.get(f"/workshop-kiosk/operators?workshop={shop}").json()
-    assert all(item["id"] != user_id for item in api.get("/workshop-kiosk/operators?workshop=ALU").json())
+    for shop in ("ALU", "AUTRES"):
+        assert all(item["id"] != user_id for item in api.get(f"/workshop-kiosk/operators?workshop={shop}").json())
 
     assert api.post("/token", data={"username": username, "password": pin}).status_code == 400
     assert api.post("/workshop-kiosk/token", json={"pin": pin}).status_code == 401
@@ -424,6 +430,10 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     send(api, "PATCH", route + "/assignment", legacy_session, {"revision": folding["revision"], "operator_id": user_id}, expected=403)
     assigned_folding = send(api, "PATCH", route + "/assignment", operator, {"revision": folding["revision"], "operator_id": user_id})
     assert api.get(PATH, headers=operator).json() == [assigned_folding]
+    assert api.get(PATH + "?workshop=PLIAGE", headers=operator).json() == [assigned_folding]
+    assert api.get(PATH + "?workshop=AUTRES", headers=operator).json() == []
+    assert any(item["id"] == user_id for item in api.get("/workshop-kiosk/operators?workshop=PLIAGE").json())
+    assert all(item["id"] != user_id for item in api.get("/workshop-kiosk/operators?workshop=AUTRES").json())
     running = send(api, "POST", route + "/start", operator, {"revision": assigned_folding["revision"]})
     assert running["status"] == "IN_PROGRESS" and running["assignee_id"] == user_id
     assert api.patch(access_route, headers=admin, json={}).status_code == 409

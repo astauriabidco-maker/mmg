@@ -77,8 +77,9 @@ function formatDate(value, withTime = false) {
 export default function WorkshopTasksPage({ embedded = false, workshop, onDraftChange } = {}) {
     const [params] = useSearchParams();
     const { user } = useAuth();
-    const internal = workshop === 'PLIAGE' || (user?.kiosk && params.get('atelier') === 'AUTRES');
-    return internal ? <InternalActivitiesOperator embedded={embedded} onDraftChange={onDraftChange} />
+    const requestedWorkshop = workshop || (user?.kiosk ? params.get('atelier') : null);
+    return ['PLIAGE', 'AUTRES'].includes(requestedWorkshop)
+        ? <InternalActivitiesOperator embedded={embedded} workshop={requestedWorkshop} onDraftChange={onDraftChange} />
         : <WorkshopProductionTasksPage embedded={embedded} onDraftChange={onDraftChange} />;
 }
 

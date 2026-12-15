@@ -61,7 +61,7 @@ def pliage_available(db):
     ).first() is not None
 
 
-def catalog(db, user):
+def catalog(db, user, workshop=None):
     scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if not scoped:
         execution.require(db, user, "planning:assign", "PROD_EDIT")
@@ -78,7 +78,8 @@ def catalog(db, user):
         "categories": [
             {"code": code, "label": label, "types": [{"code": key, "label": text} for key, text in types.items()]}
             for code, (label, types) in CATEGORIES.items()
-            if (code == "folding" and has_pliage) or (code != "folding" and not scoped)
+            if (code == "folding" and has_pliage and workshop != "AUTRES")
+            or (code != "folding" and not scoped and workshop != "PLIAGE")
         ],
         "operators": eligible,
     }
@@ -98,7 +99,7 @@ def snapshot(activity, assignee, now):
     }
 
 
-def listings(db, user, mine):
+def listings(db, user, mine, workshop=None):
     scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if not scoped:
         if mine:
@@ -107,8 +108,10 @@ def listings(db, user, mine):
             execution.require(db, user, "planning:assign", "PROD_EDIT")
     rows = (db.query(Activity, m.User).outerjoin(m.User, Activity.assignee_id == m.User.id)
             .order_by(Activity.created_at.desc(), Activity.id.desc()))
-    if scoped:
+    if scoped or workshop == "PLIAGE":
         rows = rows.filter(Activity.category == "folding")
+    if workshop == "AUTRES":
+        rows = rows.filter(Activity.category != "folding")
     if mine:
         rows = rows.filter(Activity.assignee_id == user.id)
     now = utcnow()
