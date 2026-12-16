@@ -54,6 +54,8 @@ def bureau_blockers(reference, client, positions, envelope):
             if not p.get('system_type') or not p.get('color'): missing('système et finition requis')
             if not row.get('opening', '').strip(): missing('sens d’ouverture et vue de référence requis')
             if not row.get('technical_document', '').strip(): missing('référence du plan ou document technique contrôlé requise')
+        if ref in source.get("manufacturing_positions", {}) and row.get("operator_sheet", {}).get("layout") != "alu-manufacturing":
+            missing("fiche plan d’affaire et bon d’atelier à valider avant transmission")
         flags = source.get('positions', {}).get(ref, {}).get('warnings', [])
         if any('différentes' in warning for warning in flags) and not row.get('resolution', '').strip():
             missing('résoudre les valeurs contradictoires dans le PDF')
@@ -85,6 +87,12 @@ def assess_exceptions(order, facts, review):
         issues = []
         fields = ("quantity", "position_type", "material") if accessory else ("quantity", "position_type", "material", "width", "height", "color", "system_type")
         changed = [key for key in fields if source.get(key) and position.get(key) != source[key]]
+        manufacturing = source.get("manufacturing")
+        technical_alerts = manufacturing.get("warnings", []) if manufacturing else []
+        if manufacturing and changed:
+            issues.append("Le plan et le bon doivent être réimportés après une modification technique.")
+        if technical_alerts and not row.get("resolution", "").strip():
+            issues.append("Renseigner la décision technique du Bureau pour l’alerte du bon d’atelier.")
         source_uncertain = not source or any("différentes" in warning for warning in source.get("warnings", []))
         if source_uncertain or changed:
             if not row.get("resolution", "").strip():
@@ -116,6 +124,7 @@ def assess_exceptions(order, facts, review):
             "source_index": source.get("index"), "accessory": accessory,
             "suggested_specs": {key: source[key] for key in ("system_type", "color") if not position.get(key) and source.get(key)},
             "source_comparison": {key: source.get(key) for key in fields}, "source_uncertain": source_uncertain,
+            **({"technical_alerts": technical_alerts, "manufacturing": True} if manufacturing else {}),
             "accessory_preparation": row.get("accessory_preparation", ""), "resolution": row.get("resolution", ""), "atelier_crop": manual_crop})
     return {"document_issues": document_issues, "positions": rows}
 

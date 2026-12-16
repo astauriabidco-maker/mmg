@@ -7,6 +7,7 @@ import fitz
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from . import workshop_execution as workshop
+from .workshop_manufacturing_import import horizontal_with_annotations
 from .workshop_pdf_import import bureau_source_facts, resolve_preview
 
 SheetPart = Literal["front", "vertical", "horizontal"]
@@ -170,8 +171,10 @@ def checked_page(doc, position, draft):
     return page
 
 
-def checked_region(page, batch, region, allowed=None):
+def checked_region(page, batch, region, allowed=None, *, include_horizontal_annotations=False):
     rect = fitz.Rect(region["x0"], region["y0"], region["x1"], region["y1"])
+    if include_horizontal_annotations:
+        rect = horizontal_with_annotations(page, rect)
     if not page.rect.contains(rect):
         workshop.fail("Le recadrage dépasse la page du plan.", 422)
     if allowed is not None and not allowed.contains(rect):
@@ -181,6 +184,26 @@ def checked_region(page, batch, region, allowed=None):
     return rect
 
 
+def render_source_regions(source_path, draft, part):
+    """Render a server-extracted manufacturing crop for the authenticated Bureau preview."""
+    with fitz.open(source_path) as doc:
+        page = doc[draft["page"] - 1]
+        rect = fitz.Rect(
+            *(draft["views"][part][key] for key in ("x0", "y0", "x1", "y1")))
+        if part == "horizontal":
+            rect = horizontal_with_annotations(page, rect)
+        if not page.rect.contains(rect) or rect.is_empty:
+            workshop.fail("Visuel technique indisponible.", 404)
+        return _render_region(page, rect, technical_pair=True)
+
+
+def _render_region(page, rect, *, technical_pair=False):
+    scale = min(6, 2700 / max(rect.width, rect.height)) if technical_pair else min(3.2, 2200 / max(rect.width, rect.height))
+    inside = fitz.Rect(ceil(rect.x0 * scale) / scale, ceil(rect.y0 * scale) / scale,
+                       floor(rect.x1 * scale) / scale, floor(rect.y1 * scale) / scale)
+    return page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=inside, alpha=False, annots=False).tobytes("png")
+
+
 def render_crop(position, draft, part):
     region = draft["views"].get(part)
     if region is None:
@@ -188,11 +211,10 @@ def render_crop(position, draft, part):
     source_path, allowed = source_for(position, draft)
     with fitz.open(source_path) as doc:
         page = checked_page(doc, position, draft)
-        rect = checked_region(page, position.workshop_batch, region, allowed)
-        scale = min(3.2, 2200 / max(rect.width, rect.height))
-        inside = fitz.Rect(ceil(rect.x0 * scale) / scale, ceil(rect.y0 * scale) / scale,
-                           floor(rect.x1 * scale) / scale, floor(rect.y1 * scale) / scale)
-        return page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=inside, alpha=False, annots=False).tobytes("png")
+        technical_pair = draft.get("layout") == "alu-manufacturing"
+        rect = checked_region(page, position.workshop_batch, region, allowed,
+                              include_horizontal_annotations=technical_pair and part == "horizontal")
+        return _render_region(page, rect, technical_pair=technical_pair)
 
 
 def preview(db, batch_id, position_id, draft, part, current_user):

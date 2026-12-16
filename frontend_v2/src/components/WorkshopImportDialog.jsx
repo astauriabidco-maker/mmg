@@ -3,6 +3,7 @@ import { X, Upload, Trash2, FileCheck, AlertTriangle } from 'lucide-react';
 import api from '../services/api';
 import { workshopMaterials } from '../utils/workshopCoordination';
 import WorkshopPrivateDocument from './WorkshopPrivateDocument';
+import WorkshopManufacturingPreview from './WorkshopManufacturingPreview';
 
 const materialOptions = [...workshopMaterials].sort((a, b) => a.label.localeCompare(b.label, 'fr'));
 const inputClass = 'w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-900';
@@ -56,6 +57,15 @@ function PrivateVisual({ url }) {
 
 export default function WorkshopImportDialog({ open, onClose, onImported }) {
     const [file, setFile] = useState(null);
+    const [pair, setPair] = useState(false);
+    const [ticket, setTicket] = useState(null);
+    const [ticketOpen, setTicketOpen] = useState(false);
+    const switchMode = event => {
+        setPair(event.target.checked);
+        setFile(null);
+        setTicket(null);
+        setError('');
+    };
     const [preview, setPreview] = useState(null);
     const [form, setForm] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -67,7 +77,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
     useEffect(() => {
         if (!open) {
             request.current?.abort();
-            setSourceOpen(false); setFile(null); setPreview(null); setForm(null); setError(''); setBusy(false); setCreated(null);
+            setSourceOpen(false); setTicketOpen(false); setPair(false); setTicket(null); setFile(null); setPreview(null); setForm(null); setError(''); setBusy(false); setCreated(null);
         }
         return () => request.current?.abort();
     }, [open]);
@@ -81,12 +91,14 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
     }));
     const upload = async event => {
         event.preventDefault();
-        if (!file || busy) return;
+        if (!file || busy || (pair && !ticket)) return;
         setBusy(true); setError('');
         const controller = new AbortController(); request.current = controller;
-        const data = new FormData(); data.append('file', file);
+        const data = new FormData();
+        data.append(pair ? 'plan' : 'file', file);
+        if (pair) data.append('workshop_ticket', ticket);
         try {
-            const response = await api.post('/v2/workshop-imports/preview', data, { signal: controller.signal });
+            const response = await api.post(pair ? '/v2/workshop-imports/manufacturing-preview' : '/v2/workshop-imports/preview', data, { signal: controller.signal });
             if (controller.signal.aborted) return;
             setPreview(response.data);
             setForm({ reference: response.data.reference || '', client_name: response.data.client_name || '',
@@ -136,14 +148,24 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                     <p>Le bureau peut maintenant le libérer pour répartition.</p>
                     <button type="button" onClick={onClose} className="mt-4 px-4 py-2 rounded-lg bg-green-800 text-white">Fermer</button>
                 </div> : !preview ? <form onSubmit={upload} className="space-y-4">
-                    <label className="block font-medium" htmlFor="workshop-pdf">PDF de commande (10 Mo maximum)</label>
-                    <input ref={fileInput} id="workshop-pdf" type="file" accept=".pdf,application/pdf" disabled={busy}
+                    <label className="flex items-center gap-3"><input type="checkbox" checked={pair} disabled={busy} onChange={switchMode} />Plan d’affaire et bon d’atelier (ALU)</label>
+                    <label className="block font-medium" htmlFor="workshop-pdf">{pair ? 'Plan d’affaire (PDF)' : 'PDF de commande (10 Mo maximum)'}</label>
+                    <input key={String(pair)} ref={fileInput} id="workshop-pdf" type="file" accept=".pdf,application/pdf" disabled={busy}
                         onChange={event => { setFile(event.target.files?.[0] || null); setError(''); }} className={inputClass} required />
-                    <p className="text-sm text-slate-600">Le document reste privé. Vérifiez les quantités, les matériaux, les mesures et les repères avant validation.</p>
-                    <button type="submit" disabled={!file || busy} className="inline-flex gap-2 px-4 py-2 bg-indigo-700 text-white rounded-lg disabled:opacity-40">
+                    {pair && <div>
+                        <label className="block font-medium" htmlFor="workshop-ticket">Bon d’atelier (PDF)</label>
+                        <input id="workshop-ticket" type="file" accept=".pdf,application/pdf" disabled={busy} required
+                            onChange={event => setTicket(event.target.files?.[0] || null)} />
+                    </div>}
+                    <p className="text-sm text-slate-600">{pair ? 'Les deux PDF restent privés. Utilisez la même affaire et la même révision (10 Mo par fichier).' :
+                        'Le document reste privé. Vérifiez les quantités, les matériaux, les mesures et les repères avant validation.'}</p>
+                    <button type="submit" disabled={!file || busy || (pair && !ticket)} className="inline-flex gap-2 px-4 py-2 bg-indigo-700 text-white rounded-lg disabled:opacity-40">
                         <Upload size={18} />{busy ? 'Analyse du PDF…' : 'Extraire et prévisualiser'}</button>
                 </form> : <form onSubmit={confirm} className="space-y-5">
-                    <details className="rounded-lg border p-3" onToggle={event => setSourceOpen(event.currentTarget.open)}><summary className="cursor-pointer font-medium">Consulter le PDF source</summary>{sourceOpen && <WorkshopPrivateDocument sourceId={preview.source_id} />}</details>
+                    <details className="rounded-lg border p-3" onToggle={event => setSourceOpen(event.currentTarget.open)}><summary className="cursor-pointer font-medium">{pair ? 'Consulter le plan d’affaire' : 'Consulter le PDF source'}</summary>{sourceOpen && <WorkshopPrivateDocument sourceId={preview.source_id} />}</details>
+                    {pair && <details className="rounded-lg border p-3" onToggle={event => setTicketOpen(event.currentTarget.open)}>
+                        <summary className="cursor-pointer font-medium">Consulter le bon d’atelier</summary>{ticketOpen && <WorkshopPrivateDocument sourceId={preview.source_id} workshopTicket />}
+                    </details>}
                     <div className="space-y-5">
                     {!!preview.warnings?.length && <div role="status" className="bg-amber-50 text-amber-900 rounded-lg p-3">
                         <AlertTriangle size={18} className="inline mr-2" />{preview.warnings.join(' ')}
@@ -166,21 +188,25 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                     <h3 className="font-bold">Positions à valider ({form.positions.length})</h3>
                     {form.positions.map((position, index) => <article key={position.source_position_index} className="border rounded-xl p-4 space-y-3">
                         <div className="flex justify-between items-center"><h4 className="font-semibold">Position {position.reference} · page {position.source_page}</h4>
-                            <button type="button" aria-label={`Retirer la position ${position.reference}`} disabled={busy} onClick={() => setForm({ ...form, positions: form.positions.filter((_, offset) => offset !== index) })} className="p-2 text-red-700"><Trash2 size={18} /></button></div>
+                            <button type="button" hidden={pair} aria-label={`Retirer la position ${position.reference}`} disabled={busy} onClick={() => setForm({ ...form, positions: form.positions.filter((_, offset) => offset !== index) })} className="p-2 text-red-700"><Trash2 size={18} /></button></div>
                         {!!position.warnings?.length && <p className="text-sm text-amber-800 bg-amber-50 p-2 rounded-lg">{position.warnings.join(' ')}</p>}
+                        {preview.operator_previews?.[position.source_position_index] && <WorkshopManufacturingPreview position={{
+                            ...position, order_reference: form.reference, order_priority: Number(form.priority), due_date: form.due_date,
+                            operator_sheet: preview.operator_previews[position.source_position_index],
+                        }} />}
                         <div className="grid lg:grid-cols-2 gap-4">
                             <PrivateVisual url={position.visual_url} />
                             <div className="grid grid-cols-2 gap-3">
-                                <label>Repère<input required maxLength={100} className={inputClass} value={position.reference} onChange={e => editPosition(index, 'reference', e.target.value)} /></label>
-                                <label>Quantité<input required type="number" min="1" max="1000000" step="1" className={inputClass} value={position.quantity ?? ''} onChange={e => editPosition(index, 'quantity', e.target.value)} /></label>
-                                <label>Type<select className={inputClass} value={position.position_type} onChange={e => editPosition(index, 'position_type', e.target.value)}>
+                                <label>Repère<input readOnly={pair} required maxLength={100} className={inputClass} value={position.reference} onChange={e => editPosition(index, 'reference', e.target.value)} /></label>
+                                <label>Quantité<input readOnly={pair} required type="number" min="1" max="1000000" step="1" className={inputClass} value={position.quantity ?? ''} onChange={e => editPosition(index, 'quantity', e.target.value)} /></label>
+                                <label>Type<select disabled={pair} className={inputClass} value={position.position_type} onChange={e => editPosition(index, 'position_type', e.target.value)}>
                                     <option value="FABRICATION">Ouvrage à fabriquer</option><option value="ACCESSORY">Accessoire à préparer</option></select></label>
-                                <label>Matériau / atelier<select required className={inputClass} value={position.material || ''} onChange={e => editPosition(index, 'material', e.target.value)}>
+                                <label>Matériau / atelier<select disabled={pair} required className={inputClass} value={position.material || ''} onChange={e => editPosition(index, 'material', e.target.value)}>
                                     <option value="">À préciser</option>{materialOptions.map(({code,label})=><option key={code} value={code}>{label}</option>)}</select></label>
-                                <label>Largeur (mm)<input required={position.position_type !== 'ACCESSORY' || !!position.height} type="number" min="0.01" max="1000000" step="any" className={inputClass} value={position.width ?? ''} onChange={e => editPosition(index, 'width', e.target.value)} /></label>
-                                <label>Hauteur (mm)<input required={position.position_type !== 'ACCESSORY' || !!position.width} type="number" min="0.01" max="1000000" step="any" className={inputClass} value={position.height ?? ''} onChange={e => editPosition(index, 'height', e.target.value)} /></label>
-                                <label>Couleur<input maxLength={500} className={inputClass} value={position.color || ''} onChange={e => editPosition(index, 'color', e.target.value)} /></label>
-                                <label>Système<input maxLength={500} className={inputClass} value={position.system_type || ''} onChange={e => editPosition(index, 'system_type', e.target.value)} /></label>
+                                <label>Largeur (mm)<input readOnly={pair} required={position.position_type !== 'ACCESSORY' || !!position.height} type="number" min="0.01" max="1000000" step="any" className={inputClass} value={position.width ?? ''} onChange={e => editPosition(index, 'width', e.target.value)} /></label>
+                                <label>Hauteur (mm)<input readOnly={pair} required={position.position_type !== 'ACCESSORY' || !!position.width} type="number" min="0.01" max="1000000" step="any" className={inputClass} value={position.height ?? ''} onChange={e => editPosition(index, 'height', e.target.value)} /></label>
+                                <label>Couleur<input readOnly={pair} maxLength={500} className={inputClass} value={position.color || ''} onChange={e => editPosition(index, 'color', e.target.value)} /></label>
+                                <label>Système<input readOnly={pair} maxLength={500} className={inputClass} value={position.system_type || ''} onChange={e => editPosition(index, 'system_type', e.target.value)} /></label>
                             </div>
                         </div>
                         <label className="block">Informations techniques<textarea maxLength={4000} className={inputClass} rows={3} value={position.description || ''} onChange={e => editPosition(index, 'description', e.target.value)} /></label>

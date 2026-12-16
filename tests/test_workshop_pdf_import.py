@@ -226,6 +226,70 @@ def test_content_addressed_private_preview_is_signed_and_reusable(private_storag
         assert (private_storage / source_id / name).stat().st_mode & 0o077 == 0
 
 
+def test_horizontal_manufacturing_crop_keeps_the_complete_technical_block():
+    from backend.services.workshop_manufacturing_import import horizontal_with_annotations
+
+    with fitz.open() as document:
+        page = document.new_page(width=595, height=842)
+        page.insert_text((20, 578), "2x   Fermeture de recette\n4x   Paumelle de recette",
+                         fontsize=6, lineheight=1)
+        page.insert_text((20, 590), "28mm  0,85 m²   401 x 2112mm", fontsize=6)
+        page.insert_text((300, 750), "Nom d'affaire: DONNÉE PRIVÉE", fontsize=10)
+        before = fitz.Rect(15, 400, 430, 578)
+        actual = horizontal_with_annotations(page, before)
+        kept = page.get_text(clip=actual)
+        assert "Fermeture de recette" in kept
+        assert "Paumelle de recette" in kept
+        assert "401 x 2112mm" in kept
+        assert "DONNÉE PRIVÉE" not in kept
+        assert list(actual)[:3] == list(before)[:3]
+        assert horizontal_with_annotations(page, actual) == actual
+
+
+def test_horizontal_manufacturing_crop_excludes_a_rotated_dimension_from_a_a():
+    from backend.services.workshop_manufacturing_import import horizontal_with_annotations
+
+    with fitz.open() as document:
+        page = document.new_page(width=595, height=842)
+        page.insert_text((333, 260), "A-A", fontsize=6)
+        page.insert_text((337.8, 430), "927,6", fontsize=5, rotate=90)
+        page.insert_text((310, 426), "30", fontsize=6)
+        page.insert_text((300, 750), "Nom d'affaire: DONNÉE PRIVÉE", fontsize=10)
+        boundary = page.search_for("A-A")[0].x0
+        adjacent = page.search_for("927,6")[0]
+        before = fitz.Rect(15, 400, boundary + 1, 590)
+        assert adjacent.x0 < before.x1 < adjacent.x1
+        actual = horizontal_with_annotations(page, before)
+        assert actual.x1 == adjacent.x0
+        assert "30" in page.get_text(clip=actual)
+        assert horizontal_with_annotations(page, actual) == actual
+
+
+def test_workshop_ticket_recovers_aligned_cut_label_in_new_and_saved_import(tmp_path):
+    from backend.services.workshop_manufacturing_import import _ticket_lines, restore_wrapped_cut_labels
+
+    row = "         1 (1) Pce 4935          Dormant bi-rail avec goulotte à double         1 690,0    45° - 45°"
+    wrapped = " " * row.index("Dormant") + "gorge à tôle"
+    glazing = "Vitrage\n1 (1) Pce  401  2112  28,0  DV de test"
+    cuts, _ = _ticket_lines([(1, "\n".join(("Profilés", row, wrapped, glazing)))], 1)
+    cut, = cuts
+    assert cut["designation"] == "Dormant bi-rail avec goulotte à double gorge à tôle"
+    assert (cut["reference"], cut["length"], cut["angles"], cut["quantity"]) == ("4935", "1690,0", [45, 45], 1)
+    saved_cut = {**cut, "designation": "Dormant bi-rail avec goulotte à double"}
+    mismatched_cut = {**saved_cut, "length": "1600,0"}
+    ticket_path = tmp_path / "ticket.pdf"
+    with fitz.open() as ticket:
+        page = ticket.new_page(width=595, height=842)
+        page.insert_text((40, 40), "\n".join(("Profilés", row, wrapped)), fontname="cour", fontsize=8)
+        ticket.save(ticket_path)
+    sheet = {"manufacturing": {"cuts": [saved_cut, mismatched_cut]}}
+    restore_wrapped_cut_labels([sheet], ticket_path)
+    assert saved_cut == cut
+    assert mismatched_cut["designation"].endswith(" à double")
+    restore_wrapped_cut_labels([sheet], ticket_path)
+    assert saved_cut == cut
+
+
 def test_legacy_signed_preview_corrects_suggestions_without_rewriting_source(private_storage, monkeypatch):
     content = pdf_bytes("Position 4 Quantite 1 mm mm\nVue interieure Systeme PVC\nArticle Corniere 100x100mm")
     parse = service.parse_workshop_pdf
@@ -391,7 +455,7 @@ def test_private_routes_require_authentication_and_full_pdf_requires_bureau(priv
 def test_operator_crop_requires_assignment_and_station(private_storage, monkeypatch, assigned_to, team, user_team, station, permitted, helper):
     preview = service.create_preview(pdf_bytes(PVC), "bureau-test")
     task = SimpleNamespace(assigned_to=assigned_to, team=team, station=station, workshop_members=[SimpleNamespace(user_id=1)] if helper else [])
-    user = SimpleNamespace(id=1, username="operator", team=user_team, stations=[SimpleNamespace(code="PVC_DEBIT")])
+    user = SimpleNamespace(id=1, username="operator", role="OPERATOR", team=user_team, stations=[SimpleNamespace(code="PVC_DEBIT")])
     position = SimpleNamespace(
         id=1, position_reference="1", visual_url=preview["positions"][0]["visual_url"],
         workshop_batch=SimpleNamespace(status="TO_ASSIGN", source_id=preview["source_id"], bureau_review={"review": {

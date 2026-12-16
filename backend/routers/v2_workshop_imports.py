@@ -16,6 +16,8 @@ from ..database import get_db
 from ..services.workshop_pdf_import import MAX_POSITIONS, bureau_source_facts, create_preview, render_atelier_crop, render_technical_crop, resolve_preview
 from ..services.workshop_materials import WorkshopMaterial
 from .v2_workshop import AtelierCrop, BureauReview
+from ..services.workshop_operator_sheets import SheetPart, render_source_regions
+from ..services.workshop_pdf_import import create_manufacturing_preview
 
 router = APIRouter(prefix="/v2/workshop-imports", tags=["Workshop imports"])
 
@@ -98,6 +100,10 @@ def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
     if not any(explicit_indexes) and len(item.positions) != len(originals):
         raise HTTPException(422, "Positions sources modifiées : réimporter ou fournir leurs index d'origine.")
     positions, seen, references = [], set(), set()
+    manufacturing = resolved.get("manufacturing_sheets")
+    if manufacturing and len(item.positions) != len(originals):
+        raise HTTPException(422, "Le plan et le bon doivent conserver toutes leurs positions.")
+    manufacturing_positions = {}
     for offset, position in enumerate(item.positions):
         index = position.source_position_index if position.source_position_index is not None else offset
         if index >= len(originals) or index in seen:
@@ -107,6 +113,11 @@ def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
             raise HTTPException(422, "Les références de positions doivent être uniques.")
         references.add(position.reference.casefold())
         original = originals[index]
+        if manufacturing:
+            for field in ("reference", "position_type", "quantity", "width", "height", "material", "system_type", "color"):
+                if getattr(position, field) != original[field]:
+                    raise HTTPException(422, "Le plan et le bon fixent les caractéristiques de la position. Réimportez les PDF corrigés.")
+            manufacturing_positions[position.reference] = manufacturing[index]
         data = position.model_dump(exclude={"source_position_index", "warnings"})
         if not data.get("instructions"):
             data.pop("instructions", None)  # Keep legacy confirmation fingerprints stable.
@@ -120,6 +131,8 @@ def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
     payload.update(positions=positions, source_path=resolved["source_path"], bureau_control_required=True,
         bureau_source={"warnings": resolved["preview"].get("warnings", []),
                        "positions": {p["reference"]: {"warnings": p.get("warnings", []), "page": p.get("source_page")} for p in originals}})
+    if manufacturing_positions:
+        payload["bureau_source"]["manufacturing_positions"] = manufacturing_positions
     instructions = {position["reference"]: position["instructions"] for position in positions if position.get("instructions")}
     if instructions:
         payload["bureau_source"]["instructions"] = instructions
@@ -143,6 +156,50 @@ async def preview_import(file: UploadFile = File(...), current_user=Depends(_edi
             raise HTTPException(422, str(exc)) from exc
     finally:
         await file.close()
+
+
+async def manufacturing_upload(file):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(400, "Seuls les fichiers PDF sont acceptés.")
+    validate_content_type(file.content_type, ".pdf")
+    content = bytearray()
+    while chunk := await file.read(1024 * 1024):
+        if len(content) + len(chunk) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "Fichier trop volumineux (maximum 10 Mo par PDF).")
+        content.extend(chunk)
+    return bytes(content)
+
+
+@router.post("/manufacturing-preview")
+async def preview_manufacturing_import(plan: UploadFile = File(...), workshop_ticket: UploadFile = File(...),
+                                       current_user=Depends(_editor)):
+    try:
+        plan_content = await manufacturing_upload(plan)
+        ticket_content = await manufacturing_upload(workshop_ticket)
+        return await run_in_threadpool(create_manufacturing_preview, plan_content, ticket_content, current_user["sub"])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        await plan.close()
+        await workshop_ticket.close()
+
+
+@router.get("/{source_id}/workshop-ticket")
+def download_workshop_ticket(source_id: str, current_user=Depends(_editor)):
+    path = resolve_preview(source_id)["workshop_ticket_path"]
+    if not path:
+        raise HTTPException(404, "Bon d’atelier introuvable.")
+    return FileResponse(path, media_type="application/pdf", filename="bon-atelier.pdf", headers=VISUAL_HEADERS)
+
+
+@router.get("/{source_id}/manufacturing/{position_index}/{part}")
+def manufacturing_visual(source_id: str, position_index: int, part: SheetPart, current_user=Depends(_editor)):
+    resolved = resolve_preview(source_id)
+    sheets = resolved.get("manufacturing_sheets") or []
+    if not 0 <= position_index < len(sheets):
+        raise HTTPException(404, "Extrait du plan introuvable.")
+    sheet = sheets[position_index]
+    return Response(render_source_regions(resolved["source_path"], sheet, part), media_type="image/png", headers=VISUAL_HEADERS)
 
 
 @router.post("/confirm", status_code=201)

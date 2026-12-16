@@ -419,6 +419,8 @@ def atelier_position(position):
         }}
         if sheet.get("pvc"):
             operator_sheet["pvc"] = sheet["pvc"]
+        if sheet.get("manufacturing"):
+            operator_sheet["manufacturing"] = sheet["manufacturing"]
     return {
         **({"operator_sheet": operator_sheet} if operator_sheet else {}),
         "reference": (position.position_reference if labels_checked and not contains_client_identity(position.position_reference, batch) else None) or f"POS-{position.id}",
@@ -1359,6 +1361,26 @@ def review_bureau_order(db, batch_id, payload, current_user, *, by_exceptions=Fa
         if issues:
             fail("Contrôle bureau incomplet : " + " · ".join(issues), 422)
         review = completed_exception_review(assessment, review)
+        manufacturing = before.get("source", {}).get("manufacturing_positions", {})
+        if manufacturing:
+            from .workshop_operator_sheets import checked_page, checked_region, safe_content, source_for
+            import fitz
+            by_ref = {position.position_reference: position for position in batch.positions}
+            for row in review["positions"]:
+                position = by_ref[row["reference"]]
+                sheet = manufacturing.get(position.position_reference)
+                if not sheet:
+                    continue
+                source_path, allowed = source_for(position, sheet)
+                with fitz.open(source_path) as pdf:
+                    page = checked_page(pdf, position, sheet)
+                    for region in sheet["views"].values():
+                        checked_region(page, batch, region, allowed)
+                if not safe_content(row.get("resolution", ""), batch):
+                    fail("Rédigez une décision technique sans données client ou commerciales.", 422)
+                row["operator_sheet"] = {**sheet, "manufacturing": {
+                    **sheet["manufacturing"], "bureau_decision": row.get("resolution", "")
+                }}
         evidence = {"mode": "exceptions-v1", "source_id": batch.source_id, "assessment": assessment}
     envelope = {"source": before.get("source", {}), "review": review,
                 "by": user.username, "at": iso(utcnow()), **evidence}
