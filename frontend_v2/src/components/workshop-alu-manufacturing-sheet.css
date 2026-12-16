@@ -1,0 +1,173 @@
+.alu-manufacturing-sheet{
+    color-scheme:dark; --canvas:#08182e; --surface:#142942; --surface-deep:#0f2239;
+    --ink:#f4f8ff; --muted:#bbcde4; --line:#42607f; --line-soft:#304b68;
+    --accent:#4ae1f0; --accent-dark:#07182c; --focus:#ffdc65;
+    --warning-bg:#3e301a; --warning-ink:#ffdf85; --warning-line:#b28f47;
+    font: 20px/1.35 "Helvetica Neue", Arial, sans-serif;
+    font-synthesis:none;
+}
+.alu-manufacturing-sheet *{box-sizing:border-box}
+.alu-manufacturing-sheet{margin:0;background:var(--canvas);color:var(--ink)}
+.alu-manufacturing-sheet h2, .alu-manufacturing-sheet h3, .alu-manufacturing-sheet h4, .alu-manufacturing-sheet p, .alu-manufacturing-sheet dl, .alu-manufacturing-sheet dd, .alu-manufacturing-sheet figure{margin:0}
+.alu-manufacturing-sheet [hidden]{display:none!important}
+.alu-manufacturing-sheet button{font:inherit}
+.alu-manufacturing-sheet button:focus-visible{outline:3px solid var(--focus);outline-offset:5px}
+.alu-manufacturing-sheet::selection{background:var(--accent);color:var(--accent-dark)}
+.alu-manufacturing-sheet .shell{width:100%;margin:auto;padding:28px 48px 24px;min-height:100svh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:22px}
+.alu-manufacturing-sheet .topbar{min-height:68px;display:flex;align-items:center;justify-content:space-between;gap:22px;border-bottom:1px solid var(--line);padding-bottom:18px}
+.alu-manufacturing-sheet .brand{display:flex;align-items:center;gap:22px;font-size:23px;font-weight:700;letter-spacing:-.02em}
+.alu-manufacturing-sheet .brand img{width:146px;height:auto;display:block;filter:brightness(1.02) invert(1) hue-rotate(180deg) saturate(1.3);mix-blend-mode:screen}
+.alu-manufacturing-sheet .brand span{border-left:1px solid var(--line);padding-left:22px}
+.alu-manufacturing-sheet .prototype{color:var(--muted);font-size:18px;font-weight:600}
+.alu-manufacturing-sheet main, .alu-manufacturing-sheet .view{min-width:0;min-height:0}
+.alu-manufacturing-sheet .view{display:grid;grid-template-rows:auto minmax(0,1fr);gap:24px}
+.alu-manufacturing-sheet .view-title{display:flex;align-items:flex-end;justify-content:space-between;gap:30px}
+.alu-manufacturing-sheet .view-title h2{font-size:62px;letter-spacing:-.035em;line-height:1.04;font-weight:760}
+.alu-manufacturing-sheet .view-title p{margin-top:8px;color:var(--muted);font-size:23px}
+.alu-manufacturing-sheet .view-title-buttons, .alu-manufacturing-sheet .panel-actions{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.alu-manufacturing-sheet .view-title-buttons button{white-space:nowrap}
+.alu-manufacturing-sheet .button{background:#203e5c;color:var(--ink);border:1px solid #7698bd;border-radius:12px;min-height:65px;padding:13px 23px;font-size:23px;font-weight:750;display:inline-flex;align-items:center;justify-content:center;gap:13px;cursor:pointer}
+.alu-manufacturing-sheet .button:hover{background:#2b5072}
+.alu-manufacturing-sheet .button:active{background:#18334f}
+.alu-manufacturing-sheet .button-primary{background:var(--accent);color:var(--accent-dark);border-color:var(--accent)}
+.alu-manufacturing-sheet .button-primary:hover{background:#86edf6}
+.alu-manufacturing-sheet .button-primary:active{background:#2bcbdb}
+.alu-manufacturing-sheet .button svg, .alu-manufacturing-sheet .warning svg{width:29px;height:29px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.alu-manufacturing-sheet .panel{min-width:0;min-height:0;border:1px solid var(--line);background:var(--surface);border-radius:16px;overflow:hidden}
+.alu-manufacturing-sheet .panel-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:24px 30px}
+.alu-manufacturing-sheet .panel-heading h3{font-size:31px;letter-spacing:-.02em;line-height:1.15}
+.alu-manufacturing-sheet .panel-heading p, .alu-manufacturing-sheet .viewpoint{color:var(--muted);font-size:21px}
+.alu-manufacturing-sheet .figure-panel{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.alu-manufacturing-sheet .sheet{min-width:0;min-height:0;background:#fff;margin:0 20px;display:grid;place-items:center;overflow:hidden;border-radius:11px;padding:25px}
+.alu-manufacturing-sheet .sheet img{display:block;width:100%;height:100%;object-fit:contain;min-width:0;min-height:0}
+.alu-manufacturing-sheet .figure-panel figcaption, .alu-manufacturing-sheet .cut-panel figcaption{padding:16px 30px;font-size:19px;color:var(--muted)}
+.alu-manufacturing-sheet .overview{display:grid;grid-template-columns:1.18fr 1fr;gap:22px;min-height:0}
+.alu-manufacturing-sheet .details{display:flex;flex-direction:column;gap:21px;padding:28px 32px}
+.alu-manufacturing-sheet .details>h3{font-size:32px;letter-spacing:-.025em;line-height:1.12}
+.alu-manufacturing-sheet .warning{display:grid;grid-template-columns:auto minmax(0,1fr);gap:17px;background:var(--warning-bg);color:var(--warning-ink);border:1px solid var(--warning-line);border-radius:12px;padding:18px 22px}
+.alu-manufacturing-sheet .warning svg{width:32px;height:32px;margin-top:3px}
+.alu-manufacturing-sheet .warning h4{font-size:24px;line-height:1.15;font-weight:750}
+.alu-manufacturing-sheet .warning strong{display:block;font-size:26px;margin-top:6px;line-height:1.24}
+.alu-manufacturing-sheet .warning p{margin-top:6px;font-size:19px;color:#f5dcad}
+.alu-manufacturing-sheet .facts-head{display:grid;grid-template-columns:1fr auto;align-items:end;gap:24px;padding-bottom:15px;border-bottom:1px solid var(--line-soft)}
+.alu-manufacturing-sheet .facts-head dt{font-size:20px;color:var(--muted)}
+.alu-manufacturing-sheet .dimensions{font-size:51px;line-height:1.06;font-weight:760;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-top:3px}
+.alu-manufacturing-sheet .dimensions span{font-size:23px;letter-spacing:0}
+.alu-manufacturing-sheet .quantity{padding-left:23px;border-left:1px solid var(--line-soft);min-width:144px}
+.alu-manufacturing-sheet .quantity dd{font-weight:750;font-size:29px;margin-top:4px}
+.alu-manufacturing-sheet .facts{display:grid}
+.alu-manufacturing-sheet .facts>div{display:grid;grid-template-columns:minmax(150px,27%) minmax(0,1fr);gap:15px;padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.alu-manufacturing-sheet .facts dt{color:var(--muted);font-size:21px;line-height:1.4}
+.alu-manufacturing-sheet .facts dd{font-size:23px;font-weight:650;line-height:1.28}
+.alu-manufacturing-sheet .facts small{display:block;font-size:19px;color:var(--muted);font-weight:500;line-height:1.35;margin-top:3px}
+.alu-manufacturing-sheet .planning{display:flex;flex-wrap:wrap;gap:10px 32px;color:var(--muted);font-size:19px}
+.alu-manufacturing-sheet .planning div{display:flex;gap:8px;align-items:baseline}
+.alu-manufacturing-sheet .planning dd{color:var(--ink);font-weight:700}
+.alu-manufacturing-sheet .panel-actions{margin-top:auto;align-items:stretch}
+.alu-manufacturing-sheet .panel-actions .button{flex:1}
+.alu-manufacturing-sheet .cut-board{display:grid;grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr);gap:22px;min-height:0}
+.alu-manufacturing-sheet .cut-panel{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.alu-manufacturing-sheet .cut-panel .sheet{padding:30px 26px}
+.alu-manufacturing-sheet .cut-a .sheet img{max-width:760px}
+.alu-manufacturing-sheet .cut-panel .panel-heading{border-bottom:1px solid var(--line-soft);margin-bottom:20px}
+.alu-manufacturing-sheet .cut-panel .unit{color:var(--muted);font-size:19px}
+.alu-manufacturing-sheet .cut-caption{display:flex;justify-content:space-between;gap:18px}
+.alu-manufacturing-sheet .debit-content{display:grid;grid-template-rows:auto minmax(0,1fr);gap:20px;min-height:0}
+.alu-manufacturing-sheet .debit-warning{display:flex;flex-wrap:wrap;align-items:center;gap:13px 18px;font-size:22px;padding:14px 20px}
+.alu-manufacturing-sheet .debit-warning svg{width:29px;height:29px;margin:0}
+.alu-manufacturing-sheet .debit-warning strong{font-size:22px;margin:0}
+.alu-manufacturing-sheet .debit-warning span:last-child{margin-left:auto;font-size:19px}
+.alu-manufacturing-sheet .debit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;min-height:0}
+.alu-manufacturing-sheet .table-panel{padding:20px 24px 16px}
+.alu-manufacturing-sheet .table-panel h3{font-size:29px;letter-spacing:-.02em;margin-bottom:12px}
+.alu-manufacturing-sheet .debit-table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:21px;font-variant-numeric:tabular-nums}
+.alu-manufacturing-sheet .debit-table caption{text-align:left}
+.alu-manufacturing-sheet .debit-table thead{background:#203c59;color:#e5f1ff}
+.alu-manufacturing-sheet .debit-table thead th{padding:9px 10px 10px;font-size:18px;text-align:left;line-height:1.17}
+.alu-manufacturing-sheet .debit-table thead th:first-child{border-radius:8px 0 0 8px}
+.alu-manufacturing-sheet .debit-table thead th:last-child{border-radius:0 8px 8px 0}
+.alu-manufacturing-sheet .debit-table tbody tr:not(.group-row)>*{padding:11px 10px;border-bottom:1px solid var(--line-soft)}
+.alu-manufacturing-sheet .debit-table tbody th{color:#d7edff;font-weight:750;text-align:left}
+.alu-manufacturing-sheet .debit-table tbody td:last-child{color:#e2f6ff;font-weight:800}
+.alu-manufacturing-sheet .debit-table th.number, .alu-manufacturing-sheet .debit-table td.number{text-align:right}
+.alu-manufacturing-sheet .debit-table .group-row th{padding:10px 10px 6px;font-size:19px;color:var(--muted);background:var(--surface-deep)}
+.alu-manufacturing-sheet .debit-table tbody td:nth-child(2){font-size:20px;line-height:1.2}
+.alu-manufacturing-sheet .sources{display:flex;justify-content:space-between;gap:18px;align-items:center;color:var(--muted);border-top:1px solid var(--line);padding-top:13px;font-size:17px}
+.alu-manufacturing-sheet .sources strong{color:var(--ink);font-weight:650}
+@media(min-width:1650px) and (min-height:1000px){
+    .alu-manufacturing-sheet .shell{height:100svh}
+    .alu-manufacturing-sheet .view{height:100%}
+}
+@media(min-width:1800px) and (min-height:1250px){
+    .alu-manufacturing-sheet .shell{padding:34px 54px 27px;gap:25px}
+    .alu-manufacturing-sheet .view{gap:26px}
+    .alu-manufacturing-sheet .details{gap:24px;padding:32px 38px}
+    .alu-manufacturing-sheet .facts>div{padding:15px 0}
+    .alu-manufacturing-sheet .facts dt{font-size:24px}
+    .alu-manufacturing-sheet .facts dd{font-size:27px}
+    .alu-manufacturing-sheet .facts small{font-size:21px}
+    .alu-manufacturing-sheet .panel-actions .button{min-height:74px}
+    .alu-manufacturing-sheet .table-panel{padding:25px 30px 20px}
+    .alu-manufacturing-sheet .table-panel h3{margin-bottom:18px}
+    .alu-manufacturing-sheet .debit-table{font-size:24px}
+    .alu-manufacturing-sheet .debit-table thead th{font-size:21px;padding-block:14px}
+    .alu-manufacturing-sheet .debit-table tbody tr:not(.group-row)>*{padding:16px 10px}
+    .alu-manufacturing-sheet .debit-table tbody td:nth-child(2){font-size:23px}
+}
+@media(max-width:1649px){
+    .alu-manufacturing-sheet .shell{padding:26px 26px 20px}
+    .alu-manufacturing-sheet .sheet{min-height:560px}
+    .alu-manufacturing-sheet .cut-panel .sheet{min-height:500px}
+    .alu-manufacturing-sheet .view-title h2{font-size:50px}
+}
+@media(max-width:1080px){
+    .alu-manufacturing-sheet .overview, .alu-manufacturing-sheet .cut-board, .alu-manufacturing-sheet .debit-grid{grid-template-columns:1fr}
+    .alu-manufacturing-sheet .view-title{align-items:flex-start;flex-direction:column;gap:10px}
+    .alu-manufacturing-sheet .view-title h2{font-size:46px}
+    .alu-manufacturing-sheet .details{padding:23px}
+    .alu-manufacturing-sheet .sources{flex-wrap:wrap}
+    .alu-manufacturing-sheet .cut-panel .sheet{min-height:350px}
+    .alu-manufacturing-sheet .cut-a .sheet img{max-height:650px}
+    .alu-manufacturing-sheet .sheet{min-height:460px;margin-inline:14px;padding:16px}
+}
+@media(max-width:640px){
+    .alu-manufacturing-sheet .shell{padding:14px;gap:15px}
+    .alu-manufacturing-sheet .brand img{width:97px}
+    .alu-manufacturing-sheet .brand{gap:9px;font-size:16px}
+    .alu-manufacturing-sheet .brand span{padding-left:9px}
+    .alu-manufacturing-sheet .prototype{font-size:13px}
+    .alu-manufacturing-sheet .view-title h2{font-size:37px}
+    .alu-manufacturing-sheet .view-title p{font-size:17px}
+    .alu-manufacturing-sheet .button{font-size:17px;min-height:52px;padding:10px 12px}
+    .alu-manufacturing-sheet .button svg{width:22px;height:22px}
+    .alu-manufacturing-sheet .panel-heading{padding:19px 16px}
+    .alu-manufacturing-sheet .panel-heading h3{font-size:25px}
+    .alu-manufacturing-sheet .viewpoint{font-size:16px}
+    .alu-manufacturing-sheet .figure-panel figcaption, .alu-manufacturing-sheet .cut-panel figcaption{padding:12px 16px;font-size:16px}
+    .alu-manufacturing-sheet .facts>div{grid-template-columns:minmax(110px,29%) minmax(0,1fr)}
+    .alu-manufacturing-sheet .dimensions{font-size:34px}
+    .alu-manufacturing-sheet .quantity{min-width:0;padding-left:13px}
+    .alu-manufacturing-sheet .planning{gap:10px 18px}
+    .alu-manufacturing-sheet .table-panel{padding:15px;overflow:auto}
+    .alu-manufacturing-sheet .debit-table{min-width:700px}
+}
+.alu-manufacturing-sheet {
+    inset: 0;
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: auto;
+}
+.alu-manufacturing-sheet::backdrop { background: #08182e; }
+.alu-manufacturing-sheet .drawing-feedback { display: grid; gap: 12px; color: #152238; text-align: center; }
+.alu-manufacturing-sheet .debit-content[data-has-warning="false"] { grid-template-rows: minmax(0, 1fr); }
+.alu-manufacturing-sheet .debit-warning h4,
+.alu-manufacturing-sheet .debit-warning strong,
+.alu-manufacturing-sheet .debit-warning p { display: inline; margin-inline-end: 18px; }
+.alu-manufacturing-sheet .button:disabled { opacity: .48; cursor: default; }
+.alu-manufacturing-sheet .facts dd, .alu-manufacturing-sheet .warning p { overflow-wrap: anywhere; }
+.alu-manufacturing-sheet .debit-table tbody tr:not(.group-row)>* { padding-block: 13px; }

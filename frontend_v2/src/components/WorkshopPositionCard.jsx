@@ -7,6 +7,7 @@ import WorkshopAvailablePieces from './WorkshopAvailablePieces';
 import WorkshopSignalBadges from './WorkshopSignalBadges';
 import WorkshopOperatorPositionSheet from './WorkshopOperatorPositionSheet';
 import WorkshopEnrichedOperatorSheet from './WorkshopEnrichedOperatorSheet';
+import WorkshopAluManufacturingSheet from './WorkshopAluManufacturingSheet';
 
 export const workshopStatusLabel = status => ({
     DRAFT: 'À valider au bureau', TO_ASSIGN: 'À répartir', ASSIGNED: 'Affectée',
@@ -135,7 +136,10 @@ export default function WorkshopPositionCard({ position, order, day, children, r
                 </div></OperationDisclosure>)}
             </div>}
             {children}
-            {visualOnly ? (position.operator_sheet ?
+            {visualOnly ? (position.operator_sheet?.manufacturing ?
+                <WorkshopAluManufacturingSheet dialogRef={dialog} position={position} open={sheetOpen}
+                    onClose={() => setSheetOpen(false)} loadVisual={loadWorkshopVisual} titleId={titleId} /> :
+                position.operator_sheet ?
                 <WorkshopEnrichedOperatorSheet dialogRef={dialog} position={position} open={sheetOpen}
                     close={() => setSheetOpen(false)} loadVisual={loadWorkshopVisual} titleId={titleId} /> :
                 <WorkshopOperatorPositionSheet key={source} dialogRef={dialog} position={position} visualUrl={imageAvailable ? current.url : null} visualStatus={fallback} loadVisual={loadWorkshopVisual} />) : <dialog ref={dialog} aria-labelledby={titleId} className="h-[90vh] w-[95vw] max-w-none rounded-2xl p-4 backdrop:bg-slate-950/60">

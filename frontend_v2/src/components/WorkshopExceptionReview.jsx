@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import api from '../services/api';
 import WorkshopPrivateDocument from './WorkshopPrivateDocument';
 import { WorkshopTechnicalDocumentsOffice } from './WorkshopTechnicalDocuments';
+import WorkshopManufacturingPreview from './WorkshopManufacturingPreview';
 
 function Candidate({ sourceId, row, changed, onError }) {
     const [url, setUrl] = useState(null);
@@ -43,7 +44,9 @@ function rowIssues(row, pending, unavailable) {
     const { specs, review } = row;
     const needsReason = row.source_uncertain || Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value);
     const issues = [];
+    if (row.manufacturing && Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value)) issues.push('Réimporter le plan et le bon corrigés');
     if (needsReason && !review.resolution.trim()) issues.push('Justifier l’écart avec le PDF');
+    if (row.technical_alerts?.length && !review.resolution.trim()) issues.push('Décision technique du Bureau');
     if (!(Number.isInteger(specs.quantity) && specs.quantity > 0)) issues.push('Quantité à corriger');
     if (row.accessory) {
         if (!review.accessory_preparation.trim()) issues.push('Longueurs, coupes et ouvrages concernés');
@@ -57,25 +60,29 @@ function rowIssues(row, pending, unavailable) {
     return issues;
 }
 
-function OfficePosition({ row, position, issues, update, ManualCrop, open, onToggle }) {
+function OfficePosition({ row, position, issues, update, ManualCrop, open, onToggle, operatorPreview }) {
     const labels = { quantity: 'Quantité', width: 'Largeur (mm)', height: 'Hauteur (mm)', color: 'Finition', system_type: 'Gamme' };
     return <details open={open} className="rounded-lg border bg-white p-3" aria-label={`Position ${row.reference}`}>
         <summary className="cursor-pointer font-semibold" onClick={event => {
             event.preventDefault();
             onToggle(row.id, !open);
         }}>{row.reference} · {row.specs.quantity} {row.accessory ? 'unité(s)' : 'ouvrage(s)'} <span className={issues.length ? 'text-sm text-amber-900' : 'text-sm text-emerald-800'}>{issues.length ? issues.join(' · ') : 'Prête'}</span></summary>
+        {!!row.technical_alerts?.length && <ul className="my-3 list-disc rounded-lg bg-amber-50 p-4 pl-8 text-amber-900">
+            {row.technical_alerts.map(item => <li key={item.page + item.message}>{item.message} · Bon d’atelier p. {item.page}</li>)}
+        </ul>}
+        {operatorPreview && <WorkshopManufacturingPreview position={operatorPreview} />}
         {position.description && <section aria-label={`Informations techniques ${row.reference}`} className="mt-3 text-sm"><h4 className="font-semibold">Informations techniques</h4><p className="whitespace-pre-wrap break-words">{position.description}</p></section>}
         {position.instructions && <section aria-label={`Consignes de fabrication ${row.reference}`} className="mt-3 rounded-lg border p-3 text-sm"><h4 className="font-semibold">Consignes de fabrication à vérifier</h4><p className="whitespace-pre-wrap break-words">{position.instructions}</p></section>}
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {Object.entries(labels).filter(([key]) => !row.accessory || key === 'quantity').map(([key, label]) => {
                 const numeric = ['quantity', 'width', 'height'].includes(key);
-                return <label className={labelStyle} key={key}>{label}<input className={inputStyle} type={numeric ? 'number' : 'text'} min={numeric ? '0.01' : undefined} step={key === 'quantity' ? 1 : 'any'} value={row.specs[key] ?? ''} onChange={event => update({ specs: { [key]: numeric ? event.target.value ? Number(event.target.value) : null : event.target.value } })} /></label>;
+                return <label className={labelStyle} key={key}>{label}<input className={inputStyle} readOnly={row.manufacturing} type={numeric ? 'number' : 'text'} min={numeric ? '0.01' : undefined} step={key === 'quantity' ? 1 : 'any'} value={row.specs[key] ?? ''} onChange={event => update({ specs: { [key]: numeric ? event.target.value ? Number(event.target.value) : null : event.target.value } })} /></label>;
             })}
             {row.accessory ? <label className={`${labelStyle} sm:col-span-2`}>Longueurs, coupes et ouvrages concernés<textarea className={inputStyle} value={row.review.accessory_preparation} onChange={e => update({ review: { accessory_preparation: e.target.value } })} /></label> : <>
                 <label className={labelStyle}>Ouverture et point de vue<input className={inputStyle} value={row.review.opening} onChange={e => update({ review: { opening: e.target.value } })} /></label>
                 <label className={labelStyle}>Plan technique vérifié<input className={inputStyle} value={row.review.technical_document} onChange={e => update({ review: { technical_document: e.target.value } })} /></label>
             </>}
-            <label className={`${labelStyle} sm:col-span-2`}>Justification d’un écart<textarea className={inputStyle} value={row.review.resolution} onChange={e => update({ review: { resolution: e.target.value } })} /></label>
+            <label className={`${labelStyle} sm:col-span-2`}>{row.technical_alerts?.length ? "Décision technique du Bureau" : "Justification d’un écart"}<textarea className={inputStyle} value={row.review.resolution} onChange={e => update({ review: { resolution: e.target.value } })} /></label>
         </div>
         {!row.accessory && <ManualCrop position={position} approved={row.review.atelier_crop} onChange={crop => update({ review: { atelier_crop: crop } })} />}
     </details>;
@@ -152,10 +159,23 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
         } finally { setBusy(false); }
     }
 
+    const paired = order.bureau_review?.source?.manufacturing_positions || {};
+    const operatorPreview = row => {
+        const sheet = paired[row.reference];
+        if (!sheet || row.source_index == null) return null;
+        return { ...row.specs, reference: row.reference, order_reference: order.reference, due_date: order.due_date,
+            order_priority: order.priority, operator_sheet: { specs: sheet.specs, manufacturing: sheet.manufacturing,
+                views: Object.fromEntries(Object.keys(sheet.views).map(part => [part, '/v2/workshop-imports/' +
+                    order.source_id + '/manufacturing/' + row.source_index + '/' + part])) } };
+    };
     return <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/70 p-3"><section role="dialog" aria-modal="true" aria-label={`Contrôle bureau ${order.reference}`} className="flex max-h-[95vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl bg-white text-slate-900">
         <header className="flex items-center justify-between border-b p-4"><div><h2 className="text-xl font-bold">Contrôle bureau · {order.reference}</h2><p className="text-sm">AT-{order.id} · {order.client_name} · Révision {revision}</p></div><button disabled={busy} className="rounded-lg border p-2" onClick={onClose}>Fermer</button></header>
         <div className="grid gap-5 overflow-y-auto p-4 lg:grid-cols-[2fr_3fr]">
-            <WorkshopPrivateDocument sourceId={order.source_id} />
+            <div className="space-y-3"><WorkshopPrivateDocument sourceId={order.source_id} />
+                {!!Object.keys(paired).length && <details><summary>Consulter le bon d’atelier</summary>
+                    <WorkshopPrivateDocument sourceId={order.source_id} workshopTicket />
+                </details>}
+            </div>
             <fieldset disabled={busy} className="min-w-0 space-y-4">
                 <WorkshopTechnicalDocumentsOffice order={order} />
                 {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-900">{error}</p>}
@@ -169,7 +189,7 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
                     <section aria-label="Positions à contrôler" className="space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Points à traiter</h3><button type="button" className="underline" onClick={() => setShowAll(value => !value)}>{showAll ? 'Afficher seulement les exceptions' : 'Afficher toutes les positions'}</button></div>
                         {!showAll && !exceptions.length && <p className="text-sm text-emerald-900">Aucun écart à compléter.</p>}
-                        {rows.filter(row => showAll || openPositions[row.id] || exceptions.includes(row)).map(row => <OfficePosition key={row.id} row={row} position={order.positions.find(p => p.id === row.id)} issues={issues(row)} update={patch => update(row.id, patch)} ManualCrop={ManualCrop} open={Boolean(openPositions[row.id])} onToggle={(id, open) => setOpenPositions(old => ({ ...old, [id]: open }))} />)}
+                        {rows.filter(row => showAll || openPositions[row.id] || exceptions.includes(row)).map(row => <OfficePosition key={row.id} row={row} position={order.positions.find(p => p.id === row.id)} issues={issues(row)} update={patch => update(row.id, patch)} ManualCrop={ManualCrop} operatorPreview={operatorPreview(row)} open={Boolean(openPositions[row.id])} onToggle={(id, open) => setOpenPositions(old => ({ ...old, [id]: open }))} />)}
                     </section>
                     {candidates.length > 0 && <section aria-label="Visuels proposés pour l’atelier">
                         <h3 className="mb-2 font-semibold">Visuels proposés pour l’atelier</h3>

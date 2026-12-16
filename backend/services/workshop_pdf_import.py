@@ -354,6 +354,14 @@ def render_technical_crop(source_path, crop):
 
 
 def bureau_source_facts(resolved):
+    if sheets := resolved.get("manufacturing_sheets"):
+        preview = resolved["preview"]
+        return {"reference": preview["reference"], "warnings": preview["warnings"], "positions": {
+            position["reference"]: {**position, "index": index,
+                "crop": {"page": sheet["page"] - 1, "rect": [sheet["views"]["front"][key] for key in ("x0", "y0", "x1", "y1")], "format": "plan-alu-affaire"},
+                "opening": sheet["specs"]["opening"], "manufacturing": sheet["manufacturing"]}
+            for index, (position, sheet) in enumerate(zip(preview["positions"], sheets))
+        }}
     """Reassess an existing immutable source without changing its manifest or assets."""
     if resolved.get("source_id"):
         parsed = _cached_technical_facts(resolved["source_path"], resolved["source_id"])
@@ -741,6 +749,37 @@ def _signature(value):
     return hmac.new(SECRET_KEY.encode(), b"mmg-workshop-import-v1\0" + _canonical(value), hashlib.sha256).hexdigest()
 
 
+def _pair_id(plan_hash, ticket_hash):
+    return hashlib.sha256(f"workshop-manufacturing-v1:{plan_hash}:{ticket_hash}".encode()).hexdigest()
+
+
+def manufacturing_sheet_view(sheet, views):
+    return {"specs": sheet["specs"], "manufacturing": sheet["manufacturing"], "views": views}
+
+
+def manufacturing_preview_view(resolved):
+    preview = resolved["preview"]
+    source_id = resolved["source_id"]
+    return {**preview, "manufacturing": True, "operator_previews": [
+        manufacturing_sheet_view(sheet, {
+            part: f"/v2/workshop-imports/{source_id}/manufacturing/{index}/{part}" for part in sheet["views"]
+        }) for index, sheet in enumerate(resolved["manufacturing_sheets"])
+    ]}
+
+
+def create_manufacturing_preview(plan: bytes, ticket: bytes, owner: str) -> dict:
+    from .workshop_manufacturing_import import parse_manufacturing_pair
+    parsed = parse_manufacturing_pair(plan, ticket)
+    root = _storage_root()
+    descriptor = os.open(root, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        _publish_preview(plan, owner, parsed, root, ticket=ticket)
+    finally:
+        os.close(descriptor)
+    return manufacturing_preview_view(resolve_preview(parsed["source_id"]))
+
+
 def create_preview(content: bytes, owner: str) -> dict:
     """Persist a new immutable source/manifest; return only the public preview."""
     parsed = parse_workshop_pdf(content)
@@ -769,8 +808,12 @@ def _current_preview_content(saved, parsed):
     return refreshed
 
 
-def _publish_preview(content, owner, parsed, root):
+def _publish_preview(content, owner, parsed, root, *, ticket=None):
     source_id = hashlib.sha256(content).hexdigest()
+    sheets = parsed.pop("_manufacturing_sheets", None)
+    if ticket is not None:
+        source_id = _pair_id(source_id, hashlib.sha256(ticket).hexdigest())
+        parsed["source_id"] = source_id
     destination = root / source_id
     refresh_empty = False
     if destination.exists() or destination.is_symlink():
@@ -795,6 +838,8 @@ def _publish_preview(content, owner, parsed, root):
             assets[name] = hashlib.sha256(data).hexdigest()
 
         write_asset("source.pdf", content)
+        if ticket is not None:
+            write_asset("workshop-ticket.pdf", ticket)
         with fitz.open(stream=content, filetype="pdf") as doc:
             for index, crop in enumerate(parsed.pop("_crops")):
                 # Prefer the isolated drawing for the import preview as well
@@ -811,6 +856,8 @@ def _publish_preview(content, owner, parsed, root):
                 parsed["positions"][index]["visual_url"] = f"/v2/workshop-imports/{source_id}/visual/{index}"
         parsed["source_id"] = source_id
         manifest = {"version": 1, "source_id": source_id, "owner": owner, "preview": parsed, "assets": assets}
+        if sheets is not None:
+            manifest["manufacturing_sheets"] = sheets
         envelope = {"manifest": manifest, "signature": _signature(manifest)}
         with (folder / "manifest.json").open("xb") as stream:
             os.chmod(folder / "manifest.json", 0o600)
@@ -866,11 +913,18 @@ def resolve_preview(source_id: str) -> dict:
             raise ValueError("signature")
         if manifest["source_id"] != source_id or manifest["version"] != 1:
             raise ValueError("identity")
-        if manifest["assets"].get("source.pdf") != source_id:
+        assets = manifest["assets"]
+        plan_hash = assets.get("source.pdf")
+        ticket_hash = assets.get("workshop-ticket.pdf")
+        sheets = manifest.get("manufacturing_sheets")
+        identity = _pair_id(plan_hash, ticket_hash) if ticket_hash else plan_hash
+        if identity != source_id or bool(ticket_hash) != bool(sheets):
             raise ValueError("source hash")
+        if sheets and len(sheets) != len(manifest["preview"]["positions"]):
+            raise ValueError("paired positions")
         paths = {}
-        for name, digest in manifest["assets"].items():
-            if name != "source.pdf" and not re.fullmatch(r"position-\d+\.png", name):
+        for name, digest in assets.items():
+            if name not in ("source.pdf", "workshop-ticket.pdf") and not re.fullmatch(r"position-\d+\.png", name):
                 raise ValueError("asset")
             path = folder / name
             if path.is_symlink() or path.resolve().parent != folder:
@@ -879,7 +933,8 @@ def resolve_preview(source_id: str) -> dict:
                 raise ValueError("digest")
             paths[name] = str(path)
         return {"source_id": source_id, "owner": manifest["owner"], "preview": _normalize_saved_preview(manifest["preview"]),
-                "source_path": paths["source.pdf"],
+                "source_path": paths["source.pdf"], "workshop_ticket_path": paths.get("workshop-ticket.pdf"),
+                "manufacturing_sheets": sheets,
                 "visual_paths": {int(name[9:-4]): path for name, path in paths.items() if name.endswith(".png")}}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise HTTPException(409, "Source d'import altérée ou incomplète ; réimporter le PDF.") from exc

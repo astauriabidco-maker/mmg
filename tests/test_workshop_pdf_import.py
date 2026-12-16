@@ -391,7 +391,7 @@ def test_private_routes_require_authentication_and_full_pdf_requires_bureau(priv
 def test_operator_crop_requires_assignment_and_station(private_storage, monkeypatch, assigned_to, team, user_team, station, permitted, helper):
     preview = service.create_preview(pdf_bytes(PVC), "bureau-test")
     task = SimpleNamespace(assigned_to=assigned_to, team=team, station=station, workshop_members=[SimpleNamespace(user_id=1)] if helper else [])
-    user = SimpleNamespace(id=1, username="operator", team=user_team, stations=[SimpleNamespace(code="PVC_DEBIT")])
+    user = SimpleNamespace(id=1, username="operator", role="OPERATOR", team=user_team, stations=[SimpleNamespace(code="PVC_DEBIT")])
     position = SimpleNamespace(
         id=1, position_reference="1", visual_url=preview["positions"][0]["visual_url"],
         workshop_batch=SimpleNamespace(status="TO_ASSIGN", source_id=preview["source_id"], bureau_review={"review": {

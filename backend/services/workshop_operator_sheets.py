@@ -181,6 +181,24 @@ def checked_region(page, batch, region, allowed=None):
     return rect
 
 
+def render_source_regions(source_path, draft, part):
+    """Render a server-extracted manufacturing crop for the authenticated Bureau preview."""
+    with fitz.open(source_path) as doc:
+        page = doc[draft["page"] - 1]
+        rect = fitz.Rect(
+            *(draft["views"][part][key] for key in ("x0", "y0", "x1", "y1")))
+        if not page.rect.contains(rect) or rect.is_empty:
+            workshop.fail("Visuel technique indisponible.", 404)
+        return _render_region(page, rect, technical_pair=True)
+
+
+def _render_region(page, rect, *, technical_pair=False):
+    scale = min(6, 2700 / max(rect.width, rect.height)) if technical_pair else min(3.2, 2200 / max(rect.width, rect.height))
+    inside = fitz.Rect(ceil(rect.x0 * scale) / scale, ceil(rect.y0 * scale) / scale,
+                       floor(rect.x1 * scale) / scale, floor(rect.y1 * scale) / scale)
+    return page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=inside, alpha=False, annots=False).tobytes("png")
+
+
 def render_crop(position, draft, part):
     region = draft["views"].get(part)
     if region is None:
@@ -189,10 +207,7 @@ def render_crop(position, draft, part):
     with fitz.open(source_path) as doc:
         page = checked_page(doc, position, draft)
         rect = checked_region(page, position.workshop_batch, region, allowed)
-        scale = min(3.2, 2200 / max(rect.width, rect.height))
-        inside = fitz.Rect(ceil(rect.x0 * scale) / scale, ceil(rect.y0 * scale) / scale,
-                           floor(rect.x1 * scale) / scale, floor(rect.y1 * scale) / scale)
-        return page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=inside, alpha=False, annots=False).tobytes("png")
+        return _render_region(page, rect, technical_pair=draft.get("layout") == "alu-manufacturing")
 
 
 def preview(db, batch_id, position_id, draft, part, current_user):
