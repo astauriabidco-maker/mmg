@@ -226,6 +226,26 @@ def test_content_addressed_private_preview_is_signed_and_reusable(private_storag
         assert (private_storage / source_id / name).stat().st_mode & 0o077 == 0
 
 
+def test_horizontal_manufacturing_crop_keeps_the_complete_technical_block():
+    from backend.services.workshop_manufacturing_import import horizontal_with_annotations
+
+    with fitz.open() as document:
+        page = document.new_page(width=595, height=842)
+        page.insert_text((20, 578), "2x   Fermeture de recette\n4x   Paumelle de recette",
+                         fontsize=6, lineheight=1)
+        page.insert_text((20, 590), "28mm  0,85 m²   401 x 2112mm", fontsize=6)
+        page.insert_text((300, 750), "Nom d'affaire: DONNÉE PRIVÉE", fontsize=10)
+        before = fitz.Rect(15, 400, 430, 578)
+        actual = horizontal_with_annotations(page, before)
+        kept = page.get_text(clip=actual)
+        assert "Fermeture de recette" in kept
+        assert "Paumelle de recette" in kept
+        assert "401 x 2112mm" in kept
+        assert "DONNÉE PRIVÉE" not in kept
+        assert list(actual)[:3] == list(before)[:3]
+        assert horizontal_with_annotations(page, actual) == actual
+
+
 def test_legacy_signed_preview_corrects_suggestions_without_rewriting_source(private_storage, monkeypatch):
     content = pdf_bytes("Position 4 Quantite 1 mm mm\nVue interieure Systeme PVC\nArticle Corniere 100x100mm")
     parse = service.parse_workshop_pdf

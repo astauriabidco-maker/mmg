@@ -29,6 +29,30 @@ def _tag(words, name):
     return next((fitz.Rect(word[:4]) for word in words if word[4] == name), None)
 
 
+def horizontal_with_annotations(page, rect):
+    """Complete an adjacent Logikal hardware block intercepted by the B–B crop."""
+    footer = page.search_for("Nom d'affaire:")
+    if len(footer) != 1:
+        return rect
+    technical_bottom = footer[0].y0 - 6
+    blocks = [block for block in page.get_text("blocks")
+              if block[6] == 0 and rect.x0 <= block[0] < block[2] <= rect.x1
+              and block[3] < technical_bottom]
+    notes = [block for block in blocks
+             if block[0] <= rect.x0 + 10 and block[1] < rect.y1 < block[3]
+             and re.match(r"\s*\d+\s*x\s+(?=[^\W\d_])", block[4], re.I)]
+    if len(notes) != 1:
+        return rect
+    bottom = notes[0][3]
+    for block in blocks:
+        if (abs(block[1] - bottom) <= 1
+                and re.fullmatch(r"\s*\d+(?:[,.]\d+)?\s*mm\s+[\d,. ]+\s*m²\s+\d+\s*[x×]\s*\d+\s*mm\s*",
+                                 block[4], re.I)):
+            bottom = max(bottom, block[3])
+    next_top = min((block[1] for block in blocks if block[1] >= bottom), default=technical_bottom)
+    return fitz.Rect(rect.x0, rect.y0, rect.x1, min(bottom + 2, next_top, technical_bottom))
+
+
 def _plan_views(page, width, height):
     words = page.get_text("words")
     vertical = _tag(words, "A-A")
@@ -54,7 +78,7 @@ def _plan_views(page, width, height):
                   min(footer[0].y0 - 6, max(rect.y1 for rect in section_words) + 9))
     b = fitz.Rect(max(page.rect.x0 + 5, horizontal.x0 - 5), horizontal.y0 - 1,
                   vertical.x0 + 1, max(rect.y1 for rect in cut_widths) + 3)
-    views = {"front": front, "vertical": a, "horizontal": b}
+    views = {"front": front, "vertical": a, "horizontal": horizontal_with_annotations(page, b)}
     if any(not page.rect.contains(rect) or min(rect.width, rect.height) < 30 for rect in views.values()):
         raise ValueError("Les recadrages du plan doivent être vérifiés au Bureau.")
     return {name: dict(zip(("x0", "y0", "x1", "y1"), rect)) for name, rect in views.items()}
