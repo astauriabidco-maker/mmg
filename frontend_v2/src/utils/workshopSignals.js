@@ -25,6 +25,7 @@ export const isClosed = status => finishedStatuses.has(status);
 export const isBlocked = status => blockedStatuses.has(status);
 export const isRunning = status => status === 'IN_PROGRESS' || status === 'RUNNING';
 export const isPriority = value => Number(value) >= 50;
+export const workshopPriorityLabel = value => ({ 0: 'Basse', 25: 'Normale', 50: 'Haute', 100: 'Urgente' }[value] ?? (value == null ? 'Non renseignée' : String(value)));
 
 function dayNumber(key) {
     const time = Date.parse(`${key}T00:00:00Z`);

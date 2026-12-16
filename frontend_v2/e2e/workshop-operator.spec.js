@@ -1007,3 +1007,23 @@ test('tablette paysage : croquis et coupes approuvées partagent la fiche techni
     await expect(sheet.getByRole('img', { name: 'Croquis coté de la position ALU-RECETTE' })).toBeVisible();
     expect(state.commands).toEqual([]);
 });
+
+test('la date et la priorité atelier sont visibles en ouvrant une fiche sans consigne', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await session(page);
+    const state = await mockWorkshop(page, [
+        makeTask({ order_notes: null, order_priority: 25, priority: 25, due_date: '2026-12-18' }),
+        makeTask({ id: 102, position_id: 21, position_reference: 'POS-TEST-B',
+            order_notes: null, order_priority: 0, priority: 0, due_date: null }),
+    ]);
+    await page.goto('/workshop/tasks');
+    await choose(page, 'POS-TEST-A');
+    const schedule = selected(page).locator('dl[aria-label="Planning de la commande"]');
+    const details = page.getByRole('dialog', { name: 'Consignes et suivi' });
+    await expect(schedule).toHaveText(/Fin atelier\s*18\/12\/2026\s*Priorité commande\s*Normale/);
+    await expect(details).toBeHidden();
+    await expect(schedule).toBeInViewport();
+    await choose(page, 'POS-TEST-B');
+    await expect(schedule).toHaveText(/Fin atelier\s*Non renseignée\s*Priorité commande\s*Basse/);
+    expect(state.commands).toEqual([]);
+});

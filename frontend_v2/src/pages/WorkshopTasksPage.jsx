@@ -11,7 +11,7 @@ import WorkshopPositionCard from '../components/WorkshopPositionCard';
 import { WorkshopTechnicalDocumentsOperator } from '../components/WorkshopTechnicalDocuments';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
-import { isBlocked, isClosed, isRunning, operationCanStart, operationSignals, sortByAttention, workshopDay, urgencyClass } from '../utils/workshopSignals';
+import { isBlocked, isClosed, isRunning, operationCanStart, operationSignals, sortByAttention, workshopDay, urgencyClass, workshopPriorityLabel } from '../utils/workshopSignals';
 import { workshopCodeLabel } from '../utils/workshopCoordination';
 import { productionSummary } from '../utils/workshopOverview';
 import { canStartInLot, lotPositions, pieceCount, productionReceipt, relayOwner, relayStatus, stationLabel } from '../utils/workshopRelay';
@@ -556,7 +556,17 @@ waitingForResume ? <p role="status">Chargement de vos tâches…</p> :
 <section ref={workspaceRef} tabIndex={-1} aria-label="Opération sélectionnée" className="operator-reference-workspace">
 {!selected ? <div className="operator-empty"><h2>Votre poste est prêt</h2><p>Sélectionnez une fiche pour consulter le plan et commencer.</p><Button onClick={()=>taskDrawer.current?.showModal()}>Choisir une tâche</Button>{timerReviewButton}</div> : <>
 <section aria-label="Fiche technique de la position" className="operator-technical-panel">
-<header className="operator-technical-head"><div><p><strong>{stationLabel(selected)}</strong> · Commande {selected.order_reference}</p><h2><small>Position</small> {selected.position_reference}</h2></div><div className="operator-status"><WorkshopSignalBadges signals={signalsFor(selected)}/></div></header>
+<header className="operator-technical-head">
+    <div>
+        <p><strong>{stationLabel(selected)}</strong> · Commande {selected.order_reference}</p>
+        <h2><small>Position</small> {selected.position_reference}</h2>
+        <dl className="operator-order-schedule" aria-label="Planning de la commande">
+            <div><dt>Fin atelier</dt><dd>{formatDate(selected.due_date)}</dd></div>
+            <div><dt>Priorité commande</dt><dd>{workshopPriorityLabel(selected.order_priority)}</dd></div>
+        </dl>
+    </div>
+    <div className="operator-status"><WorkshopSignalBadges signals={signalsFor(selected)} /></div>
+</header>
 {compactInstructions && showInstructionsBeforeAction && bureauInstructions}
 <div className="operator-plan"><WorkshopPositionCard key={selected.id} position={{...selected,reference:selected.position_reference,id:selected.position_id}} showOperations={false} prominent visualOnly /></div>
 <p className="operator-position-summary" aria-label="Repères de la position">
@@ -614,10 +624,10 @@ waitingForResume ? <p role="status">Chargement de vos tâches…</p> :
 
 <dialog ref={detailsDrawer} className="operator-details-dialog" aria-label="Consignes et suivi"><div className="operator-dialog-heading"><h2>Consignes et suivi</h2><Button onClick={()=>detailsDrawer.current?.close()}>Fermer les détails</Button></div>                        <dl className="operator-detail-specs">{Object.entries({accessory_preparation:'Préparation accessoire',instructions:'Consignes de fabrication'}).map(([field,label])=>selected.bureau_spec?.[field]&&<div key={field}><dt>{label}</dt><dd>{selected.bureau_spec[field]}</dd></div>)}{selected.order_notes&&<div><dt>Consignes de la commande</dt><dd>{selected.order_notes}</dd></div>}{selected.last_scrap&&<div><dt>Dernier rebut</dt><dd>{selected.last_scrap.reason} · {selected.last_scrap.by}</dd></div>}</dl><div className="operator-support-grid">
                         <section aria-label="Consignes du bureau" className="operator-guidance">
-                            <h3 className="text-lg font-bold">Consignes du bureau</h3><section className="operator-followup"><h4>Affectation et priorité du poste</h4><p>{myShare ? 'Votre part : ' + pieceCount(myShare.quantity) : 'Affecté à : ' + (selected.assigned_to || 'équipe') + ' · Équipe : ' + (selected.team || 'Sans équipe')} · Priorité opération : {selected.priority ?? '—'}</p></section>
+                            <h3 className="text-lg font-bold">Consignes du bureau</h3><section className="operator-followup"><h4>Affectation et priorité du poste</h4><p>{myShare ? 'Votre part : ' + pieceCount(myShare.quantity) : 'Affecté à : ' + (selected.assigned_to || 'équipe') + ' · Équipe : ' + (selected.team || 'Sans équipe')} · Priorité opération : {workshopPriorityLabel(selected.priority)}</p></section>
                             
                             <section className="operator-followup"><h4>Priorité, date et révision</h4>                            <dl className="flex flex-wrap gap-5">
-                                <div><dt>Priorité commande</dt><dd className="text-xl font-bold">{selected.order_priority ?? 'Non renseignée'}</dd></div>
+                                <div><dt>Priorité commande</dt><dd className="text-xl font-bold">{workshopPriorityLabel(selected.order_priority)}</dd></div>
                                 <div><dt>Date attendue</dt><dd className="text-xl font-bold">{formatDate(selected.due_date)}</dd></div>
                             </dl>
                             <p className="text-sm text-slate-600">Révision {selected.revision ?? '—'} · Dernière modification : {formatDate(selected.updated_at, true)}{selected.updated_by ? ` · Par ${selected.updated_by}` : ''}</p></section>

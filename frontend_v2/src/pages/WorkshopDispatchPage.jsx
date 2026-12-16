@@ -22,7 +22,7 @@ import { userHasAnyRole, userHasPermission, userHasRole } from '../utils/roleNav
 import WorkshopAvailablePieces from '../components/WorkshopAvailablePieces';
 import WorkshopPositionCard, { workshopStatusLabel } from '../components/WorkshopPositionCard';
 import WorkshopSignalBadges from '../components/WorkshopSignalBadges';
-import { isClosed, orderSignals, sortByAttention, workshopDay } from '../utils/workshopSignals';
+import { isClosed, orderSignals, sortByAttention, workshopDay, workshopPriorityLabel } from '../utils/workshopSignals';
 import WorkshopImportDialog from '../components/WorkshopImportDialog';
 import WorkshopTimerAlerts from '../components/WorkshopTimerAlerts';
 import WorkshopOverview from '../components/WorkshopOverview';
@@ -44,7 +44,6 @@ function bureauDebitSignals(order, positions) {
         : [];
 }
 
-const priorityLabel = value => ({ 0: 'Basse', 25: 'Normale', 50: 'Haute', 100: 'Urgente' }[value] ?? (value == null ? 'Non renseignée' : String(value)));
 function ErrorMessage({ error, showConflictDetail = false }) {
     if (!error) return null;
     const status = error.response?.status;
@@ -113,7 +112,7 @@ function SingleAssignmentForm({ operation, resources, disabled, onSaved, current
     };
     const advancedFields = <>
             <FormField controlId={`dispatch-assignment-team-${operation.id}`} label="Équipe"><Input value={draft.team} maxLength={120} onChange={e => change('team', e.target.value)} placeholder="Équipe (facultatif)" /></FormField>
-            <FormField controlId={`dispatch-assignment-priority-${operation.id}`} label="Priorité opération"><select aria-label="Priorité opération" className={inputClass} value={draft.priority} onChange={e => change('priority', Number(e.target.value))}>{!priorities.includes(draft.priority) && <option value={draft.priority}>{priorityLabel(draft.priority)}</option>}{priorities.map(value => <option key={value} value={value}>{priorityLabel(value)}</option>)}</select></FormField>
+            <FormField controlId={`dispatch-assignment-priority-${operation.id}`} label="Priorité opération"><select aria-label="Priorité opération" className={inputClass} value={draft.priority} onChange={e => change('priority', Number(e.target.value))}>{!priorities.includes(draft.priority) && <option value={draft.priority}>{workshopPriorityLabel(draft.priority)}</option>}{priorities.map(value => <option key={value} value={value}>{workshopPriorityLabel(value)}</option>)}</select></FormField>
             <FormField controlId={`dispatch-assignment-estimate-${operation.id}`} label="Estimation totale (min)"><Input type="number"  min="0" step="1" value={draft.estimated_minutes} onChange={e => change('estimated_minutes', e.target.value)} /></FormField>
             <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={draft.autonomous_allowed} onChange={e => change('autonomous_allowed', e.target.checked)} />Autoriser un cycle machine autonome</label>
             <div className="sm:col-span-2 xl:col-span-4"><p className="text-sm font-semibold">Participants au travail en équipe</p><p className="text-xs text-slate-500 mb-2">L’opérateur choisi ci-dessus est responsable des quantités. Chaque participant démarre son propre chronomètre en rejoignant la tâche.</p><div className="flex flex-wrap gap-3">{operators.filter(operator => operator.username !== draft.assigned_to).map(operator => <label key={operator.username} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.participant_usernames.includes(operator.username)} onChange={e => change('participant_usernames', e.target.checked ? [...draft.participant_usernames, operator.username] : draft.participant_usernames.filter(name => name !== operator.username))} />{operator.full_name || operator.username}</label>)}</div>{draft.participant_usernames.filter(name => !operators.some(operator => operator.username === name) || name === draft.assigned_to).map(name => <Button variant="secondary" type="button" key={name}  onClick={() => change('participant_usernames', draft.participant_usernames.filter(item => item !== name))}>Retirer {name} (habilitation à vérifier)</Button>)}</div>
@@ -310,7 +309,7 @@ function OrderDialog({ order, canEdit, onClose, onSaved }) {
         {order.client_name && <p className="mb-3 text-sm">Client : {order.client_name}</p>}
         <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (canEdit && order.revision != null && !mutation.isPending) mutation.mutate(); }}>
             <fieldset disabled={!canEdit || mutation.isPending} className="space-y-4">
-                <FormField controlId={`dispatch-order-priority-${order.id}`} label="Priorité dossier"><select aria-label="Priorité dossier" className={inputClass} value={draft.priority} onChange={e => setDraft(v => ({ ...v, priority: Number(e.target.value) }))}>{!priorities.includes(draft.priority) && <option value={draft.priority}>{priorityLabel(draft.priority)}</option>}{priorities.map(value => <option key={value} value={value}>{priorityLabel(value)}</option>)}</select></FormField>
+                <FormField controlId={`dispatch-order-priority-${order.id}`} label="Priorité dossier"><select aria-label="Priorité dossier" className={inputClass} value={draft.priority} onChange={e => setDraft(v => ({ ...v, priority: Number(e.target.value) }))}>{!priorities.includes(draft.priority) && <option value={draft.priority}>{workshopPriorityLabel(draft.priority)}</option>}{priorities.map(value => <option key={value} value={value}>{workshopPriorityLabel(value)}</option>)}</select></FormField>
                 <FormField controlId={`dispatch-order-due-date-${order.id}`} label="Date attendue"><Input type="date"  value={draft.due_date} onChange={e => setDraft(v => ({ ...v, due_date: e.target.value }))} /></FormField>
                 <FormField controlId={`dispatch-order-notes-${order.id}`} label="Notes bureau"><textarea aria-label="Notes bureau" className={inputClass} rows={6} value={draft.notes} onChange={e => setDraft(v => ({ ...v, notes: e.target.value }))} /></FormField>
             </fieldset>
