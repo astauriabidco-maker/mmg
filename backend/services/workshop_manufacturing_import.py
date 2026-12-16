@@ -30,7 +30,19 @@ def _tag(words, name):
 
 
 def horizontal_with_annotations(page, rect):
-    """Complete an adjacent Logikal hardware block intercepted by the B–B crop."""
+    """Isolate B–B and complete the attached Logikal hardware notes."""
+    vertical = page.search_for("A-A")
+    if len(vertical) == 1 and abs(rect.x1 - vertical[0].x0 - 1) < 0.1:
+        labels = page.get_text("dict", flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES)
+        neighboring_cotes = [
+            line["bbox"][0] for block in labels["blocks"] for line in block.get("lines", [])
+            if abs(line["dir"][1]) > 0.9
+            and vertical[0].x0 - 2 <= line["bbox"][0] < rect.x1 < line["bbox"][2]
+            and rect.y0 <= line["bbox"][1] and line["bbox"][3] <= rect.y1
+            and re.fullmatch(r"\d+(?:[,.]\d+)?", "".join(span["text"] for span in line["spans"]).strip())
+        ]
+        if neighboring_cotes:
+            rect = fitz.Rect(rect.x0, rect.y0, min(neighboring_cotes), rect.y1)
     footer = page.search_for("Nom d'affaire:")
     if len(footer) != 1:
         return rect
@@ -84,11 +96,49 @@ def _plan_views(page, width, height):
     return {name: dict(zip(("x0", "y0", "x1", "y1"), rect)) for name, rect in views.items()}
 
 
+def _cut_columns(match):
+    per, total, reference, label, length, first, second = match.groups()
+    return {"reference": reference, "designation": SPACES.sub(" ", label), "length": SPACES.sub("", length),
+            "angles": [int(first), int(second)], "quantity": int(per), "total": int(total)}
+
+
+def _wrapped_groove(label, match, following):
+    if (label.endswith(" à double") and following.strip().casefold() == "gorge à tôle"
+            and abs(len(following) - len(following.lstrip()) - match.start(4)) <= 1):
+        return " " + following.strip()
+    return ""
+
+
+def restore_wrapped_cut_labels(sheets, ticket_path):
+    """Refresh old signed views from the original ticket, without rewriting the manifest."""
+    pending = defaultdict(list)
+    for sheet in sheets:
+        for cut in sheet["manufacturing"]["cuts"]:
+            if cut["designation"].endswith(" à double"):
+                pending[cut["page"]].append(cut)
+    if not pending:
+        return
+    with fitz.open(ticket_path) as ticket:
+        for number, candidates in pending.items():
+            lines = ticket[number - 1].get_text(sort=True).splitlines()
+            for line, following in zip(lines, lines[1:]):
+                match = CUT.match(line)
+                if match is None:
+                    continue
+                columns = _cut_columns(match)
+                suffix = _wrapped_groove(columns["designation"], match, following)
+                if suffix:
+                    for cut in candidates:
+                        if all(cut[key] == value for key, value in columns.items()):
+                            cut["designation"] += suffix
+
+
 def _ticket_lines(pages, expected):
     cuts, glazing = [], []
     section = ""
     for number, text in pages:
-        for line in text.splitlines():
+        lines = text.splitlines()
+        for line, following in zip(lines, lines[1:] + [""]):
             stripped = line.strip()
             if stripped.casefold() in CUT_LABELS:
                 section = CUT_LABELS[stripped.casefold()]
@@ -96,12 +146,11 @@ def _ticket_lines(pages, expected):
             if section in ("profiles", "beads"):
                 match = CUT.match(line)
                 if match:
-                    per, total, reference, label, length, first, second = match.groups()
-                    if integer(per) * expected != integer(total):
+                    cut = _cut_columns(match)
+                    if cut["quantity"] * expected != cut["total"]:
                         raise ValueError("La quantité totale d’une ligne de débit ne correspond pas au nombre d’ouvrages.")
-                    cuts.append({"family": section, "reference": reference, "designation": SPACES.sub(" ", label),
-                                 "length": SPACES.sub("", length), "angles": [int(first), int(second)],
-                                 "quantity": int(per), "total": int(total), "page": number})
+                    cut["designation"] += _wrapped_groove(cut["designation"], match, following)
+                    cuts.append({**cut, "family": section, "page": number})
                 elif cuts and re.fullmatch(r"[ \t]*(?:française|pré-assemblé|mm|dormant|ouvrant|fenêtre|porte(?:-fenêtre)?)[ \t]*", line, re.I):
                     cuts[-1]["designation"] += " " + stripped
                 elif re.match(r"^\s*\d+\s*\(\d+\)\s+Pce ", line, re.I):

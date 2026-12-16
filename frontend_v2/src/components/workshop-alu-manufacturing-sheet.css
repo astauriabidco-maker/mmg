@@ -112,6 +112,7 @@
     .alu-manufacturing-sheet .debit-table{font-size:24px}
     .alu-manufacturing-sheet .debit-table thead th{font-size:21px;padding-block:14px}
     .alu-manufacturing-sheet .debit-table tbody tr:not(.group-row)>*{padding:16px 10px}
+    .alu-manufacturing-sheet .shell:has(.sources nav) .debit-table tbody tr:not(.group-row)>*{padding-block:14px}
     .alu-manufacturing-sheet .debit-table tbody td:nth-child(2){font-size:23px}
 }
 @media(max-width:1649px){

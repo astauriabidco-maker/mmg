@@ -932,6 +932,9 @@ def resolve_preview(source_id: str) -> dict:
             if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError("digest")
             paths[name] = str(path)
+        if sheets:
+            from .workshop_manufacturing_import import restore_wrapped_cut_labels
+            restore_wrapped_cut_labels(sheets, paths["workshop-ticket.pdf"])
         return {"source_id": source_id, "owner": manifest["owner"], "preview": _normalize_saved_preview(manifest["preview"]),
                 "source_path": paths["source.pdf"], "workshop_ticket_path": paths.get("workshop-ticket.pdf"),
                 "manufacturing_sheets": sheets,
