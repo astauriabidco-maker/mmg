@@ -3,7 +3,7 @@ from datetime import date
 import math
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
@@ -102,7 +102,7 @@ def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
     positions, seen, references = [], set(), set()
     manufacturing = resolved.get("manufacturing_sheets")
     if manufacturing and len(item.positions) != len(originals):
-        raise HTTPException(422, "Le plan et le bon doivent conserver toutes leurs positions.")
+        raise HTTPException(422, "Les deux PDF techniques doivent conserver toutes leurs positions.")
     manufacturing_positions = {}
     for offset, position in enumerate(item.positions):
         index = position.source_position_index if position.source_position_index is not None else offset
@@ -116,7 +116,7 @@ def confirmed_payload(item: ConfirmImport, resolved: dict) -> dict:
         if manufacturing:
             for field in ("reference", "position_type", "quantity", "width", "height", "material", "system_type", "color"):
                 if getattr(position, field) != original[field]:
-                    raise HTTPException(422, "Le plan et le bon fixent les caractéristiques de la position. Réimportez les PDF corrigés.")
+                    raise HTTPException(422, "Les PDF techniques fixent les caractéristiques de la position. Réimportez les PDF corrigés.")
             manufacturing_positions[position.reference] = manufacturing[index]
         data = position.model_dump(exclude={"source_position_index", "warnings"})
         if not data.get("instructions"):
@@ -172,11 +172,12 @@ async def manufacturing_upload(file):
 
 @router.post("/manufacturing-preview")
 async def preview_manufacturing_import(plan: UploadFile = File(...), workshop_ticket: UploadFile = File(...),
+                                       source_format: Literal["alu", "pvc-proges"] = Form("alu"),
                                        current_user=Depends(_editor)):
     try:
         plan_content = await manufacturing_upload(plan)
         ticket_content = await manufacturing_upload(workshop_ticket)
-        return await run_in_threadpool(create_manufacturing_preview, plan_content, ticket_content, current_user["sub"])
+        return await run_in_threadpool(create_manufacturing_preview, plan_content, ticket_content, current_user["sub"], source_format)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
@@ -199,6 +200,8 @@ def manufacturing_visual(source_id: str, position_index: int, part: SheetPart, c
     if not 0 <= position_index < len(sheets):
         raise HTTPException(404, "Extrait du plan introuvable.")
     sheet = sheets[position_index]
+    if part not in sheet["views"]:
+        raise HTTPException(404, "Extrait du plan introuvable.")
     return Response(render_source_regions(resolved["source_path"], sheet, part), media_type="image/png", headers=VISUAL_HEADERS)
 
 

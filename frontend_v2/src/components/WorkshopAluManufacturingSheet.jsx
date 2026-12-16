@@ -10,7 +10,7 @@ const sectionLabels = { front: 'Croquis coté', vertical: 'A–A · Coupe vertic
 const dateLabel = value => value ? value.slice(0, 10).split('-').reverse().join('/') : 'Non renseignée';
 const ROWS_PER_COLUMN = 11;
 
-function Drawing({ area, source, loadVisual, planPage, dimension }) {
+export function Drawing({ area, source, loadVisual, planPage, dimension, viewLabel, sourceLabel = "Plan d’affaire" }) {
     const [image, setImage] = useState(null);
     const [failed, setFailed] = useState(false);
     const [retry, setRetry] = useState(0);
@@ -32,7 +32,7 @@ function Drawing({ area, source, loadVisual, planPage, dimension }) {
         };
     }, [source, loadVisual, retry]);
     return <figure className={'panel figure-panel' + (area === 'front' ? '' : ' cut-panel') + (area === 'vertical' ? ' cut-a' : '')}>
-        <header className="panel-heading"><h3>{sectionLabels[area]}</h3><p>{area === 'front' ? 'Vue extérieure' : 'Cotes en mm'}</p></header>
+        <header className="panel-heading"><h3>{sectionLabels[area]}</h3><p>{viewLabel || (area === 'front' ? 'Vue extérieure' : 'Cotes en mm')}</p></header>
         <div className="sheet">
             {image?.source === source && !failed ? <img src={image.blob} alt={sectionLabels[area]} onError={() => setFailed(true)} /> :
                 <div className="drawing-feedback" role={failed ? 'alert' : 'status'}>
@@ -41,7 +41,7 @@ function Drawing({ area, source, loadVisual, planPage, dimension }) {
                 </div>}
         </div>
         <figcaption className="cut-caption">
-            <span>Plan d’affaire · page {planPage}</span>{dimension && <span>{dimension}</span>}
+            <span>{sourceLabel} · page {planPage}</span>{dimension && <span>{dimension}</span>}
         </figcaption>
     </figure>;
 }

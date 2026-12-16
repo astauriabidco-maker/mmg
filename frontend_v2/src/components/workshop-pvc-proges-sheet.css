@@ -1,0 +1,36 @@
+.pvc-proges-sheet .topbar .button,
+.pvc-proges-sheet .view-title-buttons .button { min-height: 55px; font-size: 19px; padding: 10px 18px; }
+.pvc-proges-sheet .details { gap: 18px; }
+.pvc-proges-sheet .proges-records { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 18px; min-height: 0; }
+.pvc-proges-sheet .proges-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px 25px; }
+.pvc-proges-sheet .proges-summary h3 { font-size: 25px; }
+.pvc-proges-sheet .proges-summary p { color: var(--muted); font-size: 18px; }
+.pvc-proges-sheet .proges-summary-note { margin-left: auto; }
+.pvc-proges-sheet .proges-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; min-height: 0; }
+.pvc-proges-sheet .proges-columns .table-panel { padding: 20px 24px; }
+.pvc-proges-sheet .proges-columns .table-panel h3 { margin-bottom: 12px; }
+.pvc-proges-sheet .proges-columns .debit-table { font-size: 21px; }
+.pvc-proges-sheet .proges-columns thead th { font-size: 18px; padding: 10px 8px; }
+.pvc-proges-sheet .proges-columns .debit-table tbody tr:not(.group-row)>* { padding: 13px 8px; overflow-wrap: anywhere; }
+.pvc-proges-sheet .proges-columns .debit-table td:nth-child(2) { font-size: 20px; }
+.pvc-proges-sheet .proges-columns .proges-accessories tbody tr:not(.group-row)>* { padding-block: 9px; }
+.pvc-proges-sheet .proges-marked th,
+.pvc-proges-sheet .proges-marked td:nth-child(2) { color: #ffc0bf; }
+.pvc-proges-sheet .proges-nowrap { white-space: nowrap; }
+.pvc-proges-sheet .proges-glass { display: grid; grid-template-columns: 280px minmax(0, 1fr); }
+.pvc-proges-sheet .proges-glass ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; }
+.pvc-proges-sheet .proges-glass li { list-style: none; padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-deep); }
+.pvc-proges-sheet .proges-glass li small { display: block; color: var(--muted); font-size: 16px; }
+.pvc-proges-sheet .proges-glass li strong { font-size: 22px; }
+@media (max-width: 1500px) {
+    .pvc-proges-sheet .topbar { flex-wrap: wrap; }
+    .pvc-proges-sheet .proges-columns { grid-template-columns: 1fr; }
+    .pvc-proges-sheet .proges-glass { grid-template-columns: 1fr; }
+    .pvc-proges-sheet .proges-summary-note { margin-left: 0; }
+}
+@media (max-width: 800px) {
+    .pvc-proges-sheet .proges-glass ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pvc-proges-sheet .proges-columns .table-panel { overflow-x: auto; }
+    .pvc-proges-sheet .proges-columns table { min-width: 690px; }
+}
+
