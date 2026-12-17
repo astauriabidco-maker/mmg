@@ -46,7 +46,7 @@ function rowIssues(row, pending, unavailable) {
     const issues = [];
     if (row.manufacturing && Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value)) issues.push('Réimporter les PDF techniques corrigés');
     if (needsReason && !review.resolution.trim()) issues.push('Justifier l’écart avec le PDF');
-    if (row.technical_alerts?.length && !review.resolution.trim()) issues.push('Décision technique du Bureau');
+    if (row.technical_alerts?.length && !review.defer_technical_validation && !review.resolution.trim()) issues.push('Décision technique du Bureau');
     if (!(Number.isInteger(specs.quantity) && specs.quantity > 0)) issues.push('Quantité à corriger');
     if (row.accessory) {
         if (!review.accessory_preparation.trim()) issues.push('Longueurs, coupes et ouvrages concernés');
@@ -82,8 +82,15 @@ function OfficePosition({ row, position, issues, update, ManualCrop, open, onTog
                 <label className={labelStyle}>Ouverture et point de vue<input className={inputStyle} value={row.review.opening} onChange={e => update({ review: { opening: e.target.value } })} /></label>
                 <label className={labelStyle}>Plan technique vérifié<input className={inputStyle} value={row.review.technical_document} onChange={e => update({ review: { technical_document: e.target.value } })} /></label>
             </>}
-            <label className={`${labelStyle} sm:col-span-2`}>{row.technical_alerts?.length ? "Décision technique du Bureau" : "Justification d’un écart"}<textarea className={inputStyle} value={row.review.resolution} onChange={e => update({ review: { resolution: e.target.value } })} /></label>
+            <label className={`${labelStyle} sm:col-span-2`}>{row.technical_alerts?.length ? "Décision technique du Bureau" : "Justification d’un écart"}<textarea className={inputStyle} value={row.review.resolution} disabled={row.review.defer_technical_validation} onChange={e => update({ review: { resolution: e.target.value } })} /></label>
         </div>
+        {row.technical_alerts?.length > 0 && <label className="mt-3 flex gap-2 rounded-lg bg-amber-50 p-3 text-sm font-semibold">
+            <input type="checkbox" checked={row.review.defer_technical_validation} onChange={event => {
+                const deferred = event.target.checked;
+                update({ review: { defer_technical_validation: deferred, ...(deferred ? { resolution: '' } : {}) } });
+            }} />
+            Transmettre cette position en attente de validation technique
+        </label>}
         {!row.accessory && <ManualCrop position={position} approved={row.review.atelier_crop} onChange={crop => update({ review: { atelier_crop: crop } })} />}
     </details>;
 }
@@ -95,6 +102,7 @@ function initialRows(assessment, order) {
         return { ...item, specs: { ...specs, ...item.suggested_specs }, review: {
             reference: item.reference, opening: item.opening, technical_document: item.technical_document,
             accessory_preparation: item.accessory_preparation, resolution: item.resolution, atelier_crop: item.atelier_crop,
+            defer_technical_validation: Boolean(item.defer_technical_validation),
         }};
     });
 }
@@ -128,6 +136,7 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
     const issues = row => rowIssues(row, !loaded[row.id], failed[row.id]);
     const exceptions = rows.filter(row => issues(row).some(issue => issue !== 'Chargement du visuel'));
     const documentIssue = assessment?.document_issues.length && !resolution.trim();
+    const deferredCount = rows.filter(row => row.review.defer_technical_validation).length;
     const ready = assessment && rows.length > 0 && !exceptions.length && !documentIssue && candidates.every(row => loaded[row.id] && !failed[row.id]);
 
     function update(id, patch) {
@@ -199,7 +208,10 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
             </fieldset>
         </div>
         <footer className="space-y-2 border-t p-4">
-            <label className="flex gap-3 text-sm"><input type="checkbox" disabled={!ready || busy} checked={authorized} onChange={e => setAuthorized(e.target.checked)} />J’autorise la fabrication et confirme que les visuels et indications techniques à transmettre ne contiennent aucune information client.</label>
+            <label className="flex gap-3 text-sm"><input type="checkbox" disabled={!ready || busy} checked={authorized} onChange={e => setAuthorized(e.target.checked)} />{deferredCount
+                ? 'J’autorise la fabrication des positions validées et confirme la confidentialité des visuels et indications techniques à transmettre.'
+                : 'J’autorise la fabrication et confirme que les visuels et indications techniques à transmettre ne contiennent aucune information client.'}</label>
+            {deferredCount > 0 && <p className="text-sm font-semibold text-amber-900">Positions dont le démarrage restera bloqué : {deferredCount}.</p>}
             <div className="flex flex-wrap gap-3">
                 <button disabled={!assessment || busy} className="rounded-lg border px-4 py-3 disabled:opacity-40" onClick={() => save(false)}>Enregistrer le brouillon</button>
                 <button disabled={!ready || !authorized || busy} className="rounded-lg bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-40" onClick={() => save(true)}>Valider et transmettre à l’atelier</button>

@@ -168,6 +168,7 @@ def start(db, payload, current_user):
     for task in tasks:
         if not w.can_work_task(user, task):
             w.fail("Position non affectée à cet opérateur ou poste non autorisé", 403)
+        w.require_technical_clearance(task)
         if task.workshop_members:
             w.fail("Conservez le parcours collectif pour les opérations avec participants", 422)
         if w.value(task.status) not in ("PENDING", "PAUSED") or active.get(task.id):

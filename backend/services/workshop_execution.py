@@ -281,7 +281,8 @@ def serialize_task(db, task, now=None, snapshot=None):
                            else db.get(m.User, active.user_id).username)
     status = value(task.status)
     batch = task.order.workshop_batch
-    state = ("block" if batch.status == "DRAFT" or status == "ISSUE" or
+    technical_hold = position_technical_hold(task.order)
+    state = ("block" if batch.status == "DRAFT" or status == "ISSUE" or technical_hold or
              (not available and status != "DONE") else
              "partial" if 0 < task.completed_quantity < task.order.quantity else "ready")
     # Continuous wall-clock presence, never cumulative person-time: helpers have
@@ -338,6 +339,7 @@ def serialize_task(db, task, now=None, snapshot=None):
             "machine_operator": machine_operator,
             "machine_started_at": iso(machine.started_at) if machine else None,
             "issue_notes": task.issue_notes, "state": state,
+            **({"technical_hold": technical_hold} if technical_hold else {}),
             "started_at": iso(active.started_at) if active else None,
             "active_operator": active_operator,
             "participant_usernames": [username(member.user_id) for member in task.workshop_members if member.allocated_quantity is None],
@@ -350,6 +352,15 @@ def serialize_task(db, task, now=None, snapshot=None):
 def bureau_position_review(batch, reference):
     review = (batch.bureau_review or {}).get("review") or {}
     return next((row for row in review.get("positions", []) if row["reference"] == reference), {})
+
+
+def position_technical_hold(position):
+    return bureau_position_review(position.workshop_batch, position.position_reference).get("technical_hold")
+
+
+def require_technical_clearance(task):
+    if position_technical_hold(task.order):
+        fail("Position en attente de validation technique du Bureau : " + task.order.position_reference)
 
 
 def bureau_position_spec(batch, reference):
@@ -427,6 +438,7 @@ def atelier_position(position):
             operator_sheet["manufacturing"] = sheet["manufacturing"]
     return {
         **({"operator_sheet": operator_sheet} if operator_sheet else {}),
+        **({"technical_hold": row["technical_hold"]} if row.get("technical_hold") else {}),
         "reference": (position.position_reference if labels_checked and not contains_client_identity(position.position_reference, batch) else None) or f"POS-{position.id}",
         "system_type": position.system_type if labels_checked else None,
         "color": position.color if labels_checked else None,
@@ -468,6 +480,7 @@ def serialize_workshop_order(db, batch, snapshot=None, position_rows=None):
             "width": p.width, "height": p.height, "material": value(p.material),
             "color": p.color, "system_type": p.system_type, "visual_url": p.visual_url,
             "source_page": p.source_page, "notes": p.notes, "instructions": position_instructions(p),
+            **({"technical_hold": hold} if (hold := position_technical_hold(p)) else {}),
             "operations": [serialize_task(db, task, now, snapshot) for task in operations(db, p.id, snapshot)]})
     tasks = [t for p in positions for t in p["operations"]]
     return {"id": batch.id, "source_id": batch.source_id, "reference": batch.reference, "client_name": batch.client_name,
@@ -655,6 +668,8 @@ def list_tasks(db, current_user, mine=True):
         p = task.order
         position = atelier_position(p)
         serialized = serialize_task(db, task, now, snapshot)
+        if serialized.get("technical_hold") and serialized["status"] != "CANCELLED":
+            serialized["status"] = "ISSUE"
         if restricted:
             shares = serialized.pop("quantity_shares")
             share = next((row for row in shares if row["operator"] == user.username), None)
@@ -1104,6 +1119,7 @@ def execute_task(db, task_id, action, payload, current_user):
         if event.payload_hash != fingerprint:
             fail("request_id déjà utilisé pour une autre action")
         return event.response
+    require_technical_clearance(task)
     touch(db, batch, username=user.username)
     now = utcnow()
     if has_quantity_shares(task):
@@ -1239,6 +1255,7 @@ def block_task(db, task_id, payload, current_user):
         if existing.payload_hash != fingerprint:
             fail("request_id déjà utilisé pour une autre action")
         return existing.response
+    require_technical_clearance(task)
     if (value(task.status) not in ("PENDING", "PAUSED") or
             db.query(m.WorkshopSession).filter_by(task_id=task.id, ended_at=None).first() or
             db.query(m.WorkshopMachineCycle).filter_by(task_id=task.id, ended_at=None).first()):
@@ -1270,6 +1287,7 @@ def unblock_task(db, task_id, payload, current_user):
         if existing.payload_hash != fingerprint:
             fail("request_id déjà utilisé pour une autre action")
         return existing.response
+    require_technical_clearance(task)
     if value(task.status) != "ISSUE" or db.query(m.WorkshopSession).filter_by(active_task_id=task.id).first():
         fail("Seule une opération bloquée sans session active peut être débloquée")
     touch(db, batch, username=user.username)
@@ -1369,6 +1387,7 @@ def review_bureau_order(db, batch_id, payload, current_user, *, by_exceptions=Fa
         manufacturing = before.get("source", {}).get("manufacturing_positions", {})
         if manufacturing:
             from .workshop_operator_sheets import checked_page, checked_region, safe_content, source_for
+            alerts = {item["reference"]: item.get("technical_alerts", []) for item in assessment["positions"]}
             import fitz
             by_ref = {position.position_reference: position for position in batch.positions}
             for row in review["positions"]:
@@ -1383,6 +1402,11 @@ def review_bureau_order(db, batch_id, payload, current_user, *, by_exceptions=Fa
                         checked_region(page, batch, region, allowed)
                 if not safe_content(row.get("resolution", ""), batch):
                     fail("Rédigez une décision technique sans données client ou commerciales.", 422)
+                if row.get("defer_technical_validation"):
+                    row["technical_hold"] = {"reasons": [
+                        alert["message"] for alert in alerts[row["reference"]]
+                        if safe_content(alert["message"], batch)
+                    ] or ["Alerte du bon d’atelier à vérifier par le Bureau."]}
                 row["operator_sheet"] = {**sheet, "manufacturing": {
                     **sheet["manufacturing"], "bureau_decision": row.get("resolution", "")
                 }}
@@ -1399,6 +1423,47 @@ def review_bureau_order(db, batch_id, payload, current_user, *, by_exceptions=Fa
         response={"before": before, "after": envelope, "batch_id": batch.id}))
     db.flush()
     return serialize_workshop_order(db, batch)
+
+
+def clear_position_technical_hold(db, position_id, payload, current_user):
+    from .workshop_operator_sheets import safe_content
+
+    user = actor(db, current_user)
+    if user.role in security.SCOPED_WORKSHOP_ROLES:
+        fail("Validation technique réservée au Bureau", 403)
+    require(db, user, "SALES_EDIT")
+    position = db.get(m.Order, position_id)
+    if not position or position.batch_id is None:
+        fail("Position atelier introuvable", 404)
+    batch = batch_by_id(db, position.batch_id, lock=True)
+    if batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS"):
+        fail("La validation technique est réservée aux dossiers transmis et ouverts")
+    decision = payload["decision"].strip()
+    if not decision or not safe_content(decision, batch):
+        fail("Renseignez une décision technique sans données client ou commerciales.", 422)
+    envelope = json.loads(json.dumps(batch.bureau_review or {}))
+    row = next((entry for entry in envelope.get("review", {}).get("positions", [])
+                if entry["reference"] == position.position_reference), None)
+    if not row or not row.get("technical_hold"):
+        fail("Cette position n’est pas en attente de validation technique.")
+    tasks = operations(db, position.id)
+    if not tasks:
+        fail("Aucune opération atelier pour cette position.")
+    hold = row.pop("technical_hold")
+    row.pop("defer_technical_validation", None)
+    row["resolution"] = decision
+    sheet = row["operator_sheet"]
+    sheet["manufacturing"]["bureau_decision"] = decision
+    touch(db, batch, payload["expected_revision"], username=user.username)
+    batch.bureau_review = envelope
+    receipt = {"position_id": position.id, "reference": position.position_reference,
+               "revision": batch.revision, "decision": decision,
+               "by": user.username, "at": iso(utcnow())}
+    db.add(m.WorkshopEvent(request_id="technical-clearance-" + uuid4().hex,
+        task_id=tasks[0].id, user_id=user.id, action="technical-clearance",
+        payload_hash=digest(payload), response={**receipt, "previous_hold": hold}))
+    db.flush()
+    return receipt
 
 
 def review_released_visuals(db, batch_id, payload, current_user):

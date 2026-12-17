@@ -57,6 +57,10 @@ def bureau_blockers(reference, client, positions, envelope):
         source_sheet = source.get("manufacturing_positions", {}).get(ref)
         if source_sheet and row.get("operator_sheet", {}).get("layout") != source_sheet["layout"]:
             missing("fiche de fabrication à valider avant transmission")
+        sheet = source.get("manufacturing_positions", {}).get(ref, {})
+        if sheet.get("manufacturing", {}).get("warnings") and not (
+                row.get("technical_hold") or row.get("resolution", "").strip()):
+            missing("décision technique du Bureau requise")
         flags = source.get('positions', {}).get(ref, {}).get('warnings', [])
         if any('différentes' in warning for warning in flags) and not row.get('resolution', '').strip():
             missing('résoudre les valeurs contradictoires dans le PDF')
@@ -92,7 +96,10 @@ def assess_exceptions(order, facts, review):
         technical_alerts = manufacturing.get("warnings", []) if manufacturing else []
         if manufacturing and changed:
             issues.append("Les deux PDF techniques doivent être réimportés après une modification technique.")
-        if technical_alerts and not row.get("resolution", "").strip():
+        deferred = row.get("defer_technical_validation") is True
+        if deferred and not technical_alerts:
+            issues.append("Le report de validation est réservé aux positions avec une alerte technique.")
+        if technical_alerts and not deferred and not row.get("resolution", "").strip():
             issues.append("Renseigner la décision technique du Bureau pour l’alerte du bon d’atelier.")
         source_uncertain = not source or any("différentes" in warning for warning in source.get("warnings", []))
         if source_uncertain or changed:
@@ -125,7 +132,8 @@ def assess_exceptions(order, facts, review):
             "source_index": source.get("index"), "accessory": accessory,
             "suggested_specs": {key: source[key] for key in ("system_type", "color") if not position.get(key) and source.get(key)},
             "source_comparison": {key: source.get(key) for key in fields}, "source_uncertain": source_uncertain,
-            **({"technical_alerts": technical_alerts, "manufacturing": True} if manufacturing else {}),
+            **({"technical_alerts": technical_alerts, "manufacturing": True,
+                "defer_technical_validation": deferred} if manufacturing else {}),
             "accessory_preparation": row.get("accessory_preparation", ""), "resolution": row.get("resolution", ""), "atelier_crop": manual_crop})
     return {"document_issues": document_issues, "positions": rows}
 
@@ -135,4 +143,6 @@ def completed_exception_review(assessment, review):
     return {"document": dict.fromkeys(DOCUMENT_CHECKS, True), "document_resolution": review.get("document_resolution", ""),
         "positions": [{"reference": row["reference"], "checks": dict.fromkeys((*POSITION_CHECKS, "accessories", "atelier_text"), True),
             **{key: row[key] for key in ("opening", "technical_document", "accessory_preparation", "resolution", "atelier_crop")},
-            "atelier_auto_crop": row["automatic_crop"]} for row in assessment["positions"]]}
+            "atelier_auto_crop": row["automatic_crop"],
+            **({"defer_technical_validation": True} if row.get("defer_technical_validation") else {})}
+            for row in assessment["positions"]]}

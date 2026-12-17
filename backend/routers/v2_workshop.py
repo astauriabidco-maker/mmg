@@ -134,6 +134,7 @@ class BureauPositionReview(Request):
     accessory_preparation: str = Field(default="", max_length=4000)
     resolution: str = Field(default="", max_length=4000)
     atelier_crop: AtelierCrop | None = None
+    defer_technical_validation: StrictBool = False
 
 
 class BureauReview(Request):
@@ -160,6 +161,11 @@ class BureauReviewAction(Request):
 
 class BureauTransmitAction(BureauReviewAction):
     authorized_and_visuals_checked: StrictBool
+
+
+class TechnicalClearance(Request):
+    expected_revision: StrictInt = Field(ge=1)
+    decision: str = Field(min_length=1, max_length=4000)
 
 
 class PositionAssignment(Request):
@@ -428,6 +434,13 @@ async def bureau_transmit(order_id: int, payload: BureauTransmitAction, db: Sess
         service.review_bureau_order(db, order_id, payload.model_dump(), current_user, by_exceptions=True)
         return service.release_order(db, order_id, current_user)
     return await mutate(db, transmit)
+
+
+@router.post("/positions/{position_id}/technical-clearance")
+async def clear_position_technical_hold(position_id: int, payload: TechnicalClearance,
+                                        db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.clear_position_technical_hold(
+        db, position_id, payload.model_dump(), current_user))
 
 
 @router.patch("/orders/{order_id}/atelier-visuals")

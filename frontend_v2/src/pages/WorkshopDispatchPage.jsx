@@ -148,6 +148,30 @@ function SingleAssignmentForm({ operation, resources, disabled, onSaved, current
     </form>;
 }
 
+function BureauTechnicalClearance({ position, revision, onSaved }) {
+    const inputId = useId();
+    const [decision, setDecision] = useState('');
+    const clearance = useMutation({
+        mutationFn: () => api.post('/v2/workshop/positions/' + position.id + '/technical-clearance', {
+            expected_revision: revision, decision: decision.trim(),
+        }),
+        onSuccess: onSaved,
+    });
+    return <form className="mt-3 space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4"
+        aria-label={'Validation technique ' + position.reference}
+        onSubmit={event => { event.preventDefault(); if (!clearance.isPending && decision.trim()) clearance.mutate(); }}>
+        <p className="font-semibold">En attente de validation technique du Bureau</p>
+        <ul className="list-disc space-y-1 pl-5 text-sm">{position.technical_hold.reasons.map((reason, index) =>
+            <li key={index}>{reason}</li>)}</ul>
+        <FormField controlId={inputId} label="Décision technique du Bureau">
+            <textarea id={inputId} className={inputClass} required maxLength={4000} rows={3}
+                value={decision} disabled={clearance.isPending} onChange={event => setDecision(event.target.value)} />
+        </FormField>
+        <ErrorMessage error={clearance.error} />
+        <Button type="submit" disabled={!decision.trim() || clearance.isPending}>Valider la position {position.reference}</Button>
+    </form>;
+}
+
 function BlockForm({ operation, canBlock, onSaved, onDirtyChange }) {
     const [open, setOpen] = useState(false);
     const [reason, setReason] = useState('');
@@ -546,6 +570,12 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                 const assignment = <AssignmentForm guided={guided} scopedDispatch={scopedDispatch} operation={operation} expectedRevision={order.revision} resources={resourcesQuery.data} currentUsername={user?.username}
                     onDirtyChange={(dirty,busy)=>trackDirty('assignment-'+operation.id,dirty,busy)}
                     disabled={!canOrganize || unavailable || completed} onSaved={refresh} />;
+                if (operation.technical_hold) return <>
+                    <Alert tone="warning"><strong>En attente de validation technique du Bureau</strong>
+                        <p>{operation.technical_hold.reasons.join(' · ')}</p>
+                    </Alert>
+                    {assignment}
+                </>;
                 if (scopedDispatch) return assignment;
                 const management = <>
                     <TimerReviewForm operation={operation} canReview={canAssign || userHasPermission(user,'PROD_EDIT')} canAssign={canAssign}
@@ -566,9 +596,13 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
             if (guided) {
                 const picker = <WorkshopChiefTaskPicker positions={positions} firstPositionId={targetPositionId}
                     operators={operators} renderTask={renderTask} renderPosition={renderTechnical} />;
-                return canOrganize
-                    ? <ChiefAssignmentModes single={picker} grouped={stationAssignment} order={orderAssignment} />
-                    : picker;
+                const waiting = positions.filter(position => position.technical_hold);
+                return <>
+                    {waiting.length > 0 && <Alert tone="warning">
+                        En attente de validation technique du Bureau · {waiting.map(position => position.reference).join(', ')}
+                    </Alert>}
+                    {canOrganize ? <ChiefAssignmentModes single={picker} grouped={stationAssignment} order={orderAssignment} /> : picker}
+                </>;
             }
             return <div>{stationAssignment}{orderAssignment}{positions.map(position =>
                 <details key={position.id} name={`coordination-position-${order.id}`}
@@ -607,6 +641,8 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                     <AssignmentForm operation={operation} expectedRevision={order.revision} resources={resourcesQuery.data} currentUsername={user?.username} onDirtyChange={(dirty,busy)=>trackDetail('assignment-'+operation.id,dirty,busy)} disabled={!canAssign || resourcesQuery.isPending || resourcesQuery.isError || ordersQuery.isError || ['DRAFT', 'CANCELLED', 'COMPLETED', 'DONE'].includes(order.status) || ['IN_PROGRESS', 'COMPLETED', 'DONE', 'CANCELLED'].includes(operation.status)} onSaved={refresh} />
                     <BlockForm operation={operation} canBlock={canUnblock} onDirtyChange={(dirty,busy)=>trackDetail('block-'+operation.id,dirty,busy)} onSaved={refresh} /><UnblockForm operation={operation} canUnblock={canUnblock} onDirtyChange={(dirty,busy)=>trackDetail('unblock-'+operation.id,dirty,busy)} onSaved={refresh} />
                 </>}>
+                    {bureauMode && order.status !== 'DRAFT' && position.technical_hold &&
+                        <BureauTechnicalClearance position={position} revision={order.revision} onSaved={refresh} />}
                     {!bureauMode && order.status !== 'DRAFT' && (position.operations?.length ?? 0) > 1 && <details className="mmg-detail-relays"><summary>Relais entre postes</summary><section aria-label="Relais entre postes" className="space-y-2 border-t border-slate-100 p-5 text-sm">
                         <ol className="space-y-2">{position.operations.map((task, index) => <li key={task.id} className="rounded-lg bg-slate-50 p-2">
                             <strong>{stationLabel(task)}</strong> · {relayOwner(task) || 'Sans opérateur'} · {relayStatus(task)}
