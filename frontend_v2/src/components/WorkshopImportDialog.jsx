@@ -204,7 +204,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                             <button type="button" hidden={pair} aria-label={`Retirer la position ${position.reference}`} disabled={busy} onClick={() => setForm({ ...form, positions: form.positions.filter((_, offset) => offset !== index) })} className="p-2 text-red-700"><Trash2 size={18} /></button></div>
                         {!!position.warnings?.length && <p className="text-sm text-amber-800 bg-amber-50 p-2 rounded-lg">{position.warnings.join(' ')}</p>}
                         {previewPositions[index].operator_sheet && <WorkshopManufacturingPreview position={previewPositions[index]}
-                            positions={pvc ? previewPositions : undefined} />}
+                            positions={pair ? previewPositions : undefined} />}
                         <div className="grid lg:grid-cols-2 gap-4">
                             <PrivateVisual url={position.visual_url} />
                             <div className="grid grid-cols-2 gap-3">
