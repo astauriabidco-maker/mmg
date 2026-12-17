@@ -17,7 +17,7 @@ router = APIRouter(
     tags=["config"],
     dependencies=[Depends(security.get_current_user)],
 )
-PIN_ROLES = {"OPERATOR", "DEBIT_OPERATOR", "QUALITY_CONTROLLER", "WORKSHOP_LEAD", "MAGASINIER", security.ALU_LEAD_ROLE}
+PIN_ROLES = {"OPERATOR", "DEBIT_OPERATOR", "QUALITY_CONTROLLER", "WORKSHOP_LEAD", "MAGASINIER", *security.PIN_LEAD_ROLES}
 ACCESS_MODES = {"PIN", "EMAIL", "HYBRID"}
 
 def _config_user(db, current_user, roles, denial):
@@ -47,8 +47,10 @@ def _load_secondary_roles(db: Session, primary_role: str, additional_roles: List
 def _validate_workshop_profile(user):
     if user.role not in security.SCOPED_WORKSHOP_ROLES:
         return
-    if user.role == security.ALU_LEAD_ROLE:
+    if user.role in security.PIN_LEAD_ROLES:
         if not security.valid_workshop_scope(user):
+            if user.role == security.ACIER_LEAD_ROLE:
+                raise HTTPException(400, "Le chef ACIER utilise un PIN et uniquement des postes ACIER, sans rôle complémentaire.")
             raise HTTPException(400, "Le Chef ALU utilise un PIN et le Débit ALU, sans station hors ALU ni rôle complémentaire.")
         return
     if not security.valid_pliage_scope(user):
@@ -384,6 +386,14 @@ def set_supervisor_operator_access(
             raise HTTPException(422, "Définissez le PIN opérateur à 4 chiffres.")
     else:
         stations = []
+    if payload.volet_roulant:
+        shutters = db.query(models.Station).filter_by(material=models.StationRange.VOLET_ROULANT).all()
+        if not codes or not shutters:
+            raise HTTPException(422, "Vérifiez les postes PVC et VOLET ROULANT avant d’activer cet atelier.")
+        stations.extend(shutters)
+    elif payload.volet_roulant is None and codes:
+        # Keep existing rights on PIN-only changes from older clients.
+        stations.extend(s for s in user.stations if s.material == models.StationRange.VOLET_ROULANT)
     pliage_stations = [station for station in user.stations if security.is_pliage_workshop_station(station)]
     had_cutting = any(security.is_pliage_cutting_station(station) for station in pliage_stations)
     if payload.pliage_cutting is not None and payload.pliage_cutting != had_cutting:

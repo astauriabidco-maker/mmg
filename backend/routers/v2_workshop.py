@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from ..core.security import ALU_LEAD_ROLE, get_current_user, get_workshop_dispatch_user, get_workshop_operator_user
+from ..core.security import PIN_LEAD_ROLES, get_current_user, get_workshop_dispatch_user, get_workshop_operator_user
 from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..core.websocket import manager
 from ..database import get_db
@@ -22,7 +22,15 @@ from ..services import workshop_technical_documents as documents
 from ..services import workshop_operator_sheets as operator_sheets
 from ..services.workshop_materials import WorkshopMaterial
 
-router = APIRouter(prefix="/v2/workshop", tags=["workshop"])
+async def select_workshop(atelier_chef: Literal["VOLET_ROULANT"] | None = None):
+    token = service.requested_workshop.set(atelier_chef)
+    try:
+        yield
+    finally:
+        service.requested_workshop.reset(token)
+
+
+router = APIRouter(prefix="/v2/workshop", tags=["workshop"], dependencies=[Depends(select_workshop)])
 logger = logging.getLogger(__name__)
 def view(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     user = service.actor(db, current_user)
@@ -44,9 +52,9 @@ def operator_view(db: Session = Depends(get_db), current_user: dict = Depends(ge
 
 
 def visual_view(db: Session = Depends(get_db), current_user: dict = Depends(get_workshop_operator_user)):
-    if current_user.get("role") == ALU_LEAD_ROLE:
+    if current_user.get("role") in PIN_LEAD_ROLES:
         if current_user.get("kiosk") and current_user.get("workshop_assignment") is not True:
-            raise HTTPException(403, "Cette session ne donne pas accès à la répartition ALU.")
+            raise HTTPException(403, "Cette session ne donne pas accès à la répartition de cet atelier.")
         return dispatch_view(db, current_user)
     return operator_view(db, current_user) if current_user.get("kiosk") else dispatch_view(db, current_user)
 

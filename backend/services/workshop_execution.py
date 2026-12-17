@@ -4,6 +4,7 @@ All mutations lock the batch before its positions/tasks. The revision CAS also
 protects SQLite (where SELECT FOR UPDATE is ignored). Callers own commit/rollback;
 only the public import helper commits, so import confirmations are atomic.
 """
+from contextvars import ContextVar
 import hashlib
 import json
 import math
@@ -82,7 +83,15 @@ def pvc_lead(user):
     return user.role == security.PVC_PLIAGE_LEAD_ROLE
 
 
+# The optional workshop selector is local to one request. It grants no rights.
+requested_workshop = ContextVar("requested_workshop", default=None)
+
+
 def production_scope(user):
+    if requested_workshop.get() == "VOLET_ROULANT":
+        if not security.manages_shutters(user):
+            fail("Atelier VOLET ROULANT non autorisé.", 403)
+        return "VOLET_ROULANT"
     return security.PRODUCTION_SUPERVISOR_MATERIALS.get(user.role)
 
 
@@ -699,7 +708,7 @@ def resources(db, current_user):
     is_dispatcher = bool(scoped) or dispatcher(db, user)
     users = db.query(m.User).filter_by(is_active=True).options(selectinload(m.User.stations)).all() if is_dispatcher else [user]
     lead_names = [" ".join(filter(None, [u.first_name, u.last_name])) or u.username for u in users
-                  if pvc_lead(u) and security.valid_pliage_scope(u)] if is_dispatcher and scoped != "ALU" else []
+                  if pvc_lead(u) and security.valid_pliage_scope(u)] if is_dispatcher and scoped in (None, "PVC") else []
     users = [u for u in users if is_workshop_operator(db, u, scoped)] if scoped else [u for u in users if operator_permitted(db, u, "planning:start")]
     stations = db.query(m.Station).order_by(m.Station.order_index, m.Station.id).all()
     if scoped:

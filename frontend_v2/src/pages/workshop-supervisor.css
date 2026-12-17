@@ -305,3 +305,17 @@ html[data-mmg-theme] #root .mmg-supervisor-operator-shell .operator-reference .o
 @media (min-width: 901px) and (max-width: 74rem) {
     .mmg-supervisor-operator-shell .operator-reference-search button span { display: none; }
 }
+
+@media (max-width: 90rem) {
+    #root .mmg-supervisor-bar:has(.mmg-supervisor-workshops > :nth-child(3)) {
+        column-gap: .5rem;
+    }
+    #root .mmg-supervisor-bar:has(.mmg-supervisor-workshops > :nth-child(3)) nav .mmg-button {
+        padding-inline: .5rem;
+    }
+}
+@media (max-width: 47rem) {
+    .mmg-supervisor-bar .mmg-supervisor-workshops:has(> :nth-child(3)) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}

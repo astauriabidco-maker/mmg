@@ -175,7 +175,7 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
     const [referenceSearch, setReferenceSearch] = useState('');
 
     const lifecycle = useRef(0);
-    const tasksKey = ['workshop', 'tasks', 'mine', user?.username];
+    const tasksKey = ['workshop', 'tasks', 'mine', user?.username, workshop];
     const tasksQuery = useQuery({
         queryKey: tasksKey,
         enabled: Boolean(user?.username && canView),

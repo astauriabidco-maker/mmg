@@ -1,5 +1,6 @@
 import { isKioskMode, kioskSession } from '../utils/workshopKiosk';
 import axios from 'axios';
+import { SHUTTERS_HOME } from '../utils/roleNavigation';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const SAME_ORIGIN_API_BASE_URL = '/api';
@@ -11,6 +12,10 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
     const token = getAccessToken();
+    if (config.url?.startsWith('/v2/workshop/') && typeof window !== 'undefined'
+        && (window.location.pathname === SHUTTERS_HOME || window.location.pathname.startsWith(SHUTTERS_HOME + '/'))) {
+        config.params = { ...config.params, atelier_chef: 'VOLET_ROULANT' };
+    }
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
     }

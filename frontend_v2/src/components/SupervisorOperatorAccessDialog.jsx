@@ -6,6 +6,8 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
     const dialog = useRef(null);
     const submitting = useRef(false);
     const [selected, setSelected] = useState(() => (user.stations || []).filter(station => station.material === 'PVC').map(station => station.code));
+    const shuttersConfigured = stations.some(station => station.material === 'VOLET_ROULANT');
+    const [shutters, setShutters] = useState(() => (user.stations || []).some(station => station.material === 'VOLET_ROULANT'));
     const [cutting, setCutting] = useState(() => (user.stations || []).some(station => station.code === 'PLIAGE_COUPE'));
     const [pin, setPin] = useState('');
     const [confirmation, setConfirmation] = useState('');
@@ -29,6 +31,7 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
         try {
             await api.patch('/v2/config/users/' + encodeURIComponent(user.id) + '/supervisor-operator-access', {
                 pvc_station_codes: disable ? [] : selected,
+                ...(!disable && shuttersConfigured ? { volet_roulant: shutters } : {}),
                 ...(!disable && cuttingConfigured ? { pliage_cutting: cutting } : {}),
                 ...(!disable && pin ? { operator_pin: pin } : {}),
             });
@@ -48,7 +51,7 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
         onCancel={event => { if (pending) event.preventDefault(); else onClose(); }}
         className="m-auto max-h-[90dvh] w-full max-w-xl overflow-auto rounded-xl border bg-white p-6 backdrop:bg-slate-950/60">
         <h2 className="mb-2 text-xl font-bold">Accès opérateur de {user.first_name || user.username}</h2>
-        <p className="mb-4">Ce PIN ouvre ses propres tâches et les affectations PVC et Pliage à la borne.</p>
+        <p className="mb-4">Un seul PIN ouvre les affectations et « Mes tâches » dans les ateliers autorisés.</p>
         <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(false); }}>
             <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2">
                 <legend className="mb-2 font-semibold">Postes où il intervient comme opérateur</legend>
@@ -61,6 +64,10 @@ export default function SupervisorOperatorAccessDialog({ user, stations, onClose
                 {cuttingConfigured && <label className="flex min-h-11 items-center gap-2 sm:col-span-2">
                     <input type="checkbox" checked={cutting} onChange={event => setCutting(event.target.checked)} />
                     Atelier PLIAGE · Coupe
+                </label>}
+                {shuttersConfigured && <label className="flex min-h-11 items-center gap-2 sm:col-span-2">
+                    <input type="checkbox" checked={shutters} onChange={event => setShutters(event.target.checked)} />
+                    Volet roulant · Affecter et travailler à tous les postes
                 </label>}
             </fieldset>
             <div className="grid gap-3 sm:grid-cols-2">
