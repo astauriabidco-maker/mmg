@@ -41,12 +41,17 @@ const blockingReasons = ['Pièce manquante', 'Matière manquante', 'Panne machin
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3';
 const positionInstruction = task => task?.bureau_spec?.instructions?.trim() || '';
 const orderInstruction = task => task?.order_notes?.trim() || '';
-const compactInstructionMedia = '(min-width: 901px) and (max-height: 850px)';
-const isCompactInstructionLayout = () => window.matchMedia(compactInstructionMedia).matches;
-function subscribeCompactInstructionLayout(callback) {
-    const media = window.matchMedia(compactInstructionMedia);
-    media.addEventListener('change', callback);
-    return () => media.removeEventListener('change', callback);
+function useCompactInstructionLayout(embedded) {
+    // The supervisor toolbar leaves less room above the production controls.
+    const query = embedded
+        ? '(min-width: 901px) and (max-height: 1000px)'
+        : '(min-width: 901px) and (max-height: 850px)';
+    const subscribe = useCallback(callback => {
+        const media = window.matchMedia(query);
+        media.addEventListener('change', callback);
+        return () => media.removeEventListener('change', callback);
+    }, [query]);
+    return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches);
 }
 
 function OrderBureauInstructions({ tasks }) {
@@ -270,7 +275,7 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
     const bureauChange = bureauChanges.get(selected?.id);
     const hasInstructions = Boolean(taskInstruction || generalInstruction);
     const showInstructionsBeforeAction = hasInstructions || bureauChange === 'instruction';
-    const compactInstructions = useSyncExternalStore(subscribeCompactInstructionLayout, isCompactInstructionLayout);
+    const compactInstructions = useCompactInstructionLayout(embedded);
     useEffect(() => {
         if (!tasks.length) return;
         const snapshots = new Map();

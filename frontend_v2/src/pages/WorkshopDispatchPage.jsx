@@ -120,7 +120,7 @@ function SingleAssignmentForm({ operation, resources, disabled, onSaved, current
     const chosenOperator = operators.find(operator => operator.username === draft.assigned_to);
     return <form className={guided ? 'mmg-chief-single-form mt-3 space-y-3' : 'mt-3 space-y-3'} aria-label={`Affectation ${operation.station_name || operation.station}`} onSubmit={event => { event.preventDefault(); if (!disabled && dirty && !staleAssignment && eligible && !mutation.isPending) mutation.mutate(); }}>
         <fieldset disabled={disabled || staleAssignment || mutation.isPending} className={guided ? 'space-y-3' : 'grid gap-3 sm:grid-cols-2 xl:grid-cols-4'}>
-            <div><FormField controlId={`dispatch-assignment-operator-${operation.id}`} label="Opérateur autorisé"><select aria-label="Opérateur autorisé" className={inputClass} value={draft.assigned_to} onChange={e => change('assigned_to', e.target.value)}>
+            <div className={guided ? 'mmg-chief-assignee' : undefined}><FormField controlId={`dispatch-assignment-operator-${operation.id}`} label="Opérateur autorisé"><select aria-label="Opérateur autorisé" className={inputClass} value={draft.assigned_to} onChange={e => change('assigned_to', e.target.value)}>
                 <option value="">Sans opérateur</option>
                 {!eligible && <option value={draft.assigned_to} disabled>{draft.assigned_to} (habilitation à vérifier)</option>}
                 {operators.map(operator => <option key={operator.username} value={operator.username}>{operator.full_name || operator.username}</option>)}
@@ -512,12 +512,12 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
         <InternalActivitiesManager key={material} user={user} workshop={material} />
     </section>;
     return <section aria-labelledby="workshop-dispatch-title" data-mmg-office={bureauMode ? "preparation" : undefined} className={`min-w-0 space-y-6 bg-slate-50 p-4 text-slate-900 md:p-6 xl:p-8 ${!bureauMode?'mmg-chief-workspace':''} ${!bureauMode&&detailed?'mmg-detail-workspace':''} ${guided ? 'mmg-chief-guided' : ''}`}>
-        <header className="flex flex-wrap items-start justify-between gap-4">
+        {!scopedDispatch && <header className="flex flex-wrap items-start justify-between gap-4">
             <div><h2 id="workshop-dispatch-title" className="text-2xl font-bold">{bureauMode ? 'Préparation bureau' : detailed ? 'Répartition des commandes' : material !== 'ALL' && guided ? `Mon atelier · ${workshopCodeLabel(material)}` : 'Mon atelier'}</h2>{(bureauMode||detailed)&&<p className="mt-2 text-sm text-slate-600">{bureauMode ? 'Importer le devis, contrôler le dossier et le transmettre au chef d’atelier.' : detailed ? 'Du dossier validé aux postes de fabrication.' : 'Recevoir les commandes, répartir le travail et coordonner les équipes.'}</p>}</div>
         {materialControls}
             {headerActions}
-            {!scopedDispatch&&!bureauMode&&!detailed&&<MobileWorkshopOptions>{!guided && materialControls}{headerActions}{workspaceControls}</MobileWorkshopOptions>}
-        </header>
+            {!bureauMode&&!detailed&&<MobileWorkshopOptions>{!guided && materialControls}{headerActions}{workspaceControls}</MobileWorkshopOptions>}
+        </header>}
         {material === 'PVC' && resourcesQuery.data?.pvc_responsibles?.length > 0 &&
             <p className="text-sm font-bold text-slate-800">Responsable PVC : {resourcesQuery.data.pvc_responsibles.join(', ')}</p>}
         {!guided&&material!=='ALL'&&<p className="text-sm text-slate-600">Positions {workshopCodeLabel(material)} uniquement. Les commandes mixtes conservent leur référence commune ; le périmètre d’affectation est choisi séparément.</p>}
@@ -543,7 +543,15 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                 <option value="ALL">Tous les signaux</option><option value="late">En retard</option><option value="risk">Risque de retard</option><option value="blocked">Avec un blocage</option><option value="overrun">Estimation dépassée</option><option value="today">À échéance aujourd’hui</option><option value="priority">Prioritaires</option><option value="done">Terminées</option>
             </select></FormField>
         </div>}
-        {!bureauMode && !detailed && <WorkshopCoordination key={material + (guided ? '-guide' : '')} material={material} guided={guided} hidePersonalTasks={scopedDispatch} viewToggle={guideToggle} orders={workshopOrders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={(value,busy=false)=>{
+        {!bureauMode && !detailed && <WorkshopCoordination key={material + (guided ? '-guide' : '')} material={material} guided={guided} hidePersonalTasks={scopedDispatch}
+            renderToolbar={scopedDispatch ? navigation => (
+                <header className="mmg-supervisor-toolbar">
+                    <h2 id="workshop-dispatch-title">Mon atelier · {workshopCodeLabel(material)}</h2>
+                    {navigation}
+                    {headerActions}
+                </header>
+            ) : undefined}
+            viewToggle={guideToggle} orders={workshopOrders} resources={resourcesQuery.data} user={user} canAssign={canAssign} stale={ordersQuery.isError} loading={ordersQuery.isPending} resourcesPending={resourcesQuery.isPending} onDirtyChange={(value,busy=false)=>{
         coordinationDirty.current=value;setCoordinationBusy(busy);
         if (onScopedDraftChange) onScopedDraftChange(previous => previous.dirty === value && previous.busy === busy ? previous : { dirty: value, busy });
     }} renderDetails={(order, trackDirty, targetPositionId)=>{

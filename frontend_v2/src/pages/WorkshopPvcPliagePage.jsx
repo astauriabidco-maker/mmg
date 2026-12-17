@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ClipboardList, UserRoundCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { InternalActivitiesManager } from '../components/WorkshopInternalActivities';
 import Button from '../components/ui/Button';
@@ -66,16 +67,18 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
                         variant="secondary" disabled={assignmentDraft.busy}
                         onClick={() => open(PLIAGE_HOME + personalSuffix)}>Atelier Pliage</Button>
                 </nav>}
-            </WorkshopSupervisorHeader>
-            <div className="mmg-supervisor-frame mmg-supervisor-content">
                 {user.workshopOperatorEnabled && <nav aria-label="Mode de travail" className="mmg-supervisor-modes">
                     <Button className="min-h-12" variant={personal ? 'secondary' : 'primary'} aria-pressed={!personal}
                         disabled={assignmentDraft.busy} onClick={() => { if (personal) open(workshopPath); }}>
-                        Affecter les tâches
+                        <ClipboardList size={19} aria-hidden="true" /> Affecter les tâches
                     </Button>
                     <Button className="min-h-12" variant={personal ? 'primary' : 'secondary'} aria-pressed={personal}
-                        disabled={assignmentDraft.busy} onClick={() => { if (!personal) open(workshopPath + '/mes-taches'); }}>Mes tâches</Button>
+                        disabled={assignmentDraft.busy} onClick={() => { if (!personal) open(workshopPath + '/mes-taches'); }}>
+                        <UserRoundCheck size={19} aria-hidden="true" /> Mes tâches
+                    </Button>
                 </nav>}
+            </WorkshopSupervisorHeader>
+            <div className="mmg-supervisor-frame mmg-supervisor-content">
                 {personal ? <WorkshopTasksPage embedded workshop={workshop} onDraftChange={setAssignmentDraft} />
                     : pvc || alu ? <WorkshopDispatchPage scopedWorkshop={workshop} onScopedDraftChange={setAssignmentDraft} /> : (
                     <section>
