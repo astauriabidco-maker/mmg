@@ -79,11 +79,12 @@ def active_lot(db, task_id):
 def assignment_plan(db, batch_id, payload, current_user, lock=False):
     user = w.actor(db, current_user)
     w.require_assignment(db, user)
+    scope = w.production_scope(user)
     batch = w.batch_by_id(db, batch_id, lock=lock)
-    if w.pvc_lead(user):
-        w.require_pvc_batch(batch)
-        if payload.get("station") not in w.pvc_station_codes(db):
-            w.fail("Affectation par lot réservée au PVC", 403)
+    if scope:
+        w.require_workshop_batch(batch, scope)
+        if payload.get("station") not in w.workshop_station_codes(db, scope):
+            w.fail(f"Affectation par lot réservée à l’atelier {scope}", 403)
     if batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS"):
         w.fail("Le chantier doit être diffusé et ouvert")
     if batch.revision != payload.get("expected_revision"):
@@ -97,13 +98,13 @@ def assignment_plan(db, batch_id, payload, current_user, lock=False):
     station = payload.get("station")
     if len(tasks) != len(ids) or any(t.order is None or t.workshop_sequence is None or t.order.batch_id != batch.id or t.station != station for t in tasks):
         w.fail("Toutes les positions doivent appartenir au même chantier et au même poste", 422)
-    if w.pvc_lead(user):
-        stations = w.pvc_station_codes(db)
-        if any(not w.pvc_task(task, stations) for task in tasks):
-            w.fail("Affectation par lot réservée au PVC", 403)
+    if scope:
+        stations = w.workshop_station_codes(db, scope)
+        if any(not w.task_in_workshop(task, scope, stations) for task in tasks):
+            w.fail(f"Affectation par lot réservée à l’atelier {scope}", 403)
     operator = db.query(m.User).filter_by(username=payload.get("assigned_to"), is_active=True).first()
     if not operator or station not in w.station_codes(operator) or not w.operator_permitted(db, operator, "planning:start") or (
-        w.pvc_lead(user) and not w.is_pvc_operator(db, operator)
+        scope and not w.is_workshop_operator(db, operator, scope)
     ):
         w.fail("Opérateur inactif ou non habilité sur ce poste", 422)
     rows, free = [], []
@@ -125,16 +126,17 @@ def assignment_plan(db, batch_id, payload, current_user, lock=False):
 def assign(db, batch_id, payload, current_user):
     user = w.actor(db, current_user)
     w.require_assignment(db, user)
+    scope = w.production_scope(user)
     batch = w.batch_by_id(db, batch_id, lock=True)
-    if w.pvc_lead(user):
-        w.require_pvc_batch(batch)
+    if scope:
+        w.require_workshop_batch(batch, scope)
     fingerprint, old = replay(db, user, "station-assign", {**payload, "order_id": batch_id})
     if old is not None:
-        if w.pvc_lead(user):
+        if scope:
             tasks = db.query(m.Planning).filter(m.Planning.id.in_(ids_from(payload))).all()
-            stations = w.pvc_station_codes(db)
-            if len(tasks) != len(ids_from(payload)) or any(not w.pvc_task(task, stations) for task in tasks):
-                w.fail("Affectation par lot réservée au PVC", 403)
+            stations = w.workshop_station_codes(db, scope)
+            if len(tasks) != len(ids_from(payload)) or any(not w.task_in_workshop(task, scope, stations) for task in tasks):
+                w.fail(f"Affectation par lot réservée à l’atelier {scope}", 403)
         return old
     plan, batch, tasks, user = assignment_plan(db, batch_id, payload, current_user, lock=True)
     if not plan["free_task_ids"]:

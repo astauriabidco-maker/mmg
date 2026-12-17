@@ -1,6 +1,8 @@
 export const PLIAGE_LEAD_ROLE = 'WORKSHOP_PLIAGE_LEAD';
 export const PVC_PLIAGE_LEAD_ROLE = 'WORKSHOP_PVC_PLIAGE_LEAD';
-export const SCOPED_WORKSHOP_ROLES = [PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE];
+export const ALU_LEAD_ROLE = 'WORKSHOP_ALU_LEAD';
+export const ALU_HOME = '/atelier/alu';
+export const SCOPED_WORKSHOP_ROLES = [PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE, ALU_LEAD_ROLE];
 export const PVC_HOME = '/atelier/pvc';
 export const PLIAGE_HOME = '/atelier/pliage';
 
@@ -86,6 +88,7 @@ export function shouldUseStockMobile() {
 
 export function getDefaultPathForUser(user) {
     const roles = getUserRoles(user);
+    if (roles.includes(ALU_LEAD_ROLE)) return ALU_HOME;
     if (roles.includes(PVC_PLIAGE_LEAD_ROLE)) return PVC_HOME;
     if (roles.includes(PLIAGE_LEAD_ROLE)) return PLIAGE_HOME;
     if (roles.some(role => MANAGER_ROLES.has(role))) return '/manager';

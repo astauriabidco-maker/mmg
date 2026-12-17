@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { InternalActivitiesManager } from '../components/WorkshopInternalActivities';
 import Button from '../components/ui/Button';
 import { useAuth } from '../context/AuthContext';
-import { PLIAGE_HOME, PVC_HOME } from '../utils/roleNavigation';
+import { ALU_HOME, PLIAGE_HOME, PVC_HOME } from '../utils/roleNavigation';
 import WorkshopSupervisorHeader from '../components/WorkshopSupervisorHeader';
 import WorkshopDispatchPage from './WorkshopDispatchPage';
 import WorkshopTasksPage from './WorkshopTasksPage';
@@ -13,7 +13,8 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
     const navigate = useNavigate();
     const [assignmentDraft, setAssignmentDraft] = useState({ dirty: false, busy: false });
     const pvc = workshop === 'PVC';
-    const workshopPath = pvc ? PVC_HOME : PLIAGE_HOME;
+    const alu = workshop === 'ALU';
+    const workshopPath = alu ? ALU_HOME : pvc ? PVC_HOME : PLIAGE_HOME;
     const personalSuffix = personal ? '/mes-taches' : '';
     const Workspace = personal ? 'div' : 'main';
     const assignmentBusy = useRef(false);
@@ -57,14 +58,14 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
                     logout();
                     navigate(user.kiosk ? '/atelier' : '/login', { replace: true });
                 }}>
-                <nav aria-label="Ateliers autorisés" className="mmg-supervisor-workshops">
+                {!alu && <nav aria-label="Ateliers autorisés" className="mmg-supervisor-workshops">
                     <Button className="min-h-12" aria-current={pvc ? 'page' : undefined}
                         variant="secondary" disabled={assignmentDraft.busy}
                         onClick={() => open(PVC_HOME + personalSuffix)}>Atelier PVC</Button>
                     <Button className="min-h-12" aria-current={!pvc ? 'page' : undefined}
                         variant="secondary" disabled={assignmentDraft.busy}
                         onClick={() => open(PLIAGE_HOME + personalSuffix)}>Atelier Pliage</Button>
-                </nav>
+                </nav>}
             </WorkshopSupervisorHeader>
             <div className="mmg-supervisor-frame mmg-supervisor-content">
                 {user.workshopOperatorEnabled && <nav aria-label="Mode de travail" className="mmg-supervisor-modes">
@@ -76,7 +77,7 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
                         disabled={assignmentDraft.busy} onClick={() => { if (!personal) open(workshopPath + '/mes-taches'); }}>Mes tâches</Button>
                 </nav>}
                 {personal ? <WorkshopTasksPage embedded workshop={workshop} onDraftChange={setAssignmentDraft} />
-                    : pvc ? <WorkshopDispatchPage scopedPVC onScopedDraftChange={setAssignmentDraft} /> : (
+                    : pvc || alu ? <WorkshopDispatchPage scopedWorkshop={workshop} onScopedDraftChange={setAssignmentDraft} /> : (
                     <section>
                         <h2 className="mb-4 text-2xl font-black">Atelier Pliage</h2>
                         <InternalActivitiesManager user={user} workshop="PLIAGE" onDraftChange={setAssignmentDraft} />

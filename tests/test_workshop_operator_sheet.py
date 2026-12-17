@@ -5,7 +5,7 @@ import fitz
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.core.security import get_current_user, get_pvc_dispatch_user
+from backend.core.security import get_current_user, get_pvc_dispatch_user, get_workshop_operator_user
 from backend.database import get_db
 from backend.routers.v2_workshop import router
 from backend.services import workshop_execution as workshop
@@ -36,7 +36,8 @@ def test_publish_crop_permissions_revision_and_withdrawal(db, monkeypatch, tmp_p
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = lambda: identity[0]
+    for dependency in (get_pvc_dispatch_user, get_current_user, get_workshop_operator_user):
+        app.dependency_overrides[dependency] = lambda: identity[0]
     client = TestClient(app)
     endpoint = f'/v2/workshop/orders/{order["id"]}/positions/{position["id"]}/operator-sheet'
     region = {"x0": 50, "y0": 80, "x1": 250, "y1": 290}

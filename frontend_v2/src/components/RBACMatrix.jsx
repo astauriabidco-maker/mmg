@@ -4,7 +4,7 @@ import api from '../services/api';
 import UserPinDialog from './UserPinDialog';
 import SupervisorOperatorAccessDialog from './SupervisorOperatorAccessDialog';
 import { useAuth } from '../context/AuthContext';
-import { PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE, SCOPED_WORKSHOP_ROLES, userHasAnyRole } from '../utils/roleNavigation';
+import { ALU_LEAD_ROLE, PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE, SCOPED_WORKSHOP_ROLES, userHasAnyRole } from '../utils/roleNavigation';
 
 const PLIAGE_STATION = 'AUTRES_PLIAGE';
 
@@ -68,6 +68,12 @@ const ROLE_PRESETS = [
 ];
 
 const ROLE_FALLBACKS = {
+    [ALU_LEAD_ROLE]: {
+        label: 'Chef ALU',
+        description: 'Répartir et suivre les commandes de fabrication ALU.',
+        scope: 'ALU',
+        permissions: [],
+    },
     [PLIAGE_LEAD_ROLE]: {
         label: 'Responsable Pliage',
         scope: 'AUTRES · Pliage',
@@ -137,7 +143,9 @@ export default function RBACMatrix() {
         send_invite: false,
     };
     const [newUserForm, setNewUserForm] = useState(emptyUserForm);
-    const pliageForm = SCOPED_WORKSHOP_ROLES.includes(newUserForm.role);
+    const scopedForm = SCOPED_WORKSHOP_ROLES.includes(newUserForm.role);
+    const aluForm = newUserForm.role === ALU_LEAD_ROLE;
+    const aluStation = stations.find(station => station.code === 'ALU_DEBIT' && station.material === 'ALU');
     const pliageStation = stations.find(station => station.code === PLIAGE_STATION && station.material === 'AUTRES');
     const [createdAccess, setCreatedAccess] = useState(null);
     const [applyingPreset, setApplyingPreset] = useState(null);
@@ -225,11 +233,18 @@ export default function RBACMatrix() {
             additional_roles: [],
             access_mode: isAtelier ? 'PIN' : 'EMAIL',
             send_invite: !isAtelier,
-            station_codes: isAtelier && !pliageForm ? newUserForm.station_codes : [],
+            station_codes: isAtelier && !scopedForm ? newUserForm.station_codes : [],
         });
     };
 
     const selectPrimaryRole = (role) => {
+        if (role === ALU_LEAD_ROLE) {
+            setNewUserForm({
+                ...newUserForm, role, accessType: 'ATELIER', additional_roles: [], station_codes: ['ALU_DEBIT'],
+                access_mode: 'PIN', pin: '', send_invite: false,
+            });
+            return;
+        }
         if (SCOPED_WORKSHOP_ROLES.includes(role)) {
             setNewUserForm({
                 ...newUserForm, role, accessType: 'BUREAU', additional_roles: [], station_codes: [PLIAGE_STATION],
@@ -240,7 +255,7 @@ export default function RBACMatrix() {
         setNewUserForm({
             ...newUserForm, role,
             additional_roles: newUserForm.additional_roles.filter(name => name !== role),
-            station_codes: pliageForm ? [] : newUserForm.station_codes,
+            station_codes: scopedForm ? [] : newUserForm.station_codes,
         });
     };
 
@@ -552,7 +567,7 @@ export default function RBACMatrix() {
                             </select>
                         </Field>
                         <Field label="Mode d'accès">
-                            <select value={newUserForm.access_mode} disabled={pliageForm} onChange={e => setNewUserForm({...newUserForm, access_mode: e.target.value})} className={inputClass}>
+                            <select value={newUserForm.access_mode} disabled={scopedForm} onChange={e => setNewUserForm({...newUserForm, access_mode: e.target.value})} className={inputClass}>
                                 <option value="PIN">PIN atelier</option>
                                 <option value="EMAIL">Email / invitation</option>
                                 <option value="HYBRID">PIN + email</option>
@@ -570,7 +585,7 @@ export default function RBACMatrix() {
                         <Field label="Poste / équipe">
                             <input value={newUserForm.job_title} onChange={e => setNewUserForm({...newUserForm, job_title: e.target.value})} className={inputClass} placeholder="Magasinier, achats..." />
                         </Field>
-                        {!pliageForm && <div className="lg:col-span-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                        {!scopedForm && <div className="lg:col-span-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-3">
                                 <div>
                                     <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Rôles complémentaires</p>
@@ -610,11 +625,14 @@ export default function RBACMatrix() {
                             <h3 className="font-black text-slate-900">Stations autorisées</h3>
                         </div>
                         <div className="grid grid-cols-1 gap-2 max-h-48 overflow-y-auto pr-1">
-                            {pliageForm && <p className="text-sm font-bold text-slate-800">
+                            {aluForm && <p className="text-sm font-bold text-slate-800">
+                                {aluStation ? 'ALU · Répartition des postes' : 'Configurez le poste Débit ALU pour activer ce profil.'}
+                            </p>}
+                            {scopedForm && !aluForm && <p className="text-sm font-bold text-slate-800">
                                 {pliageStation ? 'AUTRES · Pliage' : 'Créez le poste Pliage dans la gamme AUTRES pour activer ce profil.'}
                             </p>}
                             {newUserForm.role === PVC_PLIAGE_LEAD_ROLE && <p className="text-sm font-bold text-slate-800">PVC · Tous les postes</p>}
-                            {!pliageForm && stations.map(station => (
+                            {!scopedForm && stations.map(station => (
                                 <label key={station.code} className={`rounded-xl border px-3 py-2 flex items-center gap-3 cursor-pointer ${newUserForm.station_codes.includes(station.code) ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}>
                                     <input
                                         type="checkbox"
@@ -624,12 +642,13 @@ export default function RBACMatrix() {
                                     <span className="text-sm font-black">{station.display_name}</span>
                                 </label>
                             ))}
-                            {!pliageForm && stations.length === 0 && <p className="text-sm font-bold text-slate-400">Aucune station configurée.</p>}
+                            {!scopedForm && stations.length === 0 && <p className="text-sm font-bold text-slate-400">Aucune station configurée.</p>}
                         </div>
                         <label className="rounded-xl border border-slate-200 bg-white p-3 flex items-start gap-3 cursor-pointer">
                             <input
                                 type="checkbox"
                                 checked={newUserForm.send_invite}
+                                disabled={aluForm}
                                 onChange={e => setNewUserForm({...newUserForm, send_invite: e.target.checked, access_mode: e.target.checked && newUserForm.access_mode === 'PIN' ? 'HYBRID' : newUserForm.access_mode})}
                             />
                             <span>
@@ -637,7 +656,7 @@ export default function RBACMatrix() {
                                 <span className="block text-xs font-semibold text-slate-500 mt-1">Best-effort : la création réussit même si SMTP n'est pas configuré.</span>
                             </span>
                         </label>
-                        <button onClick={submitNewUser} disabled={!newUserForm.username || !newUserForm.role || (pliageForm && !pliageStation)} className="w-full py-4 rounded-xl bg-emerald-600 disabled:bg-slate-300 hover:bg-emerald-500 text-white font-black shadow-sm inline-flex justify-center items-center gap-2">
+                        <button onClick={submitNewUser} disabled={!newUserForm.username || !newUserForm.role || (scopedForm && (aluForm ? !aluStation : !pliageStation))} className="w-full py-4 rounded-xl bg-emerald-600 disabled:bg-slate-300 hover:bg-emerald-500 text-white font-black shadow-sm inline-flex justify-center items-center gap-2">
                             <Plus className="w-4 h-4" /> Créer l'utilisateur
                         </button>
                     </aside>
@@ -760,7 +779,7 @@ export default function RBACMatrix() {
                                                         {existingUser.workshop_operator_enabled ? 'Gérer l’accès opérateur' : 'Activer l’accès opérateur'}
                                                     </button>
                                                 )}
-                                                {existingUser.is_active && canEditPin && ['OPERATOR', 'DEBIT_OPERATOR', 'QUALITY_CONTROLLER', 'WORKSHOP_LEAD', 'MAGASINIER'].includes(existingUser.role) && (
+                                                {existingUser.is_active && canEditPin && ['OPERATOR', 'DEBIT_OPERATOR', 'QUALITY_CONTROLLER', 'WORKSHOP_LEAD', 'MAGASINIER', ALU_LEAD_ROLE].includes(existingUser.role) && (
                                                     <button type="button" onClick={() => { setPinNotice(''); setPinUser(existingUser); }}
                                                         className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
                                                         Modifier le PIN
@@ -883,8 +902,9 @@ export default function RBACMatrix() {
                                             </div>
                                         ) : SCOPED_WORKSHOP_ROLES.includes(selectedRole.name) ? (
                                             <div className="p-5 font-semibold text-slate-700">
+                                                {selectedRole.name === ALU_LEAD_ROLE && 'Répartir et suivre les commandes de l’atelier ALU.'}
                                                 {selectedRole.name === PVC_PLIAGE_LEAD_ROLE && 'Répartir et suivre les commandes de l’atelier PVC. '}
-                                                Créer, affecter et suivre les tâches du poste Pliage et lever leurs blocages.
+                                                {selectedRole.name !== ALU_LEAD_ROLE && 'Créer, affecter et suivre les tâches du poste Pliage et lever leurs blocages.'}
                                             </div>
                                         ) : Object.keys(selectedGroupedPermissions).length > 0 ? (
                                             Object.entries(selectedGroupedPermissions).map(([moduleName, modulePermissions]) => (

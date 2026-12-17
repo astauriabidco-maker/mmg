@@ -44,13 +44,15 @@ class KioskCredentials(BaseModel):
     pin: str = Field(min_length=4, max_length=4, pattern=r"^[0-9]{4}$", repr=False)
 
 def eligible_operator(user):
-    return security.scoped_workshop_operator(user) or (user.role == "OPERATOR" and user.is_active
+    return security.scoped_alu_kiosk_user(user) or security.scoped_workshop_operator(user) or (user.role == "OPERATOR" and user.is_active
             and set(user.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"})
             and user.access_mode in ("PIN", "HYBRID")
             and user.invitation_status == "ACTIVE" and bool(user.pin_hash))
 
 
 def operator_permissions(db, user):
+    if security.scoped_alu_kiosk_user(user):
+        return ["PROD_VIEW"]
     permissions = (security.supervisor_operator_permissions(db, user) if security.scoped_workshop_operator(user)
                    else security.get_permissions_for_roles(db, user.role_names))
     return permissions if "PROD_VIEW" in permissions and "*" not in permissions else None
@@ -60,7 +62,7 @@ def operator_permissions(db, user):
 def kiosk_operators(response: Response, db: Session = Depends(database.get_db), workshop: Workshop | None = None):
     # Shared welcome exposes names only, never hashes, contact details or grants.
     response.headers["Cache-Control"] = "no-store"
-    query = db.query(models.User).filter(models.User.role.in_(["OPERATOR", security.PVC_PLIAGE_LEAD_ROLE]), models.User.is_active.is_(True))
+    query = db.query(models.User).filter(models.User.role.in_(["OPERATOR", security.PVC_PLIAGE_LEAD_ROLE, security.ALU_LEAD_ROLE]), models.User.is_active.is_(True))
     if workshop is not None:
         query = query.options(selectinload(models.User.stations))
     users = [user for user in query.all() if eligible_operator(user) and operator_permissions(db, user)]
@@ -87,13 +89,13 @@ def kiosk_token(credentials: KioskCredentials, request: Request, response: Respo
     remaining = kiosk_rate_limiter.check_blocked(key)
     if remaining:
         raise HTTPException(429, "Trop de tentatives. Réessayez plus tard.", headers={"Retry-After": str(remaining)})
-    query = db.query(models.User).filter(models.User.role.in_(["OPERATOR", security.PVC_PLIAGE_LEAD_ROLE]), models.User.is_active.is_(True))
+    query = db.query(models.User).filter(models.User.role.in_(["OPERATOR", security.PVC_PLIAGE_LEAD_ROLE, security.ALU_LEAD_ROLE]), models.User.is_active.is_(True))
     if credentials.operator_id is not None:
         query = query.filter(models.User.id == credentials.operator_id)
     # Compatibility for terminals not yet refreshed during rollout; ambiguous PINs stay denied.
     candidates = query.all()
     supervisor_key = None
-    if credentials.operator_id is not None and candidates and security.scoped_workshop_operator(candidates[0]):
+    if credentials.operator_id is not None and candidates and candidates[0].role in security.SCOPED_WORKSHOP_ROLES:
         supervisor_key = ("workshop-supervisor", str(credentials.operator_id))
         remaining = kiosk_rate_limiter.check_blocked(supervisor_key)
         if remaining:
@@ -103,7 +105,7 @@ def kiosk_token(credentials: KioskCredentials, request: Request, response: Respo
         if not eligible_operator(user):
             continue
         scoped = security.scoped_workshop_operator(user)
-        if scoped and credentials.operator_id is None:
+        if user.role in security.SCOPED_WORKSHOP_ROLES and credentials.operator_id is None:
             continue
         pin_hash = user.workshop_operator_pin_hash if scoped else user.pin_hash
         try:
@@ -129,13 +131,14 @@ def kiosk_token(credentials: KioskCredentials, request: Request, response: Respo
     stations = [station.code for station in user.stations]
     scoped = security.scoped_workshop_operator(user)
     pin_hash = user.workshop_operator_pin_hash if scoped else user.pin_hash
+    assignment = scoped or security.scoped_alu_kiosk_user(user)
     token = security.create_access_token(
         {"sub": user.username, "role": user.role, "roles": user.role_names, "stations": stations,
-         "permissions": [] if scoped else permissions, "kiosk": True, "workshop_assignment": scoped},
+         "permissions": [] if assignment else permissions, "kiosk": True, "workshop_assignment": assignment},
         expires_delta=timedelta(minutes=30), credential_hash=pin_hash,
     )
     response.headers["Cache-Control"] = "no-store"
     return {"access_token": token, "token_type": "bearer", "username": user.username,
             "display_name": user.first_name or user.username, "role": user.role, "roles": user.role_names,
             "stations": stations, "permissions": permissions, "supervisor_operator": scoped,
-            "workshop_assignment": scoped}
+            "workshop_assignment": assignment}

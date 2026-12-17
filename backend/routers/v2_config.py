@@ -17,7 +17,7 @@ router = APIRouter(
     tags=["config"],
     dependencies=[Depends(security.get_current_user)],
 )
-PIN_ROLES = {"OPERATOR", "DEBIT_OPERATOR", "QUALITY_CONTROLLER", "WORKSHOP_LEAD", "MAGASINIER"}
+PIN_ROLES = {"OPERATOR", "DEBIT_OPERATOR", "QUALITY_CONTROLLER", "WORKSHOP_LEAD", "MAGASINIER", security.ALU_LEAD_ROLE}
 ACCESS_MODES = {"PIN", "EMAIL", "HYBRID"}
 
 def _config_user(db, current_user, roles, denial):
@@ -32,7 +32,7 @@ def _load_secondary_roles(db: Session, primary_role: str, additional_roles: List
     for role_name in additional_roles or []:
         normalized = (role_name or "").strip().upper()
         if normalized in security.SCOPED_WORKSHOP_ROLES:
-            raise HTTPException(400, "Les profils PVC et Pliage sont des profils principaux exclusifs.")
+            raise HTTPException(400, "Les profils Atelier à périmètre limité sont des profils principaux exclusifs.")
         if normalized and normalized != primary_role and normalized not in role_names:
             role_names.append(normalized)
     if not role_names:
@@ -44,8 +44,12 @@ def _load_secondary_roles(db: Session, primary_role: str, additional_roles: List
         raise HTTPException(400, f"Rôle(s) complémentaire(s) inconnu(s): {', '.join(missing)}")
     return roles
 
-def _validate_pliage_profile(user):
+def _validate_workshop_profile(user):
     if user.role not in security.SCOPED_WORKSHOP_ROLES:
+        return
+    if user.role == security.ALU_LEAD_ROLE:
+        if not security.valid_workshop_scope(user):
+            raise HTTPException(400, "Le Chef ALU utilise un PIN et le Débit ALU, sans station hors ALU ni rôle complémentaire.")
         return
     if not security.valid_pliage_scope(user):
         raise HTTPException(400, "Ce profil exige le poste Pliage comme poste de référence, sans rôle complémentaire.")
@@ -232,7 +236,7 @@ def create_user(
         stations = db.query(models.Station).filter(models.Station.code.in_(user.station_codes)).all()
         new_user.stations = stations
 
-    _validate_pliage_profile(new_user)
+    _validate_workshop_profile(new_user)
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
@@ -285,8 +289,8 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, db: Session = Dep
         primary_role = user_update.role.upper()
         if db_user.workshop_operator_enabled and primary_role != db_user.role:
             raise HTTPException(400, "Désactivez d’abord l’accès opérateur de ce chef d’atelier.")
-        if primary_role in security.SCOPED_WORKSHOP_ROLES and db_user.role not in security.SCOPED_WORKSHOP_ROLES and not user_update.pin:
-            raise HTTPException(400, "Définissez un mot de passe Bureau pour passer à Responsable Pliage.")
+        if primary_role in security.SCOPED_WORKSHOP_ROLES and primary_role != db_user.role and not user_update.pin:
+            raise HTTPException(400, "Définissez le secret correspondant au nouveau profil atelier.")
         db_user.role = primary_role
         db_user.secondary_roles = [role for role in db_user.secondary_roles if role.name != db_user.role]
     if user_update.weekly_hours is not None:
@@ -299,7 +303,7 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, db: Session = Dep
         db_user.secondary_roles = _load_secondary_roles(db, db_user.role, user_update.additional_roles)
     if user_update.pin:
         if db_user.role in security.SCOPED_WORKSHOP_ROLES:
-            _validate_user_secret(user_update.pin, db_user.role, "EMAIL")
+            _validate_user_secret(user_update.pin, db_user.role, db_user.access_mode)
         elif db_user.role in PIN_ROLES or user_update.role in PIN_ROLES:
             if not user_update.pin.isdigit() or len(user_update.pin) != 4:
                 raise HTTPException(400, "Le code PIN Opérateur doit être composé de 4 chiffres")
@@ -314,7 +318,7 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, db: Session = Dep
             raise HTTPException(400, "Modifiez les postes depuis l’accès opérateur de ce chef d’atelier.")
         stations = db.query(models.Station).filter(models.Station.code.in_(user_update.station_codes)).all()
         db_user.stations = stations
-    _validate_pliage_profile(db_user)
+    _validate_workshop_profile(db_user)
 
     db.commit()
     db.refresh(db_user)
@@ -432,11 +436,11 @@ def set_operator_access(
     if operator is None:
         raise HTTPException(404, "Utilisateur introuvable.")
     operator_account = operator.role == "OPERATOR" and set(operator.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"})
-    pliage_account = operator.role in security.SCOPED_WORKSHOP_ROLES and not operator.secondary_roles
-    if not (operator_account or pliage_account):
-        raise HTTPException(403, "Cette action est réservée aux opérateurs et aux responsables Pliage.")
-    if pliage_account and payload.is_active and not security.valid_pliage_scope(operator):
-        raise HTTPException(400, "Rattachez d’abord ce compte au seul poste Pliage dans AUTRES.")
+    scope_account = operator.role in security.SCOPED_WORKSHOP_ROLES and not operator.secondary_roles
+    if not (operator_account or scope_account):
+        raise HTTPException(403, "Cette action est réservée aux opérateurs et aux responsables d’atelier à périmètre limité.")
+    if scope_account and payload.is_active and not security.valid_workshop_scope(operator):
+        raise HTTPException(400, "Rétablissez les postes et le mode de connexion requis pour ce profil atelier.")
     if not payload.is_active and operator.is_active:
         if (
             db.query(models.WorkshopSession).filter_by(active_user_id=user_id).first()

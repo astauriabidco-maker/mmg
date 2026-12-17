@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from ..core.security import get_current_user, get_pvc_dispatch_user, get_workshop_operator_user
+from ..core.security import ALU_LEAD_ROLE, get_current_user, get_workshop_dispatch_user, get_workshop_operator_user
 from ..core.uploads import MAX_UPLOAD_BYTES, validate_content_type
 from ..core.websocket import manager
 from ..database import get_db
@@ -30,9 +30,9 @@ def view(db: Session = Depends(get_db), current_user: dict = Depends(get_current
     return current_user
 
 
-def dispatch_view(db: Session = Depends(get_db), current_user: dict = Depends(get_pvc_dispatch_user)):
+def dispatch_view(db: Session = Depends(get_db), current_user: dict = Depends(get_workshop_dispatch_user)):
     user = service.actor(db, current_user)
-    if not service.pvc_lead(user):
+    if not service.production_scope(user):
         service.require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
     return current_user
 
@@ -44,6 +44,10 @@ def operator_view(db: Session = Depends(get_db), current_user: dict = Depends(ge
 
 
 def visual_view(db: Session = Depends(get_db), current_user: dict = Depends(get_workshop_operator_user)):
+    if current_user.get("role") == ALU_LEAD_ROLE:
+        if current_user.get("kiosk") and current_user.get("workshop_assignment") is not True:
+            raise HTTPException(403, "Cette session ne donne pas accès à la répartition ALU.")
+        return dispatch_view(db, current_user)
     return operator_view(db, current_user) if current_user.get("kiosk") else dispatch_view(db, current_user)
 
 
@@ -257,8 +261,9 @@ def atelier_visual(position_id: int, detail: bool = False, part: operator_sheets
     position = db.get(models.Order, position_id)
     if position is None or position.workshop_batch is None:
         raise HTTPException(404, "Visuel atelier introuvable.")
-    if service.pvc_lead(user) and (not current_user.get("kiosk") or current_user.get("workshop_assignment") is True):
-        if not service.pvc_position(position):
+    scope = service.production_scope(user)
+    if scope and (not current_user.get("kiosk") or current_user.get("workshop_assignment") is True):
+        if not service.position_in_workshop(position, scope):
             raise HTTPException(404, "Visuel atelier introuvable.")
     elif not service.dispatcher(db, user):
         if not any(service.can_work_task(user, task) for task in service.operations(db, position_id)):
