@@ -231,9 +231,16 @@ def perform(db, user, action, payload, activity_id=None):
 
 
 def apply_transition(db, activity, user, action, payload, now):
-    if action == "assign":
+    if action in ("assign", "unassign"):
         if activity.status != "PENDING":
             execution.fail("L’affectation se modifie avant le premier démarrage.")
+        if action == "unassign":
+            if activity.category != "folding":
+                execution.fail("Retrait réservé à l’atelier PLIAGE.", 403)
+            if activity.assignee_id is None:
+                execution.fail("Cette tâche est déjà sans opérateur.")
+            activity.assignee_id = None
+            return None
         worker = current_operator(db, payload["operator_id"])
         if not eligible_operator(db, worker):
             execution.fail("L’opérateur sélectionné est inactif ou ne peut pas démarrer une tâche.", 422)

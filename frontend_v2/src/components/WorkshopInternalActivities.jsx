@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { UserMinus, UserRoundCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
@@ -148,20 +149,47 @@ function CreateActivity({ categories, writer, blocked, pliageOnly }) {
     </details>;
 }
 
-function AssignActivity({ activity, operators, writer, blocked }) {
+function AssignActivity({ activity, operators, writer, blocked, supervisor }) {
     const [operator, setOperator] = useState('');
+    const disabled = writer.locked || blocked;
+    const pliage = activity.category === 'folding' && supervisor;
+    const me = pliage && operators.find(item => item.username === supervisor.username);
+    const assigned = Boolean(activity.assignee_id);
+
+    function assign(id) {
+        writer.submit('PATCH', '/' + activity.id + '/assignment',
+            { revision: activity.revision, operator_id: id }, () => setOperator(''));
+    }
+
+    function unassign() {
+        if (activity.assignee_id !== me?.id && !window.confirm(
+            'Retirer l’affectation de ' + activity.assignee + ' pour « ' + activity.title + ' » ?'
+        )) return;
+        writer.submit('POST', '/' + activity.id + '/unassign',
+            { revision: activity.revision }, () => setOperator(''));
+    }
+
     return <form className="mt-3 flex flex-wrap items-end gap-3" aria-label={'Affectation de ' + activity.title}
         onSubmit={event => {
             event.preventDefault();
-            writer.submit('PATCH', '/' + activity.id + '/assignment',
-                { revision: activity.revision, operator_id: Number(operator) }, () => setOperator(''));
+            if (operator) assign(Number(operator));
         }}>
-        <label>Opérateur<select required className={fieldClass} value={operator} disabled={writer.locked || blocked}
+        {me && !assigned && <Button className="min-h-12" type="button" disabled={disabled}
+            onClick={() => assign(me.id)}>
+            <UserRoundCheck size={20} aria-hidden="true" /> Me l’attribuer
+        </Button>}
+        <label className="min-w-0 max-w-full">Opérateur<select required className={fieldClass} value={operator} disabled={disabled}
             onChange={event => setOperator(event.target.value)}>
             <option value="">Choisir un opérateur</option>
             {operators.map(item => <option key={item.id} value={item.id}>{item.label} · {item.username}</option>)}
         </select></label>
-        <Button type="submit" disabled={writer.locked || blocked || !operator}>{activity.assignee_id ? 'Réaffecter' : 'Affecter'}</Button>
+        <Button type="submit" disabled={disabled || !operator || Number(operator) === activity.assignee_id}>
+            {assigned ? 'Réaffecter' : 'Affecter'}
+        </Button>
+        {pliage && assigned && <Button className="min-h-12" type="button" variant="secondary" disabled={disabled}
+            onClick={unassign}>
+            <UserMinus size={20} aria-hidden="true" /> Retirer l’affectation
+        </Button>}
     </form>;
 }
 
@@ -214,7 +242,7 @@ export function InternalActivitiesManager({ user, workshop, onDraftChange }) {
                     <p className="mt-2">Opérateur {item.assignee || 'à choisir'} · Temps passé <strong aria-label="Temps passé">{clock(item, now, query.dataUpdatedAt)}</strong>
                         {item.estimated_minutes && <> · Prévu {item.estimated_minutes} min</>}</p>
                     {item.reason && <p className="mt-1 text-slate-700">Motif · {item.reason}</p>}
-                    {item.status === 'PENDING' && catalog.data && <AssignActivity activity={item} operators={item.category === 'folding'
+                    {item.status === 'PENDING' && catalog.data && <AssignActivity key={item.revision} activity={item} supervisor={pliageOnly ? user : null} operators={item.category === 'folding'
                         ? catalog.data.operators.filter(operator => item.station_code === 'PLIAGE_COUPE' ? operator.pliage_cutting : operator.pliage)
                         : catalog.data.operators.filter(operator => !operator.pliage_only)}
                         writer={writer} blocked={query.isError || catalog.isError} />}

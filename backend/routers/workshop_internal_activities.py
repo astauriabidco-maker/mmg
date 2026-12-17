@@ -82,6 +82,11 @@ def assign(activity_id: int, payload: Assignment, db: Session = Depends(get_db),
     return mutate(db, user, "assign", payload, activity_id)
 
 
+@router.post("/{activity_id}/unassign", dependencies=[Depends(require_lead_session)])
+def unassign(activity_id: int, payload: VersionedAction, db: Session = Depends(get_db), user=Depends(current_actor)):
+    return mutate(db, user, "unassign", payload, activity_id)
+
+
 @router.post("/{activity_id}/{action}")
 def act(activity_id: int, action: Literal["start", "pause", "block", "unblock", "complete"],
         payload: ActivityAction, db: Session = Depends(get_db), user=Depends(current_actor),

@@ -468,7 +468,23 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     assert api.get(PATH + "?workshop=AUTRES", headers=operator).json() == []
     assert any(item["id"] == user_id for item in api.get("/workshop-kiosk/operators?workshop=PLIAGE").json())
     assert all(item["id"] != user_id for item in api.get("/workshop-kiosk/operators?workshop=AUTRES").json())
+    remove = route + "/unassign"
+    request = {"revision": assigned_folding["revision"]}
+    send(api, "POST", remove, legacy_session, request, expected=403)
+    send(api, "POST", remove, worker, request, expected=403)
+    send(api, "POST", remove, operator, {"revision": 1}, expected=409)
+    key = str(uuid4())
+    freed = send(api, "POST", remove, operator, request, request_id=key)
+    assert freed["assignee_id"] is None and freed["assignee"] is None
+    assert freed["status"] == "PENDING" and freed["elapsed_seconds"] == 0
+    assert freed["revision"] == assigned_folding["revision"] + 1
+    assert api.get(PATH + "?workshop=PLIAGE", headers=operator).json() == []
+    assert send(api, "POST", remove, operator, request, request_id=key) == freed
+    send(api, "POST", remove, operator, {"revision": freed["revision"]}, expected=409)
+    assigned_folding = send(api, "PATCH", route + "/assignment", operator,
+                            {"revision": freed["revision"], "operator_id": user_id})
     running = send(api, "POST", route + "/start", operator, {"revision": assigned_folding["revision"]})
+    send(api, "POST", remove, operator, {"revision": running["revision"]}, expected=409)
     assert running["status"] == "IN_PROGRESS" and running["assignee_id"] == user_id
     assert api.patch(access_route, headers=admin, json={}).status_code == 409
     finished = send(api, "POST", route + "/complete", operator, {"revision": running["revision"]})
@@ -480,6 +496,12 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     assert api.get("/v2/workshop/orders", headers=operator).status_code == 401
     assert api.get("/v2/workshop/orders", headers=chief).status_code == 200
     assert api.get("/v2/workshop/tasks", headers=chief).status_code == 403
+
+
+def test_unassign_does_not_change_autres(client, db):
+    item = assigned(client, db)
+    send(client, "POST", f"/{item['id']}/unassign", OFFICE, {"revision": item["revision"]}, expected=403)
+    assert client.get(PATH + "?mine=true&workshop=AUTRES", headers=WORKER).json() == [item]
 
 
 def test_pliage_cutting_is_a_separate_station_and_uses_its_own_eligibility(client, db):
@@ -510,6 +532,11 @@ def test_pliage_cutting_is_a_separate_station_and_uses_its_own_eligibility(clien
     assigned_item = send(client, "PATCH", route + "/assignment", OFFICE, {"operator_id": alice.id, "revision": 1})
     assert client.get(PATH + "?mine=true&workshop=AUTRES", headers=WORKER).json() == []
     assert client.get(PATH + "?mine=true&workshop=PLIAGE", headers=WORKER).json() == [assigned_item]
+    freed = send(client, "POST", route + "/unassign", OFFICE, {"revision": assigned_item["revision"]})
+    assert freed["assignee_id"] is None and freed["station_code"] == cutting.code
+    assert client.get(PATH + "?mine=true&workshop=PLIAGE", headers=WORKER).json() == []
+    assigned_item = send(client, "PATCH", route + "/assignment", OFFICE,
+                         {"operator_id": alice.id, "revision": freed["revision"]})
     started = send(client, "POST", route + "/start", WORKER, {"revision": assigned_item["revision"]})
     completed = send(client, "POST", route + "/complete", WORKER, {"revision": started["revision"]})
     assert completed["status"] == "COMPLETED"
