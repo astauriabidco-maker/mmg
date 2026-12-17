@@ -48,7 +48,11 @@ from .. import models
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 PLIAGE_LEAD_ROLE = "WORKSHOP_PLIAGE_LEAD"
 PVC_PLIAGE_LEAD_ROLE = "WORKSHOP_PVC_PLIAGE_LEAD"
-SCOPED_WORKSHOP_ROLES = frozenset({PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE})
+ALU_LEAD_ROLE = "WORKSHOP_ALU_LEAD"
+ALU_LEAD_STATION_CODE = "ALU_DEBIT"
+PLIAGE_SUPERVISOR_ROLES = frozenset({PLIAGE_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE})
+PRODUCTION_SUPERVISOR_MATERIALS = {PVC_PLIAGE_LEAD_ROLE: "PVC", ALU_LEAD_ROLE: "ALU"}
+SCOPED_WORKSHOP_ROLES = PLIAGE_SUPERVISOR_ROLES | {ALU_LEAD_ROLE}
 PLIAGE_STATION_CODE = "AUTRES_PLIAGE"
 PLIAGE_CUTTING_STATION_CODE = "PLIAGE_COUPE"
 SCOPED_OPERATOR_PERMISSIONS = frozenset({"PROD_VIEW", "planning:start", "planning:pause", "planning:stop", "planning:report_issue"})
@@ -67,7 +71,7 @@ def is_pliage_workshop_station(station):
 
 
 def valid_pliage_scope(user):
-    if user.role not in SCOPED_WORKSHOP_ROLES or user.secondary_roles:
+    if user.role not in PLIAGE_SUPERVISOR_ROLES or user.secondary_roles:
         return False
     if sum(is_pliage_station(station) for station in user.stations) != 1:
         return False
@@ -77,6 +81,24 @@ def valid_pliage_scope(user):
             and any(station.material == models.StationRange.PVC for station in user.stations)
             and all(is_pliage_workshop_station(station) or station.material == models.StationRange.PVC
                     for station in user.stations))
+
+
+def valid_workshop_scope(user):
+    if user.role != ALU_LEAD_ROLE:
+        return valid_pliage_scope(user)
+    return (
+        not user.secondary_roles
+        and not user.workshop_operator_enabled
+        and user.access_mode == "PIN"
+        and any(s.code == ALU_LEAD_STATION_CODE for s in user.stations)
+        and all(s.material == models.StationRange.ALU for s in user.stations)
+    )
+
+
+def scoped_alu_kiosk_user(user):
+    return (user.role == ALU_LEAD_ROLE and user.is_active
+            and user.invitation_status == "ACTIVE" and bool(user.pin_hash)
+            and valid_workshop_scope(user))
 
 
 def scoped_workshop_operator(user):
@@ -103,8 +125,13 @@ def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped
     if scoped_user != scoped_token:
         raise HTTPException(401, "Session expirée après modification du profil")
     if scoped_user and payload.get("kiosk") is True:
-        if not scoped_workshop_operator(user) or not hmac.compare_digest(
-            str(payload.get("cv", "")), _credential_version(user.workshop_operator_pin_hash)
+        pin_hash = None
+        if scoped_alu_kiosk_user(user):
+            pin_hash = user.pin_hash
+        elif scoped_workshop_operator(user):
+            pin_hash = user.workshop_operator_pin_hash
+        if not pin_hash or not hmac.compare_digest(
+            str(payload.get("cv", "")), _credential_version(pin_hash)
         ):
             raise HTTPException(401, "Session opérateur expirée")
         if not allow_scoped_kiosk or (require_workshop_assignment and payload.get("workshop_assignment") is not True):
@@ -115,23 +142,27 @@ def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped
         raise HTTPException(status_code=401, detail="Session expirée après réinitialisation")
     if payload.get("supervisor_kiosk"):
         raise HTTPException(401, "Reconnectez-vous à la borne avec votre PIN.")
-    if scoped_user and (user.role not in scoped_roles or not valid_pliage_scope(user)):
-        area = "PVC et PLIAGE" if user.role == PVC_PLIAGE_LEAD_ROLE else "PLIAGE"
+    if scoped_user and (user.role not in scoped_roles or not valid_workshop_scope(user)):
+        area = {PVC_PLIAGE_LEAD_ROLE: "PVC et PLIAGE", ALU_LEAD_ROLE: "ALU"}.get(user.role, "PLIAGE")
         raise HTTPException(403, f"Accès réservé à {area}")
     return payload
 
 
 def get_internal_activity_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    return authenticate_token(token, db, scoped_roles=SCOPED_WORKSHOP_ROLES, allow_scoped_kiosk=True)
+    return authenticate_token(token, db, scoped_roles=PLIAGE_SUPERVISOR_ROLES, allow_scoped_kiosk=True)
 
 
 def get_workshop_operator_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    return authenticate_token(token, db, scoped_roles=(PVC_PLIAGE_LEAD_ROLE,), allow_scoped_kiosk=True)
+    return authenticate_token(token, db, scoped_roles=(PVC_PLIAGE_LEAD_ROLE, ALU_LEAD_ROLE), allow_scoped_kiosk=True)
 
 
-def get_pvc_dispatch_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    return authenticate_token(token, db, scoped_roles=(PVC_PLIAGE_LEAD_ROLE,),
+def get_workshop_dispatch_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    return authenticate_token(token, db, scoped_roles=PRODUCTION_SUPERVISOR_MATERIALS,
                               allow_scoped_kiosk=True, require_workshop_assignment=True)
+
+
+# Compatibility for callers of the original restricted dispatch dependency.
+get_pvc_dispatch_user = get_workshop_dispatch_user
 
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):

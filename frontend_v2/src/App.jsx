@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import VisualFoundation from './components/VisualFoundation';
 import FloatingInsightAssistant from './components/FloatingInsightAssistant';
-import { getDefaultManagerView, getDefaultPathForUser, PLIAGE_HOME, PLIAGE_LEAD_ROLE, PVC_HOME, PVC_PLIAGE_LEAD_ROLE, userHasAnyRole, userHasRole } from './utils/roleNavigation';
+import { ALU_HOME, ALU_LEAD_ROLE, getDefaultManagerView, getDefaultPathForUser, PLIAGE_HOME, PLIAGE_LEAD_ROLE, PVC_HOME, PVC_PLIAGE_LEAD_ROLE, userHasAnyRole, userHasRole } from './utils/roleNavigation';
 
 const WorkshopKioskPage = lazy(() => import('./pages/WorkshopKioskPage'));
 const Login = lazy(() => import('./pages/Login'));
@@ -78,6 +78,12 @@ const DefaultDashboardRedirect = () => {
 function UserRoutes({ children }) {
     const { user } = useAuth();
     const { pathname, search } = useLocation();
+    if (userHasRole(user, ALU_LEAD_ROLE)) {
+        return <Routes>
+            <Route path={ALU_HOME} element={<WorkshopPvcPliagePage workshop="ALU" />} />
+            <Route path="*" element={<Navigate to={ALU_HOME} replace />} />
+        </Routes>;
+    }
     if (userHasRole(user, PVC_PLIAGE_LEAD_ROLE)) {
         if (user.kiosk && !user.workshopAssignmentEnabled) {
             return <Routes>

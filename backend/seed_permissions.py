@@ -29,6 +29,7 @@ def seed_permissions():
             {"name": "DEBIT_OPERATOR", "description": "Opérateur débit autorisé à consommer les réservations atelier"},
             {"name": "QUALITY_CONTROLLER", "description": "Contrôle qualité atelier"},
             {"name": "WORKSHOP_LEAD", "description": "Chef d'équipe atelier"},
+            {"name": security.ALU_LEAD_ROLE, "description": "Chef d’atelier ALU · Répartition ALU uniquement"},
             {"name": security.PLIAGE_LEAD_ROLE, "description": "Responsable Pliage dans AUTRES"},
             {"name": security.PVC_PLIAGE_LEAD_ROLE, "description": "Chef PVC et responsable Pliage dans AUTRES"},
         ]

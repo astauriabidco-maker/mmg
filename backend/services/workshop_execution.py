@@ -82,32 +82,36 @@ def pvc_lead(user):
     return user.role == security.PVC_PLIAGE_LEAD_ROLE
 
 
+def production_scope(user):
+    return security.PRODUCTION_SUPERVISOR_MATERIALS.get(user.role)
+
+
 def require_assignment(db, user):
-    if not pvc_lead(user):
+    if not production_scope(user):
         require(db, user, "planning:assign", "PROD_EDIT")
 
 
-def pvc_station_codes(db):
-    return {code for (code,) in db.query(m.Station.code).filter_by(material=m.StationRange.PVC)}
+def workshop_station_codes(db, material):
+    return {code for (code,) in db.query(m.Station.code).filter_by(material=m.StationRange(material))}
 
 
-def pvc_task(task, stations):
-    return value(task.order.material) == "PVC" and task.station in stations
+def task_in_workshop(task, material, stations):
+    return value(task.order.material) == material and task.station in stations
 
 
-def pvc_position(position):
-    return value(position.material) == "PVC" and position.workshop_batch.status not in ("DRAFT", "CANCELLED")
+def position_in_workshop(position, material):
+    return value(position.material) == material and position.workshop_batch.status not in ("DRAFT", "CANCELLED")
 
 
-def require_pvc_batch(batch):
-    if not any(pvc_position(position) for position in batch.positions):
+def require_workshop_batch(batch, material):
+    if not any(position_in_workshop(position, material) for position in batch.positions):
         fail("Dossier atelier introuvable", 404)
 
 
-def is_pvc_operator(db, user):
+def is_workshop_operator(db, user, material):
     return ((user.role == "OPERATOR" or security.scoped_workshop_operator(user))
             and operator_permitted(db, user, "planning:start")
-            and any(s.material == m.StationRange.PVC for s in user.stations))
+            and any(value(s.material) == material for s in user.stations))
 
 
 def has_quantity_shares(task):
@@ -531,14 +535,14 @@ def get_exception_assessment(db, batch_id, current_user):
     return load_exception_assessment(order, (order["bureau_review"] or {}).get("review") or {})
 
 
-def list_pvc_orders(db):
+def list_scoped_orders(db, material):
     batches = (db.query(m.WorkshopBatch)
                .filter(m.WorkshopBatch.status.notin_(("DRAFT", "CANCELLED")),
-                       m.WorkshopBatch.positions.any(m.Order.material == m.MaterialType.PVC))
+                       m.WorkshopBatch.positions.any(m.Order.material == m.MaterialType(material)))
                .options(selectinload(m.WorkshopBatch.positions)).order_by(m.WorkshopBatch.id.desc()).all())
-    positions = {batch.id: [p for p in batch.positions if value(p.material) == "PVC"] for batch in batches}
+    positions = {batch.id: [p for p in batch.positions if value(p.material) == material] for batch in batches}
     snapshot = _load_execution_snapshot(db, [p.id for rows in positions.values() for p in rows])
-    stations = pvc_station_codes(db)
+    stations = workshop_station_codes(db, material)
     snapshot["operations"] = {key: [task for task in tasks if task.station in stations]
                               for key, tasks in snapshot["operations"].items()}
     allowed_ids = {task.id for tasks in snapshot["operations"].values() for task in tasks}
@@ -562,10 +566,11 @@ def list_pvc_orders(db):
 
 def list_orders(db, current_user, bureau=False):
     user = actor(db, current_user)
-    if pvc_lead(user):
+    scope = production_scope(user)
+    if scope:
         if bureau:
-            fail("Cet accès est réservé à l’atelier PVC.", 403)
-        return list_pvc_orders(db)
+            fail(f"Cet accès est réservé à l’atelier {scope}.", 403)
+        return list_scoped_orders(db, scope)
     require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
     if not dispatcher(db, user):
         fail("Accès bureau ou répartition requis", 403)
@@ -672,17 +677,17 @@ def list_tasks(db, current_user, mine=True):
 
 def resources(db, current_user):
     user = actor(db, current_user)
-    scoped = pvc_lead(user)
+    scoped = production_scope(user)
     if not scoped:
         require(db, user, "PROD_VIEW", "SALES_EDIT", "planning:assign", "PROD_EDIT")
-    is_dispatcher = scoped or dispatcher(db, user)
+    is_dispatcher = bool(scoped) or dispatcher(db, user)
     users = db.query(m.User).filter_by(is_active=True).options(selectinload(m.User.stations)).all() if is_dispatcher else [user]
     lead_names = [" ".join(filter(None, [u.first_name, u.last_name])) or u.username for u in users
-                  if pvc_lead(u) and security.valid_pliage_scope(u)] if is_dispatcher else []
-    users = [u for u in users if is_pvc_operator(db, u)] if scoped else [u for u in users if operator_permitted(db, u, "planning:start")]
+                  if pvc_lead(u) and security.valid_pliage_scope(u)] if is_dispatcher and scoped != "ALU" else []
+    users = [u for u in users if is_workshop_operator(db, u, scoped)] if scoped else [u for u in users if operator_permitted(db, u, "planning:start")]
     stations = db.query(m.Station).order_by(m.Station.order_index, m.Station.id).all()
     if scoped:
-        stations = [s for s in stations if s.material == m.StationRange.PVC]
+        stations = [s for s in stations if value(s.material) == scoped]
     elif not is_dispatcher:
         stations = [s for s in stations if s.code in station_codes(user)]
     allowed_stations = {s.code for s in stations}
@@ -870,9 +875,9 @@ def locked_task(db, task_id):
 def assign_position(db, position_id, username, expected_revision, current_user):
     user = actor(db, current_user)
     require_assignment(db, user)
-    scoped = pvc_lead(user)
+    scoped = production_scope(user)
     position = db.query(m.Order).filter(m.Order.id == position_id, m.Order.batch_id.isnot(None)).first()
-    if not position or (scoped and not pvc_position(position)):
+    if not position or (scoped and not position_in_workshop(position, scoped)):
         fail("Position atelier introuvable", 404)
     batch = batch_by_id(db, position.batch_id, lock=True)
     if batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS"):
@@ -885,9 +890,9 @@ def assign_position(db, position_id, username, expected_revision, current_user):
         fail("Opérateur inactif ou non autorisé à démarrer une opération", 422)
     eligible_stations = station_codes(operator)
     if scoped:
-        if not is_pvc_operator(db, operator):
-            fail("Opérateur non habilité en PVC", 422)
-        eligible_stations &= pvc_station_codes(db)
+        if not is_workshop_operator(db, operator, scoped):
+            fail(f"Opérateur non habilité en {scoped}", 422)
+        eligible_stations &= workshop_station_codes(db, scoped)
     tasks = db.query(m.Planning).filter(
         m.Planning.order_id == position.id, m.Planning.workshop_sequence.isnot(None),
     ).order_by(m.Planning.workshop_sequence).populate_existing().with_for_update().all()
@@ -908,14 +913,14 @@ def assign_position(db, position_id, username, expected_revision, current_user):
 def order_assignment_plan(db, batch_id, username, expected_revision, material, current_user, lock=False):
     user = actor(db, current_user)
     require_assignment(db, user)
-    scoped = pvc_lead(user)
-    if scoped and material != "PVC":
-        fail("Affectation réservée à l’atelier PVC", 403)
+    scoped = production_scope(user)
+    if scoped and material != scoped:
+        fail(f"Affectation réservée à l’atelier {scoped}", 403)
     if material != "ALL" and material not in WORKSHOP_MATERIALS:
         fail("Périmètre atelier invalide", 422)
     batch = batch_by_id(db, batch_id, lock=lock)
     if scoped:
-        require_pvc_batch(batch)
+        require_workshop_batch(batch, scoped)
     if batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS"):
         fail("Le dossier doit être diffusé et ouvert")
     if batch.revision != expected_revision:
@@ -932,9 +937,9 @@ def order_assignment_plan(db, batch_id, username, expected_revision, material, c
         query = query.populate_existing().with_for_update()
     tasks = query.all()
     if scoped:
-        if not is_pvc_operator(db, operator):
-            fail("Opérateur non habilité en PVC", 422)
-        stations = pvc_station_codes(db)
+        if not is_workshop_operator(db, operator, scoped):
+            fail(f"Opérateur non habilité en {scoped}", 422)
+        stations = workshop_station_codes(db, scoped)
         tasks = [task for task in tasks if task.station in stations]
     by_id = {position.id: position for position in positions}
     allowed = station_codes(operator)
@@ -986,17 +991,17 @@ def assign_order(db, batch_id, username, expected_revision, material, current_us
 def assign_task(db, task_id, payload, current_user):
     user = actor(db, current_user)
     require_assignment(db, user)
-    scoped = pvc_lead(user)
+    scoped = production_scope(user)
     if scoped:
-        stations = pvc_station_codes(db)
+        stations = workshop_station_codes(db, scoped)
         candidate = db.get(m.Planning, task_id)
-        if candidate is None or candidate.order is None or not pvc_task(candidate, stations) or not (
-            candidate.order.workshop_batch and pvc_position(candidate.order)
+        if candidate is None or candidate.order is None or not task_in_workshop(candidate, scoped, stations) or not (
+            candidate.order.workshop_batch and position_in_workshop(candidate.order, scoped)
         ):
             fail("Opération atelier introuvable", 404)
     task, batch = locked_task(db, task_id)
-    if scoped and (not pvc_task(task, stations) or batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS")):
-        fail("Opération atelier fermée ou hors PVC", 404)
+    if scoped and (not task_in_workshop(task, scoped, stations) or batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS")):
+        fail(f"Opération atelier fermée ou hors {scoped}", 404)
     if value(task.status) in ("IN_PROGRESS", "DONE"):
         fail("Opération active ou terminée : affectation verrouillée")
     if has_quantity_shares(task):
@@ -1007,8 +1012,8 @@ def assign_task(db, task_id, payload, current_user):
         operator = db.query(m.User).filter_by(username=target, is_active=True).first()
         if not operator or task.station not in station_codes(operator) or not operator_permitted(db, operator, "planning:start"):
             fail("Opérateur non autorisé sur ce poste", 422)
-        if scoped and not is_pvc_operator(db, operator):
-            fail("Opérateur non habilité en PVC", 422)
+        if scoped and not is_workshop_operator(db, operator, scoped):
+            fail(f"Opérateur non habilité en {scoped}", 422)
         if team and operator.team != team:
             fail("Opérateur extérieur à l'équipe", 422)
     if team:
@@ -1025,7 +1030,7 @@ def assign_task(db, task_id, payload, current_user):
         if names and (not target or target in names):
             fail("Choisissez un responsable distinct des participants", 422)
         if len(participants) != len(names) or any(task.station not in station_codes(u) or
-                not permitted(db, u, "planning:start") or (scoped and not is_pvc_operator(db, u))
+                not permitted(db, u, "planning:start") or (scoped and not is_workshop_operator(db, u, scoped))
                 for u in participants):
             fail("Participant inactif ou non habilité sur ce poste", 422)
     elif task.workshop_members and (not target or any(
