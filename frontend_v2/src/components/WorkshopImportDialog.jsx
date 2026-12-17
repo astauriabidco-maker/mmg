@@ -57,11 +57,13 @@ function PrivateVisual({ url }) {
 
 export default function WorkshopImportDialog({ open, onClose, onImported }) {
     const [file, setFile] = useState(null);
-    const [pair, setPair] = useState(false);
+    const [mode, setMode] = useState('order');
+    const pair = mode !== 'order';
+    const pvc = mode === 'pvc-proges';
     const [ticket, setTicket] = useState(null);
     const [ticketOpen, setTicketOpen] = useState(false);
     const switchMode = event => {
-        setPair(event.target.checked);
+        setMode(event.target.value);
         setFile(null);
         setTicket(null);
         setError('');
@@ -77,7 +79,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
     useEffect(() => {
         if (!open) {
             request.current?.abort();
-            setSourceOpen(false); setTicketOpen(false); setPair(false); setTicket(null); setFile(null); setPreview(null); setForm(null); setError(''); setBusy(false); setCreated(null);
+            setSourceOpen(false); setTicketOpen(false); setMode('order'); setTicket(null); setFile(null); setPreview(null); setForm(null); setError(''); setBusy(false); setCreated(null);
         }
         return () => request.current?.abort();
     }, [open]);
@@ -86,6 +88,10 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
     }, [open]);
     if (!open) return null;
 
+    const previewPositions = form?.positions.map(position => ({
+        ...position, order_reference: form.reference, order_priority: Number(form.priority), due_date: form.due_date,
+        operator_sheet: preview.operator_previews?.[position.source_position_index],
+    }));
     const editPosition = (index, field, value) => setForm(current => ({ ...current,
         positions: current.positions.map((position, offset) => offset === index ? { ...position, [field]: value } : position),
     }));
@@ -97,6 +103,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
         const data = new FormData();
         data.append(pair ? 'plan' : 'file', file);
         if (pair) data.append('workshop_ticket', ticket);
+        if (pvc) data.append('source_format', mode);
         try {
             const response = await api.post(pair ? '/v2/workshop-imports/manufacturing-preview' : '/v2/workshop-imports/preview', data, { signal: controller.signal });
             if (controller.signal.aborted) return;
@@ -148,12 +155,18 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                     <p>Le bureau peut maintenant le libérer pour répartition.</p>
                     <button type="button" onClick={onClose} className="mt-4 px-4 py-2 rounded-lg bg-green-800 text-white">Fermer</button>
                 </div> : !preview ? <form onSubmit={upload} className="space-y-4">
-                    <label className="flex items-center gap-3"><input type="checkbox" checked={pair} disabled={busy} onChange={switchMode} />Plan d’affaire et bon d’atelier (ALU)</label>
-                    <label className="block font-medium" htmlFor="workshop-pdf">{pair ? 'Plan d’affaire (PDF)' : 'PDF de commande (10 Mo maximum)'}</label>
-                    <input key={String(pair)} ref={fileInput} id="workshop-pdf" type="file" accept=".pdf,application/pdf" disabled={busy}
+                    <div><label className="block font-medium" htmlFor="workshop-import-mode">Type de documents</label>
+                        <select id="workshop-import-mode" className={inputClass} value={mode} disabled={busy} onChange={switchMode}>
+                            <option value="order">PDF de commande</option>
+                            <option value="alu">Plan d’affaire et bon d’atelier (ALU)</option>
+                            <option value="pvc-proges">Croquis et fiche de fabrication (PVC PROGES)</option>
+                        </select>
+                    </div>
+                    <label className="block font-medium" htmlFor="workshop-pdf">{pvc ? 'Croquis des châssis (PDF)' : pair ? 'Plan d’affaire (PDF)' : 'PDF de commande (10 Mo maximum)'}</label>
+                    <input key={mode} ref={fileInput} id="workshop-pdf" type="file" accept=".pdf,application/pdf" disabled={busy}
                         onChange={event => { setFile(event.target.files?.[0] || null); setError(''); }} className={inputClass} required />
-                    {pair && <div>
-                        <label className="block font-medium" htmlFor="workshop-ticket">Bon d’atelier (PDF)</label>
+                    {pair && <div key={mode}>
+                        <label className="block font-medium" htmlFor="workshop-ticket">{pvc ? 'Fiche de fabrication (PDF)' : 'Bon d’atelier (PDF)'}</label>
                         <input id="workshop-ticket" type="file" accept=".pdf,application/pdf" disabled={busy} required
                             onChange={event => setTicket(event.target.files?.[0] || null)} />
                     </div>}
@@ -162,9 +175,9 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                     <button type="submit" disabled={!file || busy || (pair && !ticket)} className="inline-flex gap-2 px-4 py-2 bg-indigo-700 text-white rounded-lg disabled:opacity-40">
                         <Upload size={18} />{busy ? 'Analyse du PDF…' : 'Extraire et prévisualiser'}</button>
                 </form> : <form onSubmit={confirm} className="space-y-5">
-                    <details className="rounded-lg border p-3" onToggle={event => setSourceOpen(event.currentTarget.open)}><summary className="cursor-pointer font-medium">{pair ? 'Consulter le plan d’affaire' : 'Consulter le PDF source'}</summary>{sourceOpen && <WorkshopPrivateDocument sourceId={preview.source_id} />}</details>
+                    <details className="rounded-lg border p-3" onToggle={event => setSourceOpen(event.currentTarget.open)}><summary className="cursor-pointer font-medium">{pvc ? 'Consulter le croquis des châssis' : pair ? 'Consulter le plan d’affaire' : 'Consulter le PDF source'}</summary>{sourceOpen && <WorkshopPrivateDocument sourceId={preview.source_id} />}</details>
                     {pair && <details className="rounded-lg border p-3" onToggle={event => setTicketOpen(event.currentTarget.open)}>
-                        <summary className="cursor-pointer font-medium">Consulter le bon d’atelier</summary>{ticketOpen && <WorkshopPrivateDocument sourceId={preview.source_id} workshopTicket />}
+                        <summary className="cursor-pointer font-medium">{pvc ? 'Consulter la fiche de fabrication' : 'Consulter le bon d’atelier'}</summary>{ticketOpen && <WorkshopPrivateDocument sourceId={preview.source_id} workshopTicket />}
                     </details>}
                     <div className="space-y-5">
                     {!!preview.warnings?.length && <div role="status" className="bg-amber-50 text-amber-900 rounded-lg p-3">
@@ -190,10 +203,8 @@ export default function WorkshopImportDialog({ open, onClose, onImported }) {
                         <div className="flex justify-between items-center"><h4 className="font-semibold">Position {position.reference} · page {position.source_page}</h4>
                             <button type="button" hidden={pair} aria-label={`Retirer la position ${position.reference}`} disabled={busy} onClick={() => setForm({ ...form, positions: form.positions.filter((_, offset) => offset !== index) })} className="p-2 text-red-700"><Trash2 size={18} /></button></div>
                         {!!position.warnings?.length && <p className="text-sm text-amber-800 bg-amber-50 p-2 rounded-lg">{position.warnings.join(' ')}</p>}
-                        {preview.operator_previews?.[position.source_position_index] && <WorkshopManufacturingPreview position={{
-                            ...position, order_reference: form.reference, order_priority: Number(form.priority), due_date: form.due_date,
-                            operator_sheet: preview.operator_previews[position.source_position_index],
-                        }} />}
+                        {previewPositions[index].operator_sheet && <WorkshopManufacturingPreview position={previewPositions[index]}
+                            positions={pvc ? previewPositions : undefined} />}
                         <div className="grid lg:grid-cols-2 gap-4">
                             <PrivateVisual url={position.visual_url} />
                             <div className="grid grid-cols-2 gap-3">

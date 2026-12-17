@@ -54,8 +54,9 @@ def bureau_blockers(reference, client, positions, envelope):
             if not p.get('system_type') or not p.get('color'): missing('système et finition requis')
             if not row.get('opening', '').strip(): missing('sens d’ouverture et vue de référence requis')
             if not row.get('technical_document', '').strip(): missing('référence du plan ou document technique contrôlé requise')
-        if ref in source.get("manufacturing_positions", {}) and row.get("operator_sheet", {}).get("layout") != "alu-manufacturing":
-            missing("fiche plan d’affaire et bon d’atelier à valider avant transmission")
+        source_sheet = source.get("manufacturing_positions", {}).get(ref)
+        if source_sheet and row.get("operator_sheet", {}).get("layout") != source_sheet["layout"]:
+            missing("fiche de fabrication à valider avant transmission")
         flags = source.get('positions', {}).get(ref, {}).get('warnings', [])
         if any('différentes' in warning for warning in flags) and not row.get('resolution', '').strip():
             missing('résoudre les valeurs contradictoires dans le PDF')
@@ -90,7 +91,7 @@ def assess_exceptions(order, facts, review):
         manufacturing = source.get("manufacturing")
         technical_alerts = manufacturing.get("warnings", []) if manufacturing else []
         if manufacturing and changed:
-            issues.append("Le plan et le bon doivent être réimportés après une modification technique.")
+            issues.append("Les deux PDF techniques doivent être réimportés après une modification technique.")
         if technical_alerts and not row.get("resolution", "").strip():
             issues.append("Renseigner la décision technique du Bureau pour l’alerte du bon d’atelier.")
         source_uncertain = not source or any("différentes" in warning for warning in source.get("warnings", []))

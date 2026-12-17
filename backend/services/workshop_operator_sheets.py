@@ -149,7 +149,7 @@ def safe_content(text, batch):
 
 def source_for(position, draft):
     resolved = resolve_preview(position.workshop_batch.source_id)
-    if draft.get("layout") != "pvc":
+    if draft.get("layout") not in {"pvc", "pvc-proges"}:
         return resolved["source_path"], None
     if workshop.value(position.material) != "PVC":
         workshop.fail("La fiche de débit est réservée à une position PVC.", 422)
@@ -163,7 +163,8 @@ def checked_page(doc, position, draft):
     if not 1 <= draft["page"] <= len(doc):
         workshop.fail("La page est hors du PDF source.", 422)
     page = doc[draft["page"] - 1]
-    if draft.get("layout") == "pvc":
+    if draft.get("layout") in {"pvc", "pvc-proges"}:
+        # source_for already restricts the region and page to this signed position.
         return page
     matches = {normalize_reference(ref.rstrip(" ,")) for ref in AnnexReference.findall(page.get_text())}
     if matches != {normalize_reference(position.position_reference)}:

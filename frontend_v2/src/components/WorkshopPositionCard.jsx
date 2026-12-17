@@ -8,6 +8,7 @@ import WorkshopSignalBadges from './WorkshopSignalBadges';
 import WorkshopOperatorPositionSheet from './WorkshopOperatorPositionSheet';
 import WorkshopEnrichedOperatorSheet from './WorkshopEnrichedOperatorSheet';
 import WorkshopAluManufacturingSheet from './WorkshopAluManufacturingSheet';
+import WorkshopPvcProgesSheet from './WorkshopPvcProgesSheet';
 
 export const workshopStatusLabel = status => ({
     DRAFT: 'À valider au bureau', TO_ASSIGN: 'À répartir', ASSIGNED: 'Affectée',
@@ -49,6 +50,7 @@ function OperationDisclosure({operation,position,compact,children}) {
 
 export default function WorkshopPositionCard({ position, order, day, children, renderOperation, beforeOperations, showOperations = true, prominent = false, compactOperations = false, visualOnly = false }) {
     const dialog = useRef(null);
+    const ManufacturingSheet = position.operator_sheet?.manufacturing?.format === 'pvc-proges' ? WorkshopPvcProgesSheet : WorkshopAluManufacturingSheet;
     const titleId = useId();
     const [zoom, setZoom] = useState(1);
     const [sheetOpen, setSheetOpen] = useState(false);
@@ -137,7 +139,7 @@ export default function WorkshopPositionCard({ position, order, day, children, r
             </div>}
             {children}
             {visualOnly ? (position.operator_sheet?.manufacturing ?
-                <WorkshopAluManufacturingSheet dialogRef={dialog} position={position} open={sheetOpen}
+                <ManufacturingSheet dialogRef={dialog} position={position} open={sheetOpen}
                     onClose={() => setSheetOpen(false)} loadVisual={loadWorkshopVisual} titleId={titleId} /> :
                 position.operator_sheet ?
                 <WorkshopEnrichedOperatorSheet dialogRef={dialog} position={position} open={sheetOpen}

@@ -44,7 +44,7 @@ function rowIssues(row, pending, unavailable) {
     const { specs, review } = row;
     const needsReason = row.source_uncertain || Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value);
     const issues = [];
-    if (row.manufacturing && Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value)) issues.push('Réimporter le plan et le bon corrigés');
+    if (row.manufacturing && Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value)) issues.push('Réimporter les PDF techniques corrigés');
     if (needsReason && !review.resolution.trim()) issues.push('Justifier l’écart avec le PDF');
     if (row.technical_alerts?.length && !review.resolution.trim()) issues.push('Décision technique du Bureau');
     if (!(Number.isInteger(specs.quantity) && specs.quantity > 0)) issues.push('Quantité à corriger');
@@ -172,7 +172,7 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
         <header className="flex items-center justify-between border-b p-4"><div><h2 className="text-xl font-bold">Contrôle bureau · {order.reference}</h2><p className="text-sm">AT-{order.id} · {order.client_name} · Révision {revision}</p></div><button disabled={busy} className="rounded-lg border p-2" onClick={onClose}>Fermer</button></header>
         <div className="grid gap-5 overflow-y-auto p-4 lg:grid-cols-[2fr_3fr]">
             <div className="space-y-3"><WorkshopPrivateDocument sourceId={order.source_id} />
-                {!!Object.keys(paired).length && <details><summary>Consulter le bon d’atelier</summary>
+                {!!Object.keys(paired).length && <details><summary>{Object.values(paired)[0]?.layout === 'pvc-proges' ? 'Consulter la fiche de fabrication' : 'Consulter le bon d’atelier'}</summary>
                     <WorkshopPrivateDocument sourceId={order.source_id} workshopTicket />
                 </details>}
             </div>

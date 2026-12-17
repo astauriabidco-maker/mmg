@@ -358,7 +358,7 @@ def bureau_source_facts(resolved):
         preview = resolved["preview"]
         return {"reference": preview["reference"], "warnings": preview["warnings"], "positions": {
             position["reference"]: {**position, "index": index,
-                "crop": {"page": sheet["page"] - 1, "rect": [sheet["views"]["front"][key] for key in ("x0", "y0", "x1", "y1")], "format": "plan-alu-affaire"},
+                "crop": {"page": sheet["page"] - 1, "rect": [sheet["views"]["front"][key] for key in ("x0", "y0", "x1", "y1")], "format": "croquis-proges" if sheet.get("layout") == "pvc-proges" else "plan-alu-affaire"},
                 "opening": sheet["specs"]["opening"], "manufacturing": sheet["manufacturing"]}
             for index, (position, sheet) in enumerate(zip(preview["positions"], sheets))
         }}
@@ -767,9 +767,15 @@ def manufacturing_preview_view(resolved):
     ]}
 
 
-def create_manufacturing_preview(plan: bytes, ticket: bytes, owner: str) -> dict:
-    from .workshop_manufacturing_import import parse_manufacturing_pair
-    parsed = parse_manufacturing_pair(plan, ticket)
+def create_manufacturing_preview(plan: bytes, ticket: bytes, owner: str, source_format: str = "alu") -> dict:
+    if source_format == "pvc-proges":
+        from .workshop_proges_import import parse_proges_pair
+        parsed = parse_proges_pair(plan, ticket)
+    else:
+        from .workshop_manufacturing_import import parse_manufacturing_pair
+        parsed = parse_manufacturing_pair(plan, ticket)
+    if len(parsed["positions"]) > MAX_POSITIONS:
+        raise ValueError(f"Maximum {MAX_POSITIONS} positions par import.")
     root = _storage_root()
     descriptor = os.open(root, os.O_RDONLY)
     try:
@@ -932,9 +938,10 @@ def resolve_preview(source_id: str) -> dict:
             if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError("digest")
             paths[name] = str(path)
-        if sheets:
+        alu_sheets = [sheet for sheet in sheets or () if sheet.get("layout") == "alu-manufacturing"]
+        if alu_sheets:
             from .workshop_manufacturing_import import restore_wrapped_cut_labels
-            restore_wrapped_cut_labels(sheets, paths["workshop-ticket.pdf"])
+            restore_wrapped_cut_labels(alu_sheets, paths["workshop-ticket.pdf"])
         return {"source_id": source_id, "owner": manifest["owner"], "preview": _normalize_saved_preview(manifest["preview"]),
                 "source_path": paths["source.pdf"], "workshop_ticket_path": paths.get("workshop-ticket.pdf"),
                 "manufacturing_sheets": sheets,
