@@ -1,8 +1,8 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import mmgLogo from '../assets/mmg-make-metal.webp';
-import { Drawing } from './WorkshopAluManufacturingSheet';
+import { Drawing, useManufacturingTabletLayout } from './WorkshopAluManufacturingSheet';
 import './workshop-pvc-proges-sheet.css';
 
 const number = new Intl.NumberFormat('fr-FR');
@@ -10,15 +10,6 @@ const decimal = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1 });
 const millimeters = value => decimal.format(Number(value.replace(',', '.')));
 const measureCodes = new Set(['HFFO', 'LFFO']);
 const titles = { overview: 'Position', debit: 'Débit', inventory: 'Quincaillerie et vitrages' };
-const landscapeTablet = '(orientation: landscape) and (min-width: 801px) and (max-width: 1200px) and (min-height: 700px)';
-
-function watchTabletLayout(onChange) {
-    const query = window.matchMedia(landscapeTablet);
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-}
-
-const isLandscapeTablet = () => window.matchMedia(landscapeTablet).matches;
 
 function Fact({ label, children, note }) {
     return <div><dt>{label}</dt><dd>{children}{note && <small>{note}</small>}</dd></div>;
@@ -126,7 +117,7 @@ function Inventory({ glass, rows, firstIndex, singleTable }) {
 export default function WorkshopPvcProgesSheet({ dialogRef, titleId, position, loadVisual, open, onClose, preview = false, positions, onSelect }) {
     const [view, setView] = useState('overview');
     const [page, setPage] = useState(0);
-    const tablet = useSyncExternalStore(watchTabletLayout, isLandscapeTablet, () => false);
+    const tablet = useManufacturingTabletLayout();
     useEffect(() => {
         if (!open) setView('overview');
         setPage(0);

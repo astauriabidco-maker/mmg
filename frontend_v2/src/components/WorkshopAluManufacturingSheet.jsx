@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, PanelTop, Table } from 'lucide-react';
 import mmgLogo from '../assets/mmg-make-metal.webp';
@@ -9,6 +9,21 @@ const number = new Intl.NumberFormat('fr-FR');
 const sectionLabels = { front: 'Croquis coté', vertical: 'A–A · Coupe verticale', horizontal: 'B–B · Coupe horizontale' };
 const dateLabel = value => value ? value.slice(0, 10).split('-').reverse().join('/') : 'Non renseignée';
 const ROWS_PER_COLUMN = 11;
+const TABLET_ROWS = 8;
+
+const landscapeTablet = '(orientation: landscape) and (min-width: 801px) and (max-width: 1200px) and (min-height: 700px)';
+
+function watchTabletLayout(onChange) {
+    const query = window.matchMedia(landscapeTablet);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+}
+
+const isLandscapeTablet = () => window.matchMedia(landscapeTablet).matches;
+
+export function useManufacturingTabletLayout() {
+    return useSyncExternalStore(watchTabletLayout, isLandscapeTablet, () => false);
+}
 
 export function Drawing({ area, source, loadVisual, planPage, dimension, viewLabel, sourceLabel = "Plan d’affaire" }) {
     const [image, setImage] = useState(null);
@@ -110,28 +125,38 @@ function CutTable({ rows, title, firstIndex }) {
     </section>;
 }
 
-export default function WorkshopAluManufacturingSheet({ dialogRef, titleId, position, loadVisual, open, onClose, preview = false }) {
+export default function WorkshopAluManufacturingSheet({ dialogRef, titleId, position, loadVisual, open, onClose, preview = false, positions, onSelect }) {
     const [view, setView] = useState('fiche');
     const [page, setPage] = useState(0);
     const title = useRef(null);
+    const tablet = useManufacturingTabletLayout();
+    useEffect(() => { setPage(0); }, [tablet, position.reference]);
     const { specs, views, manufacturing: details } = position.operator_sheet;
-    useEffect(() => { if (open && view !== 'fiche') title.current?.focus(); }, [view, open]);
+    useEffect(() => { if (open && view !== 'fiche') title.current?.focus({ preventScroll: true }); }, [view, open]);
     function changeView(next) {
         setPage(0);
         setView(next);
-        if (next === 'fiche') title.current?.focus();
+        if (next === 'fiche') title.current?.focus({ preventScroll: true });
     }
     const label = view === 'coupes' ? 'Coupes de la position' : view === 'debit' ? 'Débit de la position' : 'Position';
-    const offset = page * 2 * ROWS_PER_COLUMN;
-    const displayed = details.cuts.slice(offset, offset + 2 * ROWS_PER_COLUMN);
-    const pages = Math.ceil(details.cuts.length / (2 * ROWS_PER_COLUMN));
+    const pageSize = tablet ? TABLET_ROWS : 2 * ROWS_PER_COLUMN;
+    const pages = Math.max(1, Math.ceil(details.cuts.length / pageSize));
+    const visiblePage = Math.min(page, pages - 1);
+    const offset = visiblePage * pageSize;
+    const displayed = details.cuts.slice(offset, offset + pageSize);
     const ticketPages = details.ticket_start === details.ticket_end ? details.ticket_start : details.ticket_start + '–' + details.ticket_end;
     const quantity = position.quantity + (position.quantity === 1 ? ' ouvrage' : ' ouvrages');
-    return createPortal(<dialog ref={dialogRef} aria-labelledby={titleId} className="alu-manufacturing-sheet"
+    return createPortal(<dialog ref={dialogRef} aria-labelledby={titleId} className="alu-manufacturing-sheet alu-manufacturing-tablet"
         onCancel={e => { if (view !== 'fiche') { e.preventDefault(); changeView('fiche'); } }}
         onClose={() => { setView('fiche'); setPage(0); onClose(); }}>
         {open && <div className="shell">
             <header className="topbar"><div className="brand"><img src={mmgLogo} alt="MMG" /><span>Atelier ALU</span></div>
+                {tablet && positions?.length > 1 && <label className="alu-position-select">
+                    Position <select aria-label="Choisir la position du dossier" value={position.reference}
+                        onChange={event => onSelect(event.target.value)}>
+                        {positions.map(item => <option key={item.reference} value={item.reference}>{item.reference}</option>)}
+                    </select>
+                </label>}
                 {preview && <span className="prototype">Aperçu Bureau · fabrication non autorisée</span>}
             </header>
             <div className="view">
@@ -161,8 +186,11 @@ export default function WorkshopAluManufacturingSheet({ dialogRef, titleId, posi
                 {view === 'debit' && <div className="debit-content" data-has-warning={details.warnings.length > 0}>
                     <ManufacturingWarning details={details} compact />
                     <div className="debit-grid">
-                        <CutTable rows={displayed.slice(0, ROWS_PER_COLUMN)} title="Profilés · premières lignes" firstIndex={offset} />
-                        <CutTable rows={displayed.slice(ROWS_PER_COLUMN)} title="Profilés et parcloses · suite" firstIndex={offset + ROWS_PER_COLUMN} />
+                        {tablet ? <CutTable rows={displayed}
+                            title={'Débit · lignes ' + (offset + 1) + ' à ' + (offset + displayed.length)} firstIndex={offset} /> : <>
+                            <CutTable rows={displayed.slice(0, ROWS_PER_COLUMN)} title="Profilés · premières lignes" firstIndex={offset} />
+                            <CutTable rows={displayed.slice(ROWS_PER_COLUMN)} title="Profilés et parcloses · suite" firstIndex={offset + ROWS_PER_COLUMN} />
+                        </>}
                     </div>
                 </div>}
             </div>
@@ -170,9 +198,9 @@ export default function WorkshopAluManufacturingSheet({ dialogRef, titleId, posi
                 <p>{view !== 'debit' && <>Plan d’affaire p. {details.plan_page}</>}
                     {view === 'fiche' && ' · '}{view !== 'coupes' && <>Bon d’atelier p. {ticketPages}{view === 'debit' && ' · Angles repris dans l’ordre du bon'}</>}</p>
                 {view === 'debit' && pages > 1 && <nav aria-label="Pages du débit" className="view-title-buttons">
-                    <button className="button" type="button" disabled={page === 0} onClick={() => setPage(current => current - 1)}><ChevronLeft aria-hidden="true" />Précédente</button>
-                    <span>{page + 1} / {pages}</span>
-                    <button className="button" type="button" disabled={page + 1 === pages} onClick={() => setPage(current => current + 1)}>Suivante<ChevronRight aria-hidden="true" /></button>
+                    <button className="button" type="button" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}><ChevronLeft aria-hidden="true" />Précédente</button>
+                    <span aria-live="polite">{tablet ? 'Page ' + (visiblePage + 1) + ' sur ' + pages : (visiblePage + 1) + ' / ' + pages}</span>
+                    <button className="button" type="button" disabled={visiblePage + 1 === pages} onClick={() => setPage(visiblePage + 1)}>Suivante<ChevronRight aria-hidden="true" /></button>
                 </nav>}
             </footer>
         </div>}
