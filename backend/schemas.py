@@ -52,6 +52,7 @@ class OperatorAccessUpdate(BaseModel):
 class SupervisorOperatorAccessUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     pvc_station_codes: list[str] = Field(default_factory=list, max_length=50)
+    volet_roulant: StrictBool | None = None
     pliage_cutting: StrictBool | None = None
     operator_pin: str | None = Field(default=None, pattern=r"^[0-9]{4}$", repr=False)
 

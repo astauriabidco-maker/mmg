@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import VisualFoundation from './components/VisualFoundation';
 import FloatingInsightAssistant from './components/FloatingInsightAssistant';
-import { ALU_HOME, ALU_LEAD_ROLE, getDefaultManagerView, getDefaultPathForUser, PLIAGE_HOME, PLIAGE_LEAD_ROLE, PVC_HOME, PVC_PLIAGE_LEAD_ROLE, userHasAnyRole, userHasRole } from './utils/roleNavigation';
+import { ACIER_HOME, ACIER_LEAD_ROLE, SHUTTERS_HOME, ALU_HOME, ALU_LEAD_ROLE, getDefaultManagerView, getDefaultPathForUser, PLIAGE_HOME, PLIAGE_LEAD_ROLE, PVC_HOME, PVC_PLIAGE_LEAD_ROLE, userHasAnyRole, userHasRole } from './utils/roleNavigation';
 
 const WorkshopKioskPage = lazy(() => import('./pages/WorkshopKioskPage'));
 const Login = lazy(() => import('./pages/Login'));
@@ -78,10 +78,15 @@ const DefaultDashboardRedirect = () => {
 function UserRoutes({ children }) {
     const { user } = useAuth();
     const { pathname, search } = useLocation();
-    if (userHasRole(user, ALU_LEAD_ROLE)) {
+    if (userHasAnyRole(user, [ALU_LEAD_ROLE, ACIER_LEAD_ROLE])) {
+        const steel = userHasRole(user, ACIER_LEAD_ROLE);
+        const home = steel ? ACIER_HOME : ALU_HOME;
+        const material = steel ? 'ACIER' : 'ALU';
         return <Routes>
-            <Route path={ALU_HOME} element={<WorkshopPvcPliagePage workshop="ALU" />} />
-            <Route path="*" element={<Navigate to={ALU_HOME} replace />} />
+            <Route path={home} element={<WorkshopPvcPliagePage workshop={material} />} />
+            {user.workshopOperatorEnabled && <Route path={home + '/mes-taches'}
+                element={<WorkshopPvcPliagePage workshop={material} personal />} />}
+            <Route path="*" element={<Navigate to={home} replace />} />
         </Routes>;
     }
     if (userHasRole(user, PVC_PLIAGE_LEAD_ROLE)) {
@@ -92,9 +97,15 @@ function UserRoutes({ children }) {
             </Routes>;
         }
         const requestedWorkshop = new URLSearchParams(search).get('atelier');
-        const startingWorkshop = ['PLIAGE', 'AUTRES'].includes(requestedWorkshop) ? PLIAGE_HOME : PVC_HOME;
+        const startingWorkshop = user.managesShutters && requestedWorkshop === 'VOLET_ROULANT'
+            ? SHUTTERS_HOME : ['PLIAGE', 'AUTRES'].includes(requestedWorkshop) ? PLIAGE_HOME : PVC_HOME;
         return (
             <Routes>
+                {user.managesShutters && <>
+                    <Route path={SHUTTERS_HOME} element={<WorkshopPvcPliagePage workshop="VOLET_ROULANT" />} />
+                    {user.workshopOperatorEnabled && <Route path={SHUTTERS_HOME + '/mes-taches'}
+                        element={<WorkshopPvcPliagePage workshop="VOLET_ROULANT" personal />} />}
+                </>}
                 <Route path={PVC_HOME} element={<WorkshopPvcPliagePage workshop="PVC" />} />
                 <Route path={PLIAGE_HOME} element={<WorkshopPvcPliagePage workshop="PLIAGE" />} />
                 {user.workshopOperatorEnabled && <>

@@ -89,10 +89,11 @@ export default function WorkshopKioskPage() {
         busy.current = true; setPending(true); setError('');
         const controller = new AbortController(); request.current = controller;
         try {
-            await loginKiosk(pin, controller.signal, selected.id);
+            const signedIn = await loginKiosk(pin, controller.signal, selected.id);
             if (mounted.current && !controller.signal.aborted) {
-                const internalWorkshop = workshop.code === 'PLIAGE' || workshop.code === 'AUTRES';
-                navigate(internalWorkshop ? '/workshop/tasks?atelier=' + workshop.code : '/workshop/tasks', { replace: true });
+                const routeByWorkshop = workshop.code === 'PLIAGE' || workshop.code === 'AUTRES'
+                    || (workshop.code === 'VOLET_ROULANT' && signedIn?.managesShutters);
+                navigate(routeByWorkshop ? '/workshop/tasks?atelier=' + workshop.code : '/workshop/tasks', { replace: true });
             }
         } catch (failure) {
             if (mounted.current && !controller.signal.aborted) {

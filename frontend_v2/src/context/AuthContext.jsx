@@ -75,7 +75,7 @@ export const AuthProvider = ({ children }) => {
         const { data } = await api.post('/workshop-kiosk/token', { pin, operator_id: operatorId }, { signal });
         if (signal?.aborted) throw new Error('Connexion annulée');
         const loggedInUser = { username: data.username, display_name: data.display_name, role: data.role, roles: data.roles, stations: data.stations, permissions: data.permissions, kiosk: true,
-            workshopOperatorEnabled: Boolean(data.supervisor_operator), workshopAssignmentEnabled: data.workshop_assignment === true };
+            managesShutters: data.manages_shutters === true, workshopOperatorEnabled: Boolean(data.supervisor_operator), workshopAssignmentEnabled: data.workshop_assignment === true };
         await queryClient.cancelQueries();
         if (signal?.aborted) throw new Error('Connexion annulée');
         queryClient.clear();

@@ -41,12 +41,17 @@ const blockingReasons = ['Pièce manquante', 'Matière manquante', 'Panne machin
 const buttonStyle = 'min-h-14 rounded-xl px-5 py-3';
 const positionInstruction = task => task?.bureau_spec?.instructions?.trim() || '';
 const orderInstruction = task => task?.order_notes?.trim() || '';
-const compactInstructionMedia = '(min-width: 901px) and (max-height: 850px)';
-const isCompactInstructionLayout = () => window.matchMedia(compactInstructionMedia).matches;
-function subscribeCompactInstructionLayout(callback) {
-    const media = window.matchMedia(compactInstructionMedia);
-    media.addEventListener('change', callback);
-    return () => media.removeEventListener('change', callback);
+function useCompactInstructionLayout(embedded) {
+    // The supervisor toolbar leaves less room above the production controls.
+    const query = embedded
+        ? '(min-width: 901px) and (max-height: 1000px)'
+        : '(min-width: 901px) and (max-height: 850px)';
+    const subscribe = useCallback(callback => {
+        const media = window.matchMedia(query);
+        media.addEventListener('change', callback);
+        return () => media.removeEventListener('change', callback);
+    }, [query]);
+    return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches);
 }
 
 function OrderBureauInstructions({ tasks }) {
@@ -122,10 +127,10 @@ export default function WorkshopTasksPage({ embedded = false, workshop, onDraftC
     const requestedWorkshop = workshop || (user?.kiosk ? params.get('atelier') : null);
     return ['PLIAGE', 'AUTRES'].includes(requestedWorkshop)
         ? <InternalActivitiesOperator embedded={embedded} workshop={requestedWorkshop} onDraftChange={onDraftChange} />
-        : <WorkshopProductionTasksPage embedded={embedded} onDraftChange={onDraftChange} />;
+        : <WorkshopProductionTasksPage embedded={embedded} workshop={requestedWorkshop} onDraftChange={onDraftChange} />;
 }
 
-function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
+function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
     const { user, logout } = useAuth();
     const queryClient = useQueryClient();
     const navigate = useNavigate();
@@ -170,7 +175,7 @@ function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
     const [referenceSearch, setReferenceSearch] = useState('');
 
     const lifecycle = useRef(0);
-    const tasksKey = ['workshop', 'tasks', 'mine', user?.username];
+    const tasksKey = ['workshop', 'tasks', 'mine', user?.username, workshop];
     const tasksQuery = useQuery({
         queryKey: tasksKey,
         enabled: Boolean(user?.username && canView),
@@ -270,7 +275,7 @@ function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
     const bureauChange = bureauChanges.get(selected?.id);
     const hasInstructions = Boolean(taskInstruction || generalInstruction);
     const showInstructionsBeforeAction = hasInstructions || bureauChange === 'instruction';
-    const compactInstructions = useSyncExternalStore(subscribeCompactInstructionLayout, isCompactInstructionLayout);
+    const compactInstructions = useCompactInstructionLayout(embedded);
     useEffect(() => {
         if (!tasks.length) return;
         const snapshots = new Map();
@@ -480,7 +485,7 @@ function WorkshopProductionTasksPage({ embedded, onDraftChange }) {
     return (
         <main className={`mmg-operator-simple operator-workstation operator-reference ${user?.kiosk ? 'mmg-operator-kiosk' : ''}`}>
             <header className="operator-page-header" aria-hidden={Boolean(dialog && !showReturnScreen)}>
-                <div className="operator-identity">{embedded ? <h2 className="text-2xl font-bold">Mes tâches PVC</h2> : <><h1 className="text-3xl font-bold">MMG <span>Atelier</span></h1><span className="sr-only">Mes tâches opérateur</span></>}<p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p><p className="operator-live-state operator-connection" role="status">{!online ? 'Hors ligne — actions indisponibles' : tasksQuery.isError ? 'Synchronisation à rétablir' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</p></div>
+                <div className="operator-identity">{embedded ? <h2 className="text-2xl font-bold">Mes tâches {workshop}</h2> : <><h1 className="text-3xl font-bold">MMG <span>Atelier</span></h1><span className="sr-only">Mes tâches opérateur</span></>}<p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p><p className="operator-live-state operator-connection" role="status">{!online ? 'Hors ligne — actions indisponibles' : tasksQuery.isError ? 'Synchronisation à rétablir' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</p></div>
             <form className="operator-reference-search" onSubmit={event => { event.preventDefault(); setTaskView('all'); setStation(''); setTeam(''); setDrawerView('tasks'); taskDrawer.current?.showModal(); }}><Input aria-label="Rechercher une référence" placeholder="Référence de l’ouvrage" value={referenceSearch} onChange={event => setReferenceSearch(event.target.value)} /><Button type="submit" variant="secondary" aria-label="Rechercher"><Search aria-hidden="true" size={20}/><span>Rechercher</span></Button></form><div className="operator-workstation-tools"><Button variant="secondary" className="operator-open-tasks" onClick={() => { setDrawerView('tasks'); taskDrawer.current?.showModal(); }}>Mes fiches ({tasks.length})</Button><Button variant="secondary" className="operator-options-trigger" onClick={() => optionsDrawer.current?.showModal()}>Options</Button><dialog ref={optionsDrawer} className="operator-options-dialog" aria-label="Options opérateur"><h2>Options opérateur</h2>{user?.kiosk && <p>Retour accueil après 90 s sans interaction. La tâche continue.</p>}<div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
                 
                 <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
