@@ -34,3 +34,100 @@
     .pvc-proges-sheet .proges-columns table { min-width: 690px; }
 }
 
+@media (orientation: landscape) and (min-width: 801px) and (max-width: 1200px) and (min-height: 700px) {
+    .pvc-proges-sheet .shell {
+        height: 100dvh;
+        min-height: 0;
+        padding: 12px 16px;
+        gap: 10px;
+    }
+
+    .pvc-proges-sheet .topbar {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 12px;
+        min-height: 0;
+        padding-bottom: 8px;
+    }
+
+    .pvc-proges-sheet .brand { gap: 10px; font-size: 15px; }
+    .pvc-proges-sheet .brand img { width: 87px; }
+    .pvc-proges-sheet .brand span { padding-left: 10px; white-space: nowrap; }
+    .pvc-proges-sheet .view-title-buttons { gap: 8px; }
+    .pvc-proges-sheet .topbar nav { justify-content: center; }
+    .pvc-proges-sheet .proges-topbar-actions { justify-content: flex-end; gap: 10px; }
+    .pvc-proges-sheet .prototype { max-width: 150px; font-size: 12px; line-height: 1.2; text-align: right; }
+
+    .pvc-proges-sheet .view-title-buttons .button,
+    .pvc-proges-sheet .panel-actions .button {
+        min-height: 44px;
+        padding: 7px 12px;
+        gap: 7px;
+        font-size: 15px;
+        line-height: 1.15;
+    }
+
+    .pvc-proges-sheet .button svg { width: 19px; height: 19px; }
+    .pvc-proges-sheet .proges-position-select { display: flex; align-items: center; justify-self: center; gap: 8px; font-size: 15px; }
+    .pvc-proges-sheet .proges-position-select select {
+        min-height: 44px;
+        border: 1px solid #7698bd;
+        border-radius: 9px;
+        padding: 6px 10px;
+        background: #203e5c;
+        color: var(--ink);
+        font: inherit;
+    }
+
+    .pvc-proges-sheet .view { gap: 10px; }
+    .pvc-proges-sheet .view-title { align-items: flex-start; flex-direction: column; gap: 7px; }
+    .pvc-proges-sheet .view-title h2 { font-size: clamp(24px, 3.2vw, 33px); }
+    .pvc-proges-sheet .view-title p { margin-top: 3px; font-size: 15px; }
+
+    .pvc-proges-sheet .overview { grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr); gap: 10px; }
+    .pvc-proges-sheet .figure-panel .panel-heading { padding: 11px 13px; gap: 9px; }
+    .pvc-proges-sheet .panel-heading h3,
+    .pvc-proges-sheet .details > h3 { font-size: 21px; }
+    .pvc-proges-sheet .panel-heading p { font-size: 13px; }
+    .pvc-proges-sheet .figure-panel .sheet { min-height: 0; margin-inline: 8px; padding: 6px; }
+    .pvc-proges-sheet .figure-panel figcaption { padding: 8px 13px; font-size: 13px; }
+
+    .pvc-proges-sheet .details { gap: 8px; padding: 11px 12px; }
+    .pvc-proges-sheet .facts-head { gap: 10px; padding-bottom: 7px; }
+    .pvc-proges-sheet .facts-head dt { font-size: 13px; }
+    .pvc-proges-sheet .dimensions { font-size: 30px; }
+    .pvc-proges-sheet .dimensions span { font-size: 15px; }
+    .pvc-proges-sheet .quantity { min-width: 76px; padding-left: 10px; }
+    .pvc-proges-sheet .quantity dd { font-size: 19px; }
+    .pvc-proges-sheet .facts > div { grid-template-columns: minmax(86px, 24%) minmax(0, 1fr); gap: 7px; padding: 5px 0; }
+    .pvc-proges-sheet .facts dt { font-size: 14px; line-height: 1.25; }
+    .pvc-proges-sheet .facts dd { font-size: 15px; line-height: 1.2; }
+    .pvc-proges-sheet .facts small { margin-top: 2px; font-size: 12px; line-height: 1.2; }
+    .pvc-proges-sheet .panel-actions { flex-wrap: nowrap; gap: 7px; }
+    .pvc-proges-sheet .panel-actions .button { padding-inline: 8px; }
+
+    .pvc-proges-sheet .proges-records { gap: 8px; }
+    .pvc-proges-sheet .proges-summary { gap: 4px 14px; padding: 8px 12px; }
+    .pvc-proges-sheet .proges-summary h3 { font-size: 17px; }
+    .pvc-proges-sheet .proges-summary p { font-size: 13px; }
+    .pvc-proges-sheet .proges-summary-note { margin-left: auto; }
+    .pvc-proges-sheet .proges-columns { gap: 0; }
+    .pvc-proges-sheet .proges-columns .table-panel { padding: 9px 12px; }
+    .pvc-proges-sheet .proges-columns .table-panel h3 { margin-bottom: 6px; font-size: 18px; }
+    .pvc-proges-sheet .proges-columns .debit-table,
+    .pvc-proges-sheet .proges-columns .debit-table td:nth-child(2) { font-size: 15px; line-height: 1.2; }
+    .pvc-proges-sheet .proges-columns thead th { padding: 7px 6px; font-size: 14px; }
+    .pvc-proges-sheet .proges-columns .debit-table tbody tr:not(.group-row)>* { padding: 7px 6px; }
+    .pvc-proges-sheet .proges-columns .debit-table td:nth-child(3) { white-space: nowrap; }
+
+    .pvc-proges-sheet .proges-glass { grid-template-columns: minmax(110px, .7fr) minmax(0, 4fr); gap: 8px; }
+    .pvc-proges-sheet .proges-glass ul { gap: 6px; }
+    .pvc-proges-sheet .proges-glass li { min-width: 0; padding: 5px 7px; }
+    .pvc-proges-sheet .proges-glass li strong { font-size: 15px; }
+    .pvc-proges-sheet .proges-glass li small { font-size: 11px; }
+
+    .pvc-proges-sheet .sources { gap: 8px; padding-top: 6px; font-size: 13px; }
+    .pvc-proges-sheet .sources nav { flex-wrap: nowrap; }
+    .pvc-proges-sheet .sources nav > span { min-width: 77px; text-align: center; }
+}
+

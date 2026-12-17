@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import mmgLogo from '../assets/mmg-make-metal.webp';
@@ -10,6 +10,15 @@ const decimal = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1 });
 const millimeters = value => decimal.format(Number(value.replace(',', '.')));
 const measureCodes = new Set(['HFFO', 'LFFO']);
 const titles = { overview: 'Position', debit: 'Débit', inventory: 'Quincaillerie et vitrages' };
+const landscapeTablet = '(orientation: landscape) and (min-width: 801px) and (max-width: 1200px) and (min-height: 700px)';
+
+function watchTabletLayout(onChange) {
+    const query = window.matchMedia(landscapeTablet);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+}
+
+const isLandscapeTablet = () => window.matchMedia(landscapeTablet).matches;
 
 function Fact({ label, children, note }) {
     return <div><dt>{label}</dt><dd>{children}{note && <small>{note}</small>}</dd></div>;
@@ -78,8 +87,8 @@ function PartsTable({ rows, title, debit = false }) {
     </article>;
 }
 
-function PartsColumns({ rows, firstIndex, debit = false }) {
-    const half = Math.ceil(rows.length / 2);
+function PartsColumns({ rows, firstIndex, singleTable, debit = false }) {
+    const half = singleTable ? rows.length : Math.ceil(rows.length / 2);
     const suffix = debit ? 'Débit' : 'Quincaillerie et accessoires';
     const title = (first, last) => suffix + ' · lignes ' + first + ' à ' + last;
     if (!rows.length) return null;
@@ -89,7 +98,7 @@ function PartsColumns({ rows, firstIndex, debit = false }) {
     </div>;
 }
 
-function Debit({ details, rows, firstIndex }) {
+function Debit({ details, rows, firstIndex, singleTable }) {
     const measurements = details.cuts.filter(row => measureCodes.has(row.code));
     return <section className="proges-records" aria-label="Débit et cotes de feuillure">
         <div className="panel proges-summary">
@@ -97,11 +106,11 @@ function Debit({ details, rows, firstIndex }) {
             {measurements.map(row => <p key={row.code}>{row.code} <strong>{millimeters(row.length)} mm</strong></p>)}
             <p className="proges-summary-note">Longueurs et angles de la fiche PROGES · codes de coupe conservés</p>
         </div>
-        <PartsColumns rows={rows} firstIndex={firstIndex} debit />
+        <PartsColumns rows={rows} firstIndex={firstIndex} singleTable={singleTable} debit />
     </section>;
 }
 
-function Inventory({ glass, rows, firstIndex }) {
+function Inventory({ glass, rows, firstIndex, singleTable }) {
     return <section className="proges-records" aria-label="Quincaillerie et vitrages">
         <section className="panel proges-summary proges-glass">
             <div><h3>Vitrages</h3><p>Quantité · largeur × hauteur</p></div>
@@ -110,25 +119,29 @@ function Inventory({ glass, rows, firstIndex }) {
                 <small>{row.code} · ép. {row.thickness} mm · p. {row.page}</small>
             </li>)}</ul>
         </section>
-        <PartsColumns rows={rows} firstIndex={firstIndex} />
+        <PartsColumns rows={rows} firstIndex={firstIndex} singleTable={singleTable} />
     </section>;
 }
 
 export default function WorkshopPvcProgesSheet({ dialogRef, titleId, position, loadVisual, open, onClose, preview = false, positions, onSelect }) {
     const [view, setView] = useState('overview');
     const [page, setPage] = useState(0);
+    const tablet = useSyncExternalStore(watchTabletLayout, isLandscapeTablet, () => false);
     useEffect(() => {
         if (!open) setView('overview');
         setPage(0);
-    }, [open, position.reference]);
+    }, [open, position.reference, tablet]);
 
     const sheet = position.operator_sheet;
     const details = sheet.manufacturing;
     const debitRows = details.cuts.filter(row => !measureCodes.has(row.code));
     const rows = view === 'debit' ? debitRows : details.accessories;
-    const perPage = view === 'debit' ? 22 : 30;
-    const pages = Math.max(1, Math.ceil(rows.length / perPage), view === 'inventory' ? Math.ceil(details.glass.length / 4) : 1);
+    const desktopPageSize = view === 'debit' ? 22 : 30;
+    const perPage = tablet ? 8 : desktopPageSize;
+    const glassPages = Math.ceil(details.glass.length / 4);
+    const pages = Math.max(1, Math.ceil(rows.length / perPage), view === 'inventory' ? glassPages : 1);
     const visiblePage = Math.min(page, pages - 1);
+    const glassPage = tablet ? Math.min(visiblePage, Math.max(0, glassPages - 1)) : visiblePage;
     const first = visiblePage * perPage;
     const visibleRows = rows.slice(first, first + perPage);
     function changeView(next) { setView(next); setPage(0); }
@@ -137,11 +150,15 @@ export default function WorkshopPvcProgesSheet({ dialogRef, titleId, position, l
         {open && <div className="shell">
             <header className="topbar">
                 <div className="brand"><img src={mmgLogo} alt="MMG" /><span>Atelier PVC</span></div>
-                {positions?.length > 1 && <nav className="view-title-buttons" aria-label="Positions du dossier">
+                {tablet && positions?.length > 4 ? <label className="proges-position-select">
+                    Position <select value={position.reference} onChange={event => onSelect(event.target.value)}>
+                        {positions.map(item => <option key={item.reference} value={item.reference}>{item.reference}</option>)}
+                    </select>
+                </label> : positions?.length > 1 ? <nav className="view-title-buttons" aria-label="Positions du dossier">
                     {positions.map(item => <button key={item.reference} type="button" className={'button' + (item.reference === position.reference ? ' button-primary' : '')}
                         aria-pressed={item.reference === position.reference} onClick={() => onSelect(item.reference)}>Position {item.reference.slice(-3)}</button>)}
-                </nav>}
-                <div className="view-title-buttons">
+                </nav> : <span aria-hidden="true" />}
+                <div className="view-title-buttons proges-topbar-actions">
                     {preview && <p className="prototype">Aperçu Bureau · fabrication non autorisée</p>}
                     <button className="button" type="button" onClick={() => dialogRef.current?.close()}><ArrowLeft aria-hidden="true" />{preview ? 'Fermer l’aperçu' : 'Retour à la tâche'}</button>
                 </div>
@@ -162,14 +179,15 @@ export default function WorkshopPvcProgesSheet({ dialogRef, titleId, position, l
                         viewLabel="Élévation · cotes en mm" sourceLabel="Croquis châssis" />
                     <Characteristics position={position} details={details} specs={sheet.specs} onView={changeView} />
                 </div>}
-                {view === 'debit' && <Debit details={details} rows={visibleRows} firstIndex={first} />}
-                {view === 'inventory' && <Inventory glass={details.glass.slice(visiblePage * 4, visiblePage * 4 + 4)} rows={visibleRows} firstIndex={first} />}
+                {view === 'debit' && <Debit details={details} rows={visibleRows} firstIndex={first} singleTable={tablet} />}
+                {view === 'inventory' && <Inventory glass={details.glass.slice(glassPage * 4, glassPage * 4 + 4)}
+                    rows={visibleRows} firstIndex={first} singleTable={tablet} />}
             </main>
             <footer className="sources">
                 <span>Sources · Croquis châssis p. {details.plan_page} · Fiche de fabrication p. {details.pages[0]}–{details.pages.at(-1)}</span>
                 {view !== 'overview' && pages > 1 && <nav className="view-title-buttons" aria-label="Pages de la position">
                     <button className="button" type="button" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}><ChevronLeft aria-hidden="true" />Précédente</button>
-                    <span>Page {visiblePage + 1} sur {pages}</span>
+                    <span aria-live="polite">Page {visiblePage + 1} sur {pages}</span>
                     <button className="button" type="button" disabled={visiblePage === pages - 1} onClick={() => setPage(visiblePage + 1)}>Suivante<ChevronRight aria-hidden="true" /></button>
                 </nav>}
                 <span>PROGES</span>
