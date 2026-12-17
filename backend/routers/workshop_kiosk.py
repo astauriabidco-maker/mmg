@@ -44,7 +44,7 @@ class KioskCredentials(BaseModel):
     pin: str = Field(min_length=4, max_length=4, pattern=r"^[0-9]{4}$", repr=False)
 
 def eligible_operator(user):
-    return security.scoped_alu_kiosk_user(user) or security.scoped_workshop_operator(user) or (user.role == "OPERATOR" and user.is_active
+    return security.scoped_workshop_operator(user) or (user.role == "OPERATOR" and user.is_active
             and set(user.role_names).issubset({"OPERATOR", "DEBIT_OPERATOR"})
             and user.access_mode in ("PIN", "HYBRID")
             and user.invitation_status == "ACTIVE" and bool(user.pin_hash))
@@ -52,7 +52,7 @@ def eligible_operator(user):
 
 def operator_permissions(db, user):
     if security.scoped_alu_kiosk_user(user):
-        return ["PROD_VIEW"]
+        return sorted({"PROD_VIEW", *security.supervisor_operator_permissions(db, user)})
     permissions = (security.supervisor_operator_permissions(db, user) if security.scoped_workshop_operator(user)
                    else security.get_permissions_for_roles(db, user.role_names))
     return permissions if "PROD_VIEW" in permissions and "*" not in permissions else None
@@ -104,10 +104,9 @@ def kiosk_token(credentials: KioskCredentials, request: Request, response: Respo
     for user in candidates:
         if not eligible_operator(user):
             continue
-        scoped = security.scoped_workshop_operator(user)
         if user.role in security.SCOPED_WORKSHOP_ROLES and credentials.operator_id is None:
             continue
-        pin_hash = user.workshop_operator_pin_hash if scoped else user.pin_hash
+        pin_hash = security.kiosk_pin_hash(user)
         try:
             matched = bool(pin_hash) and security.verify_password(credentials.pin, pin_hash)
         except (ValueError, TypeError):
@@ -130,7 +129,7 @@ def kiosk_token(credentials: KioskCredentials, request: Request, response: Respo
         kiosk_rate_limiter.reset(supervisor_key)
     stations = [station.code for station in user.stations]
     scoped = security.scoped_workshop_operator(user)
-    pin_hash = user.workshop_operator_pin_hash if scoped else user.pin_hash
+    pin_hash = security.kiosk_pin_hash(user)
     assignment = scoped or security.scoped_alu_kiosk_user(user)
     token = security.create_access_token(
         {"sub": user.username, "role": user.role, "roles": user.role_names, "stations": stations,

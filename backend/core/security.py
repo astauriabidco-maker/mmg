@@ -102,9 +102,15 @@ def scoped_alu_kiosk_user(user):
 
 
 def scoped_workshop_operator(user):
+    if user.role == ALU_LEAD_ROLE:
+        return scoped_alu_kiosk_user(user)
     return (user.role == PVC_PLIAGE_LEAD_ROLE and user.is_active
             and user.invitation_status == "ACTIVE" and user.workshop_operator_enabled
             and valid_pliage_scope(user))
+
+
+def kiosk_pin_hash(user):
+    return user.workshop_operator_pin_hash if user.role == PVC_PLIAGE_LEAD_ROLE else user.pin_hash
 
 
 def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped_kiosk=False,
@@ -125,11 +131,7 @@ def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped
     if scoped_user != scoped_token:
         raise HTTPException(401, "Session expirée après modification du profil")
     if scoped_user and payload.get("kiosk") is True:
-        pin_hash = None
-        if scoped_alu_kiosk_user(user):
-            pin_hash = user.pin_hash
-        elif scoped_workshop_operator(user):
-            pin_hash = user.workshop_operator_pin_hash
+        pin_hash = kiosk_pin_hash(user) if scoped_workshop_operator(user) else None
         if not pin_hash or not hmac.compare_digest(
             str(payload.get("cv", "")), _credential_version(pin_hash)
         ):

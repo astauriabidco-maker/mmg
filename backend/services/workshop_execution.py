@@ -126,8 +126,9 @@ def own_task(user, task):
 
 
 def can_work_task(user, task):
+    scope = production_scope(user)
     return (task.station in station_codes(user) and own_task(user, task)
-            and (not pvc_lead(user) or value(task.order.material) == "PVC"))
+            and (not scope or value(task.order.material) == scope))
 
 
 def batch_by_id(db, batch_id, lock=False):
@@ -652,7 +653,7 @@ def _operator_block_releases(db, tasks, user):
 def list_tasks(db, current_user, mine=True):
     user = actor(db, current_user)
     require_operator(db, user, "PROD_VIEW")
-    restricted = mine or not dispatcher(db, user) or pvc_lead(user)
+    restricted = mine or not dispatcher(db, user) or bool(production_scope(user))
     tasks = db.query(m.Planning).join(m.Order).join(m.WorkshopBatch).options(
         joinedload(m.Planning.order).joinedload(m.Order.workshop_batch), selectinload(m.Planning.workshop_members)
     ).filter(
@@ -1070,7 +1071,8 @@ def open_operator_session(db, task, user, now, responsible):
     operator = db.query(m.User).filter_by(id=user.id).populate_existing().with_for_update().one()
     if not operator.is_active:
         fail("Utilisateur inactif ou inconnu", 403)
-    if pvc_lead(operator) and (not operator_permitted(db, operator, "planning:start") or not can_work_task(operator, task)):
+    if production_scope(operator) and (
+            not operator_permitted(db, operator, "planning:start") or not can_work_task(operator, task)):
         fail("Opération non affectée à cet opérateur ou poste non autorisé", 403)
     if db.query(m.WorkshopInternalActivity).filter_by(running_user_id=user.id).first():
         fail("Cet opérateur a déjà un chronomètre actif sur une activité interne")

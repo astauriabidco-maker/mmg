@@ -81,6 +81,8 @@ function UserRoutes({ children }) {
     if (userHasRole(user, ALU_LEAD_ROLE)) {
         return <Routes>
             <Route path={ALU_HOME} element={<WorkshopPvcPliagePage workshop="ALU" />} />
+            {user.workshopOperatorEnabled && <Route path={ALU_HOME + '/mes-taches'}
+                element={<WorkshopPvcPliagePage workshop="ALU" personal />} />}
             <Route path="*" element={<Navigate to={ALU_HOME} replace />} />
         </Routes>;
     }

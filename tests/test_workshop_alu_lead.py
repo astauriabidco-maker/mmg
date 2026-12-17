@@ -38,8 +38,8 @@ def test_alu_supervisor_can_assign_only_within_alu(db):
     token_response = api.post("/workshop-kiosk/token", json={"operator_id": user_id, "pin": account["pin"]})
     assert token_response.status_code == 200
     token = token_response.json()
-    assert token["workshop_assignment"] is True and token["supervisor_operator"] is False
-    assert token["permissions"] == ["PROD_VIEW"]
+    assert token["workshop_assignment"] is True and token["supervisor_operator"] is True
+    assert set(token["permissions"]) == {"PROD_VIEW", "planning:start", "planning:pause", "planning:stop", "planning:report_issue"}
     lead = {"Authorization": "Bearer " + token["access_token"]}
 
     pvc = payload()["positions"][0]
@@ -64,11 +64,12 @@ def test_alu_supervisor_can_assign_only_within_alu(db):
     resources = response.json()
     assert {station["material"] for station in resources["stations"]} == {"ALU"}
     assert {"sanathan", "yannick"} <= {u["username"] for u in resources["operators"]}
-    assert {"alice", "bob", "karan-recette"}.isdisjoint(u["username"] for u in resources["operators"])
+    assert "karan-recette" in {u["username"] for u in resources["operators"]}
+    assert {"alice", "bob"}.isdisjoint(u["username"] for u in resources["operators"])
     assert resources["pvc_responsibles"] == []
 
     for forbidden in ("/v2/stock/products", "/v2/config/users", "/v2/workshop/orders?bureau=true",
-                      "/v2/workshop/tasks", "/v2/workshop/internal-activities/catalog"):
+                      "/v2/workshop/internal-activities/catalog"):
         assert api.get(forbidden, headers=lead).status_code == 403
     assert api.get(f"/v2/workshop/positions/{pvc_id}/visual", headers=lead).status_code == 404
     assert api.patch(f"/v2/workshop/tasks/{pvc_task.id}/assign", headers=lead, json={"assigned_to": "alice"}).status_code == 404
@@ -83,7 +84,23 @@ def test_alu_supervisor_can_assign_only_within_alu(db):
     lot = {"task_ids": [pvc_task.id], "assigned_to": "sanathan", "station": "PVC_DEBIT",
            "expected_revision": orders[0]["revision"]}
     assert api.post(f"/v2/workshop/orders/{mixed['id']}/station-assignment-preview", headers=lead, json=lot).status_code == 403
+    assert api.get("/v2/workshop/tasks?mine=false", headers=lead).json() == []
+    assert api.post(f"/v2/workshop/tasks/{alu_task.id}/start", headers=lead,
+                    json={"request_id": "unassigned"}).status_code == 403
+    assert api.post(f"/v2/workshop/tasks/{pvc_task.id}/start", headers=lead,
+                    json={"request_id": "wrong-workshop"}).status_code == 403
     for target in ("sanathan", "yannick"):
         response = api.patch(f"/v2/workshop/tasks/{alu_task.id}/assign", headers=lead, json={"assigned_to": target})
         assert response.status_code == 200 and response.json()["assigned_to"] == target
     assert db.get(m.Planning, pvc_task.id).assigned_to is None
+
+    assert api.get("/v2/workshop/tasks?mine=false", headers=lead).json() == []
+    self_assignment = api.patch(f"/v2/workshop/tasks/{alu_task.id}/assign", headers=lead,
+                                json={"assigned_to": "karan-recette"})
+    assert self_assignment.status_code == 200 and self_assignment.json()["assigned_to"] == "karan-recette"
+    assert [task["id"] for task in api.get("/v2/workshop/tasks?mine=false", headers=lead).json()] == [alu_task.id]
+    started = api.post(f"/v2/workshop/tasks/{alu_task.id}/start", headers=lead, json={"request_id": "self-start"})
+    assert started.status_code == 200 and started.json()["active_operator"] == "karan-recette"
+    paused = api.post(f"/v2/workshop/tasks/{alu_task.id}/pause", headers=lead,
+                      json={"request_id": "self-pause", "reason": "Fin de la recette fictive"})
+    assert paused.status_code == 200 and paused.json()["status"] == "PAUSED"
