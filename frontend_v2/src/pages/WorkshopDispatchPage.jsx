@@ -13,6 +13,7 @@ import IconButton from '../components/ui/IconButton';
 import Input from '../components/ui/Input';
 import FormField from '../components/ui/FormField';
 import Alert from '../components/ui/Alert';
+import { People } from '../components/WorkshopWorkList';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardList, Layers, ListTodo, Plus, RefreshCw, Search, X, SlidersHorizontal } from 'lucide-react';
@@ -74,7 +75,7 @@ function AssignmentForm({ expectedRevision, scopedDispatch = false, ...props }) 
             Répartir les pièces entre opérateurs
         </Button>}
         {!operation.split_assignment && <div hidden={split}>
-            <SingleAssignmentForm {...props} onDirtyChange={track('single')} />
+            <SingleAssignmentForm scopedDispatch={scopedDispatch} {...props} onDirtyChange={track('single')} />
         </div>}
         {(canSplit || splitRequested || operation.split_assignment) && <div hidden={!split}>
             <WorkshopQuantityAssignment operation={operation} operators={operators} expectedRevision={expectedRevision}
@@ -83,7 +84,7 @@ function AssignmentForm({ expectedRevision, scopedDispatch = false, ...props }) 
     </>;
 }
 
-function SingleAssignmentForm({ operation, resources, disabled, onSaved, currentUsername, onDirtyChange, guided = false }) {
+function SingleAssignmentForm({ scopedDispatch, operation, resources, disabled, onSaved, currentUsername, onDirtyChange, guided = false }) {
     const [draft, setDraft] = useState(() => ({ assigned_to: operation.assigned_to || '', team: operation.team || '', priority: operation.priority ?? 0, estimated_minutes: operation.estimated_minutes ?? '', autonomous_allowed: Boolean(operation.autonomous_allowed), participant_usernames: operation.participant_usernames || [] }));
     const [dirty, setDirty] = useState(false);
     const [assignmentBase, setAssignmentBase] = useState(null);
@@ -120,11 +121,15 @@ function SingleAssignmentForm({ operation, resources, disabled, onSaved, current
     const chosenOperator = operators.find(operator => operator.username === draft.assigned_to);
     return <form className={guided ? 'mmg-chief-single-form mt-3 space-y-3' : 'mt-3 space-y-3'} aria-label={`Affectation ${operation.station_name || operation.station}`} onSubmit={event => { event.preventDefault(); if (!disabled && dirty && !staleAssignment && eligible && !mutation.isPending) mutation.mutate(); }}>
         <fieldset disabled={disabled || staleAssignment || mutation.isPending} className={guided ? 'space-y-3' : 'grid gap-3 sm:grid-cols-2 xl:grid-cols-4'}>
-            <div className={guided ? 'mmg-chief-assignee' : undefined}><FormField controlId={`dispatch-assignment-operator-${operation.id}`} label="Opérateur autorisé"><select aria-label="Opérateur autorisé" className={inputClass} value={draft.assigned_to} onChange={e => change('assigned_to', e.target.value)}>
+            {scopedDispatch && operators.length > 1 && operators.length <= 7 && <People people={operators.filter(person => person.username !== currentUsername)}
+                value={draft.assigned_to} onChange={person => change('assigned_to', person.username)} />}
+            <div className={guided ? 'mmg-chief-assignee' : undefined}>{scopedDispatch && operators.length > 1 && operators.length <= 7 && eligible ?
+                <Button variant="secondary" disabled={!draft.assigned_to} onClick={() => change('assigned_to','')}>Sans opérateur</Button> :
+                <FormField controlId={`dispatch-assignment-operator-${operation.id}`} label="Opérateur autorisé"><select aria-label="Opérateur autorisé" className={inputClass} value={draft.assigned_to} onChange={e => change('assigned_to', e.target.value)}>
                 <option value="">Sans opérateur</option>
                 {!eligible && <option value={draft.assigned_to} disabled>{draft.assigned_to} (habilitation à vérifier)</option>}
                 {operators.map(operator => <option key={operator.username} value={operator.username}>{operator.full_name || operator.username}</option>)}
-            </select></FormField>{currentUsername && operators.some(operator=>operator.username===currentUsername) && <Button variant="quiet" disabled={draft.assigned_to===currentUsername} onClick={()=>change('assigned_to',currentUsername)}>Me l’attribuer</Button>}</div>
+            </select></FormField>}{currentUsername && operators.some(operator=>operator.username===currentUsername) && <Button variant="quiet" disabled={draft.assigned_to===currentUsername} onClick={()=>change('assigned_to',currentUsername)}>Me l’attribuer</Button>}</div>
             {guided ? <ChiefAssignmentDisclosure label="Options avancées">
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">{advancedFields}
                     <p className="text-sm sm:col-span-2">Le cycle autonome est réservé aux opérations qui peuvent se poursuivre sans opérateur.</p>
@@ -491,6 +496,7 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
             {value==='ALL'?'Tous':workshopCodeLabel(value)}{!isInternalWorkshop(value) && ' ('+ordersForWorkshop(orders,value).length+')'}
         </Button>)}
     </div>;
+    const sync = !bureauMode && !detailed && <details className="mmg-chief-sync"><summary>Actualisation automatique</summary><div className="flex flex-wrap gap-3 text-xs text-slate-500" aria-live="polite"><span>{orders.length} dossier(s) reçu(s)</span><span>Actualisation automatique : 5 s</span><span>{ordersQuery.isFetching ? 'Synchronisation…' : ordersQuery.dataUpdatedAt ? `Dernière réception : ${new Date(ordersQuery.dataUpdatedAt).toLocaleTimeString('fr-FR')}` : 'En attente de réception'}</span>{!bureauMode && !canAssign && <span>Répartition en lecture seule</span>}</div></details>;
     const headerActions=<div className="mmg-workshop-header-actions flex flex-wrap gap-2">{!scopedDispatch && !bureauMode && <Button variant="secondary" aria-pressed={detailed} onClick={()=>{if(coordinationBusy||detailed&&Object.values(detailDrafts.current).some(value=>value.busy))return;if(coordinationDirty.current && !window.confirm('Des modifications ne sont pas enregistrées. Changer de vue et les abandonner ?'))return;coordinationDirty.current=false;detailDrafts.current={};setDetailDirty(false);setDetailed(value=>!value);}}>{detailed ? 'Revenir à Mon atelier' : 'Vue détaillée'}</Button>}<Button variant="secondary" className="flex items-center gap-2" onClick={() => { ordersQuery.refetch(); void client.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); if (!bureauMode) resourcesQuery.refetch(); }} disabled={ordersQuery.isFetching}><RefreshCw size={16} />Actualiser</Button>{canEdit && <Button variant="primary" className="flex items-center gap-2" onClick={() => { setFeedback(''); setImportOpen(true); }}><Plus size={16} />Importer un PDF</Button>}</div>;
     const guideToggle = !bureauMode && isChief && !assignedWorkshop && !detailed && <Button
         variant={guideRequested ? 'secondary' : 'primary'} onClick={() => {
@@ -548,6 +554,7 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                 <header className="mmg-supervisor-toolbar">
                     <h2 id="workshop-dispatch-title">Mon atelier · {workshopCodeLabel(material)}</h2>
                     {navigation}
+                    {sync}
                     {headerActions}
                 </header>
             ) : undefined}
@@ -606,9 +613,9 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                     operators={operators} renderTask={renderTask} renderPosition={renderTechnical} />;
                 const waiting = positions.filter(position => position.technical_hold);
                 return <>
-                    {waiting.length > 0 && <Alert tone="warning">
+                    {waiting.length > 0 && <div className="ws-await"><Alert tone="warning">
                         En attente de validation technique du Bureau · {waiting.map(position => position.reference).join(', ')}
-                    </Alert>}
+                    </Alert></div>}
                     {canOrganize ? <ChiefAssignmentModes single={picker} grouped={stationAssignment} order={orderAssignment} /> : picker}
                 </>;
             }
@@ -625,7 +632,7 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                 </details>
             )}</div>;
         }} />}
-        {!bureauMode&&!detailed&&<details className="mmg-chief-sync"><summary>Actualisation automatique</summary><div className="flex flex-wrap gap-3 text-xs text-slate-500" aria-live="polite"><span>{orders.length} dossier(s) reçu(s)</span><span>Actualisation automatique : 5 s</span><span>{ordersQuery.isFetching ? 'Synchronisation…' : ordersQuery.dataUpdatedAt ? `Dernière réception : ${new Date(ordersQuery.dataUpdatedAt).toLocaleTimeString('fr-FR')}` : 'En attente de réception'}</span>{!bureauMode && !canAssign && <span>Répartition en lecture seule</span>}</div></details>}
+        {!scopedDispatch && sync}
         {ordersQuery.isPending && <p role="status" className="p-8 text-center">Chargement des commandes atelier…</p>}
         {(bureauMode || detailed) && !ordersQuery.isPending && !ordersQuery.isError && filtered.length === 0 && <p role="status" className="rounded-2xl bg-white p-8 text-center text-slate-500">{orders.length ? 'Aucun dossier ne correspond aux filtres.' : 'Aucune commande atelier reçue pour le moment.'}</p>}
         {((bureauMode&&bureauLayout==='liste') || detailed) && (bureauMode?groups:[groups[1],groups[2],groups[0]].filter(group=>group.items.length)).map(group => <section key={group.title} aria-label={group.title} className="space-y-4">

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { UserMinus, UserRoundCheck } from 'lucide-react';
+import { People, WorkFilters, WorkList } from './WorkshopWorkList';
+import { ChevronRight, FileText, Layers, Plus, Scissors, UserMinus, UserRoundCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
@@ -51,10 +52,14 @@ function useActivityClock(activities) {
 }
 
 function clock(activity, now, fetchedAt) {
-    const seconds = activity.elapsed_seconds + (activity.status === 'IN_PROGRESS'
-        ? Math.max(0, Math.floor((now - fetchedAt) / 1000)) : 0);
+    const seconds = activitySeconds(activity, now, fetchedAt);
     return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
         .map(value => String(value).padStart(2, '0')).join(':');
+}
+
+function activitySeconds(activity, now, fetchedAt) {
+    return activity.elapsed_seconds + (activity.status === 'IN_PROGRESS'
+        ? Math.max(0, Math.floor((now - fetchedAt) / 1000)) : 0);
 }
 
 function useActivityWriter() {
@@ -113,7 +118,7 @@ function WriteNotice({ writer }) {
 
 const newForm = { category: '', activity_type: '', title: '', instructions: '', estimated_minutes: '' };
 
-function CreateActivity({ categories, writer, blocked, pliageOnly }) {
+function CreateActivity({ categories, writer, blocked, pliageOnly, onEdit, onCreated }) {
     const posts = categories.find(item => item.code === 'folding')?.types || [];
     const initial = pliageOnly ? { ...newForm, category: 'folding', activity_type: posts.length === 1 ? posts[0].code : '' } : newForm;
     const [form, setForm] = useState(initial);
@@ -122,10 +127,10 @@ function CreateActivity({ categories, writer, blocked, pliageOnly }) {
 
     return <details className="rounded-xl border border-slate-200 bg-white p-4" open>
         <summary className="cursor-pointer font-bold text-slate-900">{posts.length === 1 && pliageOnly && posts[0].code === 'folding' ? 'Créer une tâche de pliage' : pliageOnly ? 'Créer une tâche dans PLIAGE' : 'Créer une activité interne'}</summary>
-        <form aria-label="Nouvelle activité interne" className="mt-4"
+        <form onChange={onEdit} aria-label="Nouvelle activité interne" className="mt-4"
             onSubmit={event => {
                 event.preventDefault();
-                writer.submit('POST', '', { ...form, estimated_minutes: form.estimated_minutes ? Number(form.estimated_minutes) : null }, () => setForm(initial));
+                writer.submit('POST', '', { ...form, estimated_minutes: form.estimated_minutes ? Number(form.estimated_minutes) : null }, () => { setForm(initial); onCreated?.(); });
             }}>
             <fieldset disabled={blocked || writer.locked} className="grid gap-3 md:grid-cols-2">
                 {pliageOnly && posts.length > 1 && <label>Poste
@@ -156,7 +161,7 @@ function CreateActivity({ categories, writer, blocked, pliageOnly }) {
     </details>;
 }
 
-function AssignActivity({ activity, operators, writer, blocked, supervisor }) {
+function AssignActivity({ activity, operators, writer, blocked, supervisor, onEdit }) {
     const [operator, setOperator] = useState('');
     const disabled = writer.locked || blocked;
     const pliage = activity.category === 'folding' && supervisor;
@@ -176,6 +181,29 @@ function AssignActivity({ activity, operators, writer, blocked, supervisor }) {
             { revision: activity.revision }, () => setOperator(''));
     }
 
+    useEffect(() => {
+        onEdit?.(Boolean(operator));
+        return () => onEdit?.(false);
+    }, [operator, onEdit]);
+    if (onEdit) {
+        const chosen = operators.find(person => person.id === operator);
+        return <form className="ws-choice" aria-label={'Affectation de ' + activity.title}
+            onSubmit={e => { e.preventDefault(); if (!disabled && chosen && chosen.id !== activity.assignee_id) assign(chosen.id); }}>
+            {operators.some(person => assigned || person.id !== me?.id) && <h4>Choisir un opérateur</h4>}
+            <People people={operators.filter(person => assigned || person.id !== me?.id)}
+                disabled={disabled} value={chosen?.username} onChange={person => setOperator(person.id)} />
+            {!operators.length && <p>Aucun opérateur habilité pour ce poste.</p>}
+            <div className="ws-actions">
+                {me && !assigned && <Button type="button" variant="secondary" disabled={disabled} onClick={() => assign(me.id)}>
+                    <UserRoundCheck size={20} aria-hidden /> Me l’attribuer</Button>}
+                {assigned && <Button type="button" variant="secondary" disabled={disabled} onClick={unassign}>
+                    <UserMinus size={20} aria-hidden /> Retirer l’affectation</Button>}
+                <Button type="submit" disabled={disabled || !chosen || chosen.id === activity.assignee_id}>
+                    {assigned ? 'Réaffecter' : 'Affecter'}{chosen && ' à ' + (chosen.label || chosen.username)}
+                </Button>
+            </div>
+        </form>;
+    }
     return <form className="mt-3 flex flex-wrap items-end gap-3" aria-label={'Affectation de ' + activity.title}
         onSubmit={event => {
             event.preventDefault();
@@ -200,8 +228,12 @@ function AssignActivity({ activity, operators, writer, blocked, supervisor }) {
     </form>;
 }
 
-function ReasonAction({ label, confirm, writer, blocked, onSubmit }) {
+function ReasonAction({ label, confirm, writer, blocked, onSubmit, onEdit }) {
     const [reason, setReason] = useState('');
+    useEffect(() => {
+        onEdit?.(Boolean(reason));
+        return () => onEdit?.(false);
+    }, [reason, onEdit]);
     return <form className="flex flex-wrap items-end gap-3" aria-label={label} onSubmit={event => {
         event.preventDefault();
         onSubmit(reason.trim());
@@ -212,14 +244,96 @@ function ReasonAction({ label, confirm, writer, blocked, onSubmit }) {
     </form>;
 }
 
-export function InternalActivitiesManager({ user, workshop, onDraftChange }) {
+function FoldingBoard({ query, catalog, writer, user, now, onDraftChange }) {
+    const [post, setPost] = useState('');
+    const [focus, setFocus] = useState('ALL');
+    const [creating, setCreating] = useState(false);
+    const [dirty, setDirty] = useState(false);
+    useEffect(() => { onDraftChange?.({ dirty, busy: writer.locked }); }, [dirty, writer.locked, onDraftChange]);
+    const jobs = (query.data || []).filter(item => item.category === 'folding');
+    const posts = new Map(jobs.map(item => [item.station_code, item.station_label || item.type_label]));
+    const matching = jobs.filter(item => !post || item.station_code === post);
+    const inScope = (item, id) => {
+        if (id === 'assign') return item.status === 'PENDING' && !item.assignee_id;
+        if (id === 'running') return item.status === 'IN_PROGRESS';
+        if (id === 'blocked') return item.status === 'BLOCKED';
+        return id === 'history' ? item.status === 'COMPLETED' : item.status !== 'COMPLETED';
+    };
+    const filtered = matching.filter(item => inScope(item, focus));
+    const filters = [['assign','À affecter'],['running','En cours'],['blocked','Bloquées'],['history','Terminées']];
+    const failed = query.isError || catalog.isError;
+    const categories = catalog.data?.categories || [];
+    function canChange() {
+        if (writer.locked || (dirty && !window.confirm('Abandonner la saisie en cours ?'))) return false;
+        setDirty(false);
+        return true;
+    }
+    const elapsed = item => clock(item, now, query.dataUpdatedAt);
+    const single = categories.find(item => item.code === 'folding')?.types.length === 1;
+    return <section className="ws-fold" aria-label="Activités internes">
+        {failed && <Alert tone="error">La synchronisation des activités internes a échoué. Les actions reprendront après actualisation.</Alert>}
+        <WriteNotice writer={writer} />
+        <div className="ws-line ws-summary">
+            <WorkFilters value={focus} options={filters.map(([id,label]) => [id,label,matching.filter(item => inScope(item,id)).length])}
+                onChange={id => { if (canChange()) { setFocus(id); setCreating(false); } }} />
+            {categories.length > 0 && <Button disabled={writer.locked} aria-expanded={creating}
+                onClick={() => { if (canChange()) setCreating(!creating); }}>
+                {!creating && <Plus size={22} aria-hidden />}{creating ? 'Annuler' : single ? 'Créer une tâche de pliage' : 'Créer une tâche'}
+            </Button>}
+        </div>
+        {catalog.data && !categories.length && <p>Configurez les postes de l’atelier PLIAGE pour créer une activité.</p>}
+        {creating ? <CreateActivity categories={categories} writer={writer} pliageOnly blocked={failed}
+            onEdit={() => setDirty(true)} onCreated={() => { setDirty(false); setCreating(false); setPost(''); setFocus('ALL'); }} />
+        : <>
+            <div className="ws-line ws-list-title">
+                <h3>{focus === 'ALL' ? 'Tâches à suivre' : filters.find(([id]) => id === focus)[1]} ({filtered.length})</h3>
+                {focus !== 'ALL' && <button className="ws-return" type="button" onClick={() => { if (canChange()) setFocus('ALL'); }}>À suivre</button>}
+                <select aria-label="Filtrer par poste" value={post} onChange={event => { if (canChange()) setPost(event.target.value); }}>
+                    <option value="">Tous les postes</option>
+                    {post && !posts.has(post) && <option value={post}>{post}</option>}
+                    {[...posts].map(([code,label]) => <option value={code} key={code}>{label}</option>)}
+                </select>
+            </div>
+            {query.isPending ? <p role="status">Chargement des activités…</p> :
+            <WorkList key={focus + post} items={filtered} disabled={writer.locked} beforeChange={canChange}
+                empty={<p role="status">Aucune activité dans cette liste.</p>} renderRow={(item, active, pick) => {
+                    const Icon = item.station_code === 'PLIAGE_COUPE' ? Scissors : Layers;
+                    const state = { BLOCKED:'blocked', PAUSED:'warning', COMPLETED:'history' }[item.status];
+                    return <button type="button" key={item.id} className="ws-job" data-state={state} aria-pressed={active}
+                        disabled={writer.locked} onClick={pick}>
+                        <span className="ws-icon"><Icon aria-hidden /></span>
+                        <span><strong>{item.title}</strong><small>{item.station_label || item.type_label} · {item.assignee || 'Sans opérateur'}</small></span>
+                        <span><span className="ws-tag">{statusLabel(item)}</span>
+                            <small>{item.status === 'PENDING' && item.estimated_minutes ? item.estimated_minutes + ' min prévues' : elapsed(item)}</small>
+                        </span>
+                        <ChevronRight size={17} aria-hidden />
+                    </button>;
+                }} renderDetail={item => <article aria-label={item.title} className="ws-job-detail">
+                    <div className="ws-line"><h3>{item.title}</h3><ActivityStatus activity={item} /></div>
+                    <p>{item.station_label || item.category_label} · {item.type_label}</p>
+                    <p>Opérateur {item.assignee || 'à choisir'} · Temps passé <strong aria-label="Temps passé">{elapsed(item)}</strong>
+                        {item.estimated_minutes && <> · Prévu {item.estimated_minutes} min</>}</p>
+                    {item.reason && <p className="ws-reason" data-state={item.status === 'BLOCKED' ? 'blocked' : 'warning'}>Motif · {item.reason}</p>}
+                    {item.instructions && <div className="ws-instruction"><h4><FileText size={20} aria-hidden />Consigne</h4>{item.instructions}</div>}
+                    {item.status === 'PENDING' && catalog.data && <AssignActivity key={item.revision} activity={item} supervisor={user}
+                        operators={catalog.data.operators.filter(person => item.station_code === 'PLIAGE_COUPE' ? person.pliage_cutting : person.pliage)}
+                        writer={writer} blocked={failed} onEdit={setDirty} />}
+                    {item.status === 'BLOCKED' && <ReasonAction key={item.revision} label="Levée du blocage" confirm="Lever le blocage"
+                        writer={writer} blocked={failed} onEdit={setDirty}
+                        onSubmit={reason => writer.submit('POST', '/' + item.id + '/unblock', { revision: item.revision, reason })} />}
+                </article>} />}
+        </>}
+    </section>;
+}
+
+export function InternalActivitiesManager({ user, workshop, onDraftChange, supervisorBoard = false }) {
     const pliageOnly = workshop === 'PLIAGE';
     const query = useActivityList(user, false, workshop);
     const catalog = useQuery({ queryKey: ['workshop', 'internal-activities-catalog', user?.username, workshop],
         queryFn: async () => (await api.get(endpoint + '/catalog', { params: { workshop } })).data });
     const writer = useActivityWriter();
     const [category, setCategory] = useState('');
-    useEffect(() => { onDraftChange?.({ dirty: false, busy: writer.locked }); }, [writer.locked, onDraftChange]);
+    useEffect(() => { if (!supervisorBoard) onDraftChange?.({ dirty: false, busy: writer.locked }); }, [writer.locked, onDraftChange, supervisorBoard]);
     const activities = query.data || [];
     const now = useActivityClock(activities);
     const displayed = activities.filter(activity => !category || activity.category === category);
@@ -228,6 +342,8 @@ export function InternalActivitiesManager({ user, workshop, onDraftChange }) {
         ['Activités terminées', displayed.filter(activity => activity.status === 'COMPLETED')],
     ];
 
+    if (supervisorBoard && pliageOnly) return <FoldingBoard query={query} catalog={catalog} user={user}
+        writer={writer} now={now} onDraftChange={onDraftChange} />;
     return <section aria-label="Activités internes" className="space-y-4">
         {!pliageOnly && <div><h2 className="text-xl font-bold">Activités internes</h2><p className="text-slate-700">Suivi des tâches d’exploitation et du temps passé dans l’atelier.</p></div>}
         {(query.isError || catalog.isError) && <Alert tone="error">La synchronisation des activités internes a échoué. Les actions reprendront après actualisation.</Alert>}
@@ -292,6 +408,8 @@ export function InternalActivitiesOperator({ embedded = false, workshop, onDraft
         || activities.find(item => item.id === running?.id) || activities[0];
     const now = useActivityClock(activities);
     const controlsDisabled = writer.locked || query.isError;
+    const personalBoard = embedded && workshop === 'PLIAGE';
+    const StationIcon = selected?.station_code === 'PLIAGE_COUPE' ? Scissors : Layers;
     const Heading = embedded ? 'h2' : 'h1';
     const clockLock = useRef(false);
     clockLock.current = writer.locked;
@@ -342,17 +460,24 @@ export function InternalActivitiesOperator({ embedded = false, workshop, onDraft
                 </Button>}
             </Alert>}
             {query.isPending ? <p role="status">Chargement des activités…</p> : !selected ? <p>Aucune activité interne attribuée.</p> :
-                <div className="grid items-start gap-4 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]">
+                <div className={personalBoard ? 'ws-personal' : 'grid items-start gap-4 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]'}>
                     <nav aria-label="Mes activités internes" className="grid gap-2">
                         {activities.map(item => <Button key={item.id} variant={item.id === selected.id ? 'primary' : 'secondary'}
                             className="min-h-12 w-full justify-start text-left" aria-pressed={item.id === selected.id} disabled={writer.locked}
                             onClick={() => { setSelectedId(item.id); setReasonAction(null); }}>{item.title} · {statusLabel(item)}</Button>)}
                     </nav>
-                    <article aria-label="Fiche de l’activité interne" className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 md:p-6">
+                    <article aria-label="Fiche de l’activité interne" className={personalBoard ? 'ws-board' : 'space-y-4 rounded-xl border border-slate-200 bg-white p-4 md:p-6'}>
+                        <div className={personalBoard ? 'ws-detail ws-description' : 'contents'}>
                         <div className="flex items-start justify-between gap-3"><h2 className="text-xl font-black md:text-2xl">{selected.title}</h2><ActivityStatus activity={selected} /></div>
                         <p>{selected.station_label || selected.category_label} · {selected.type_label}</p>
-                        {selected.instructions && <p className="whitespace-pre-wrap">{selected.instructions}</p>}
+                        {personalBoard && <StationIcon className="ws-station-symbol" aria-hidden />}
+                        {selected.instructions && <p className="whitespace-pre-wrap">{personalBoard && <strong className="block">Consigne</strong>}{selected.instructions}</p>}
+                        </div>
+                        <div className={personalBoard ? 'ws-detail ws-work' : 'contents'}>
+                        {personalBoard && <h3>Temps de travail</h3>}
                         <div className="rounded-xl bg-blue-50 p-4"><p className="font-bold">Temps passé</p><p aria-label="Chronomètre de l’activité" className="text-4xl font-black tabular-nums text-blue-900">{clock(selected, now, query.dataUpdatedAt)}</p>
+                            {personalBoard && selected.estimated_minutes > 0 && <progress aria-label="Temps passé sur la durée estimée"
+                                max={selected.estimated_minutes * 60} value={activitySeconds(selected, now, query.dataUpdatedAt)} />}
                             {selected.estimated_minutes && <p>Durée estimée · {selected.estimated_minutes} min</p>}</div>
                         {selected.reason && <p>Motif · {selected.reason}</p>}
                         <div className="flex flex-wrap gap-3">
@@ -369,6 +494,7 @@ export function InternalActivitiesOperator({ embedded = false, workshop, onDraft
                         {reasonAction && selected.status === 'IN_PROGRESS' && <ReasonAction key={reasonAction}
                             label={reasonAction === 'pause' ? 'Motif de la pause' : 'Motif du blocage'} confirm="Confirmer"
                             writer={writer} blocked={controlsDisabled} onSubmit={reason => act(reasonAction, reason)} />}
+                        </div>
                     </article>
                 </div>}
         </div>

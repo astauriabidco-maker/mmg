@@ -6,6 +6,7 @@ import Button from '../components/ui/Button';
 import { useAuth } from '../context/AuthContext';
 import { ACIER_HOME, SHUTTERS_HOME, ALU_HOME, PLIAGE_HOME, PVC_HOME } from '../utils/roleNavigation';
 import WorkshopSupervisorHeader from '../components/WorkshopSupervisorHeader';
+import './workshop-worklist.css';
 import WorkshopDispatchPage from './WorkshopDispatchPage';
 import WorkshopTasksPage from './WorkshopTasksPage';
 
@@ -51,9 +52,9 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
     }
 
     return (
-        <Workspace className={'mmg-supervisor-workspace' + (personal ? ' mmg-supervisor-operator-shell' : '')}
+        <Workspace className={'mmg-supervisor-workspace ws-home' + (personal ? ' mmg-supervisor-operator-shell' : '')}
             data-mmg-brand-view="workshop_supervisor">
-            <WorkshopSupervisorHeader title="Mon espace chef d’atelier"
+            <WorkshopSupervisorHeader title={folding ? 'Atelier Pliage' : shutters ? 'Volet roulant' : 'Atelier ' + workshop}
                 exitLabel={user.kiosk ? 'Terminé sur cet écran' : 'Se déconnecter'}
                 busy={assignmentDraft.busy} onExit={() => {
                     if (!canLeave()) return;
@@ -72,22 +73,22 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
                         onClick={() => open(SHUTTERS_HOME + personalSuffix)}>Volet roulant</Button>}
                 </nav>}
                 {user.workshopOperatorEnabled && <nav aria-label="Mode de travail" className="mmg-supervisor-modes">
-                    <Button className="min-h-12" variant={personal ? 'secondary' : 'primary'} aria-pressed={!personal}
+                    <Button aria-label="Affecter les tâches" className="min-h-12" variant={personal ? 'secondary' : 'primary'} aria-pressed={!personal}
                         disabled={assignmentDraft.busy} onClick={() => { if (personal) open(workshopPath); }}>
-                        <ClipboardList size={19} aria-hidden="true" /> Affecter les tâches
+                        <ClipboardList size={19} aria-hidden="true" /> Mon atelier
                     </Button>
                     <Button className="min-h-12" variant={personal ? 'primary' : 'secondary'} aria-pressed={personal}
                         disabled={assignmentDraft.busy} onClick={() => { if (!personal) open(workshopPath + '/mes-taches'); }}>
                         <UserRoundCheck size={19} aria-hidden="true" /> Mes tâches
                     </Button>
                 </nav>}
+                <div className="ws-profile"><b>{user.display_name || user.username}</b><small>Chef d’atelier</small></div>
             </WorkshopSupervisorHeader>
             <div className="mmg-supervisor-frame mmg-supervisor-content">
                 {personal ? <WorkshopTasksPage key={workshop} embedded workshop={workshop} onDraftChange={setAssignmentDraft} />
                     : !folding ? <WorkshopDispatchPage key={workshop} scopedWorkshop={workshop} onScopedDraftChange={setAssignmentDraft} /> : (
                     <section>
-                        <h2 className="mb-4 text-2xl font-black">Atelier Pliage</h2>
-                        <InternalActivitiesManager user={user} workshop="PLIAGE" onDraftChange={setAssignmentDraft} />
+                        <InternalActivitiesManager supervisorBoard user={user} workshop="PLIAGE" onDraftChange={setAssignmentDraft} />
                     </section>
                 )}
             </div>

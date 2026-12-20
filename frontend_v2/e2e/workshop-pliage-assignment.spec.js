@@ -71,10 +71,15 @@ for (const { width, delayed } of scenarios) {
         });
         await page.goto('/atelier/pliage');
         const card = job => page.getByRole('article', {name: job.title, exact: true});
+        const select = async job => {
+            await page.locator('.ws-job').filter({ hasText: job.title }).click();
+            await expect(card(job)).toBeVisible();
+        };
         const take = 'Me l’attribuer';
         const release = 'Retirer l’affectation';
         const action = (root, name) => root.getByRole('button', {name, exact: true});
         const checkPaused = async () => {
+            await select(paused);
             await expect(card(paused)).toContainText('En pause');
             await expect(card(paused)).toContainText('00:00:36');
             await expect(card(paused)).toContainText(before.reason);
@@ -85,11 +90,13 @@ for (const { width, delayed } of scenarios) {
         const entry = job => mine.getByRole('button', {name: job.title + ' · Prête à démarrer', exact: true});
         await checkPaused();
         for (const job of jobs) {
+            await select(job);
             await expect(action(card(job), take)).toBeEnabled();
             await expect(action(card(job), release)).toHaveCount(0);
         }
         await page.screenshot({fullPage: true, path: info.outputPath('libre.png')});
         for (const job of jobs) {
+            await select(job);
             await action(card(job), take).click();
             await expect(action(card(job), release)).toBeEnabled();
             await expect(action(card(job), take)).toHaveCount(0);
@@ -104,6 +111,7 @@ for (const { width, delayed } of scenarios) {
             await action(page, 'Mes tâches').click();
             await snapshotReady;
             await action(page, 'Affecter les tâches').click();
+            await select(item);
             await action(card(item), release).click();
             await expect(action(card(item), take)).toBeEnabled();
             await action(page, 'Mes tâches').click();
@@ -112,6 +120,7 @@ for (const { width, delayed } of scenarios) {
             await expect(entry(item)).toHaveCount(0);
             await page.screenshot({fullPage: true, path: info.outputPath('apres-coupe.png')});
             await action(page, 'Affecter les tâches').click();
+            await select(folding);
             await action(card(folding), release).click();
             await expect(action(card(folding), take)).toBeEnabled();
             await checkPaused();
@@ -136,6 +145,7 @@ for (const { width, delayed } of scenarios) {
         }
         for (const job of jobs) {
             await action(page, 'Affecter les tâches').click();
+            await select(job);
             await action(card(job), release).click();
             await expect(card(job)).toContainText('À affecter');
             await expect(action(card(job), take)).toBeEnabled();
@@ -150,7 +160,7 @@ for (const { width, delayed } of scenarios) {
             }
         }
         await action(page, 'Affecter les tâches').click();
-        for (const job of jobs) await expect(action(card(job), take)).toBeEnabled();
+        for (const job of jobs) { await select(job); await expect(action(card(job), take)).toBeEnabled(); }
         await checkPaused();
         await page.screenshot({fullPage: true, path: info.outputPath('retrait.png')});
         expect(calls).toEqual([
