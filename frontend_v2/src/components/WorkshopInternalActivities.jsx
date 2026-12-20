@@ -32,7 +32,8 @@ function ActivityStatus({ activity }) {
 function useActivityList(user, mine, workshop) {
     return useQuery({
         queryKey: ['workshop', 'internal-activities', user?.username, mine, workshop],
-        queryFn: async () => (await api.get(endpoint, { params: { mine, workshop } })).data,
+        // Cancel the old view's read before it can restore a removed assignment.
+        queryFn: async ({ signal }) => (await api.get(endpoint, { signal, params: { mine, workshop } })).data,
         refetchInterval: 5000,
     });
 }
@@ -60,11 +61,17 @@ function useActivityWriter() {
     const client = useQueryClient();
     const [retry, setRetry] = useState(null);
     const busy = useRef(false);
+    function refreshLists() {
+        const queryKey = ['workshop', 'internal-activities'];
+        // A previous personal list can still contain an enabled start button.
+        client.removeQueries({ queryKey, type: 'inactive' });
+        return client.invalidateQueries({ queryKey });
+    }
     const mutation = useMutation({
         mutationFn: request => api.request({ method: request.method, url: endpoint + request.path, data: request.data, timeout: 15000 }),
         onSuccess: async (_result, request) => {
             setRetry(null);
-            await client.invalidateQueries({ queryKey: ['workshop', 'internal-activities'] });
+            await refreshLists();
             request.after?.();
         },
         onError: async (error, request) => {
@@ -72,7 +79,7 @@ function useActivityWriter() {
             if (!status || status >= 500) setRetry(request);
             else {
                 setRetry(null);
-                if (status === 409) await client.invalidateQueries({ queryKey: ['workshop', 'internal-activities'] });
+                if (status === 409) await refreshLists();
             }
         },
         onSettled: () => { busy.current = false; },
