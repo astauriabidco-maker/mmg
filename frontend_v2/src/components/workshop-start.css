@@ -1,0 +1,67 @@
+.ws-start {
+    max-width: 76rem;
+    margin-inline: auto;
+    padding-block: clamp(14px, 6vh, 105px);
+    font-size: clamp(20px, min(2.4vw, 3.8vh), 40px);
+}
+.ws-start h2 {
+    margin: 0 0 .8em;
+    font-size: 1.24em;
+    font-weight: 800;
+    line-height: 1.14;
+    letter-spacing: -.025em;
+    text-align: center;
+    text-wrap: balance;
+}
+.ws-start-actions {
+    display: grid;
+    gap: clamp(12px, 2vh, 28px);
+}
+.ws-start-assign { --action-color: var(--ws-blue); }
+.ws-start-team { --action-color: #a64b08; }
+.ws-start-mine { --action-color: #146747; }
+#root .ws-start .ws-start-action {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 1em;
+    padding: .8em 1.35em;
+    width: 100%;
+    min-height: clamp(102px, 17vh, 218px);
+    background-color: var(--action-color);
+    color: white;
+    border: 0;
+    border-radius: 14px;
+    text-align: left;
+    line-height: 1.16;
+    font-size: inherit;
+    cursor: pointer;
+}
+.ws-start-action strong {
+    display: block;
+    font-size: 1.12em;
+    font-weight: 800;
+    margin-bottom: .2em;
+}
+.ws-start-action span span {
+    display: block;
+    font-size: max(16px, .75em);
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
+}
+.ws-start-action svg { width: 1.65em; height: 1.65em; }
+.ws-start-action .ws-start-icon { width: 2em; height: 2em; stroke-width: 1.8; }
+#root .ws-start-action:focus-visible { outline: 4px solid var(--ws-ink); outline-offset: 4px; }
+@media (hover: hover) {
+    .ws-start-action:hover { filter: brightness(.91); }
+}
+.ws-start-action:active { filter: brightness(.78); }
+@media (max-width: 680px), (max-height: 620px) {
+    .ws-start { padding-block: 10px; }
+    #root .ws-start .ws-start-action { gap: .55em; padding: .7em; min-height: 86px; }
+    .ws-start-action .ws-start-icon { width: 1.5em; height: 1.5em; }
+    .ws-start-action .ws-start-arrow { width: 1em; }
+}
+@media (max-width: 1199px) {
+    .ws-start-link span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+}

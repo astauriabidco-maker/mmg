@@ -244,9 +244,9 @@ function ReasonAction({ label, confirm, writer, blocked, onSubmit, onEdit }) {
     </form>;
 }
 
-function FoldingBoard({ query, catalog, writer, user, now, onDraftChange }) {
+function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initialFocus }) {
     const [post, setPost] = useState('');
-    const [focus, setFocus] = useState('ALL');
+    const [focus, setFocus] = useState(initialFocus);
     const [creating, setCreating] = useState(false);
     const [dirty, setDirty] = useState(false);
     useEffect(() => { onDraftChange?.({ dirty, busy: writer.locked }); }, [dirty, writer.locked, onDraftChange]);
@@ -326,7 +326,7 @@ function FoldingBoard({ query, catalog, writer, user, now, onDraftChange }) {
     </section>;
 }
 
-export function InternalActivitiesManager({ user, workshop, onDraftChange, supervisorBoard = false }) {
+export function InternalActivitiesManager({ user, workshop, onDraftChange, supervisorBoard = false, initialFocus = 'ALL' }) {
     const pliageOnly = workshop === 'PLIAGE';
     const query = useActivityList(user, false, workshop);
     const catalog = useQuery({ queryKey: ['workshop', 'internal-activities-catalog', user?.username, workshop],
@@ -342,7 +342,7 @@ export function InternalActivitiesManager({ user, workshop, onDraftChange, super
         ['Activités terminées', displayed.filter(activity => activity.status === 'COMPLETED')],
     ];
 
-    if (supervisorBoard && pliageOnly) return <FoldingBoard query={query} catalog={catalog} user={user}
+    if (supervisorBoard && pliageOnly) return <FoldingBoard initialFocus={initialFocus} query={query} catalog={catalog} user={user}
         writer={writer} now={now} onDraftChange={onDraftChange} />;
     return <section aria-label="Activités internes" className="space-y-4">
         {!pliageOnly && <div><h2 className="text-xl font-bold">Activités internes</h2><p className="text-slate-700">Suivi des tâches d’exploitation et du temps passé dans l’atelier.</p></div>}

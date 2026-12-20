@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ClipboardList, UserRoundCheck } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { ClipboardList, Home, UserRoundCheck } from 'lucide-react';
+import WorkshopStart from '../components/WorkshopStart';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { InternalActivitiesManager } from '../components/WorkshopInternalActivities';
 import Button from '../components/ui/Button';
 import { useAuth } from '../context/AuthContext';
@@ -18,7 +19,11 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
     const folding = workshop === 'PLIAGE';
     const shutters = workshop === 'VOLET_ROULANT';
     const workshopPath = { ALU: ALU_HOME, ACIER: ACIER_HOME, PVC: PVC_HOME, PLIAGE: PLIAGE_HOME, VOLET_ROULANT: SHUTTERS_HOME }[workshop];
-    const personalSuffix = personal ? '/mes-taches' : '';
+    const { search } = useLocation();
+    const view = !personal && user.kiosk ? new URLSearchParams(search).get('vue') : null;
+    const start = view === 'accueil';
+    const team = view === 'equipe';
+    const personalSuffix = personal ? '/mes-taches' : start ? '?vue=accueil' : team ? '?vue=equipe' : '';
     const Workspace = personal ? 'div' : 'main';
     const assignmentBusy = useRef(false);
     assignmentBusy.current = assignmentDraft.busy;
@@ -72,23 +77,33 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
                         variant="secondary" disabled={assignmentDraft.busy}
                         onClick={() => open(SHUTTERS_HOME + personalSuffix)}>Volet roulant</Button>}
                 </nav>}
-                {user.workshopOperatorEnabled && <nav aria-label="Mode de travail" className="mmg-supervisor-modes">
+                {!start && (user.kiosk || user.workshopOperatorEnabled) && <nav aria-label="Mode de travail" className="mmg-supervisor-modes">
+                    {user.kiosk && <Button className="min-h-12 ws-start-link" variant="secondary" aria-label="Accueil" title="Accueil"
+                        disabled={assignmentDraft.busy} onClick={() => open(workshopPath + '?vue=accueil')}>
+                        <Home size={21} aria-hidden="true" /><span>Accueil</span>
+                    </Button>}
+                    {user.workshopOperatorEnabled && <>
                     <Button aria-label="Affecter les tâches" className="min-h-12" variant={personal ? 'secondary' : 'primary'} aria-pressed={!personal}
                         disabled={assignmentDraft.busy} onClick={() => { if (personal) open(workshopPath); }}>
-                        <ClipboardList size={19} aria-hidden="true" /> Mon atelier
+                        <ClipboardList size={19} aria-hidden="true" /> {personal ? 'Affecter' : 'Mon atelier'}
                     </Button>
                     <Button className="min-h-12" variant={personal ? 'primary' : 'secondary'} aria-pressed={personal}
                         disabled={assignmentDraft.busy} onClick={() => { if (!personal) open(workshopPath + '/mes-taches'); }}>
                         <UserRoundCheck size={19} aria-hidden="true" /> Mes tâches
                     </Button>
+                    </>}
                 </nav>}
                 <div className="ws-profile"><b>{user.display_name || user.username}</b><small>Chef d’atelier</small></div>
             </WorkshopSupervisorHeader>
             <div className="mmg-supervisor-frame mmg-supervisor-content">
-                {personal ? <WorkshopTasksPage key={workshop} embedded workshop={workshop} onDraftChange={setAssignmentDraft} />
-                    : !folding ? <WorkshopDispatchPage key={workshop} scopedWorkshop={workshop} onScopedDraftChange={setAssignmentDraft} /> : (
+                {start ? <WorkshopStart key={workshop} user={user} workshop={workshop}
+                    onAssign={() => open(workshopPath + (folding ? '?vue=affecter' : ''))}
+                    onTeam={() => open(workshopPath + '?vue=equipe')}
+                    onPersonal={() => open(workshopPath + '/mes-taches')} />
+                    : personal ? <WorkshopTasksPage key={workshop} embedded workshop={workshop} onDraftChange={setAssignmentDraft} />
+                    : !folding ? <WorkshopDispatchPage key={workshop + view} initialTeam={team} scopedWorkshop={workshop} onScopedDraftChange={setAssignmentDraft} /> : (
                     <section>
-                        <InternalActivitiesManager supervisorBoard user={user} workshop="PLIAGE" onDraftChange={setAssignmentDraft} />
+                        <InternalActivitiesManager key={workshop + view} initialFocus={view === 'affecter' ? 'assign' : 'ALL'} supervisorBoard user={user} workshop="PLIAGE" onDraftChange={setAssignmentDraft} />
                     </section>
                 )}
             </div>

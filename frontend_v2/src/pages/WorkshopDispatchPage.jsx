@@ -371,7 +371,7 @@ function ChiefAssignmentModes({ single, grouped, order }) {
     </div>;
 }
 
-export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChange }) {
+export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChange, initialTeam = false }) {
     const scopedDispatch = Boolean(scopedWorkshop);
     const { user } = useAuth();
     const client = useQueryClient();
@@ -549,7 +549,7 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                 <option value="ALL">Tous les signaux</option><option value="late">En retard</option><option value="risk">Risque de retard</option><option value="blocked">Avec un blocage</option><option value="overrun">Estimation dépassée</option><option value="today">À échéance aujourd’hui</option><option value="priority">Prioritaires</option><option value="done">Terminées</option>
             </select></FormField>
         </div>}
-        {!bureauMode && !detailed && <WorkshopCoordination key={material + (guided ? '-guide' : '')} material={material} guided={guided} hidePersonalTasks={scopedDispatch}
+        {!bureauMode && !detailed && <WorkshopCoordination initialTeam={initialTeam} key={material + (guided ? '-guide' : '')} material={material} guided={guided} hidePersonalTasks={scopedDispatch}
             renderToolbar={scopedDispatch ? navigation => (
                 <header className="mmg-supervisor-toolbar">
                     <h2 id="workshop-dispatch-title">Mon atelier · {workshopCodeLabel(material)}</h2>

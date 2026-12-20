@@ -11,14 +11,14 @@ import { relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopOrderThumbnail from './WorkshopOrderThumbnail';
 import './workshop-coordination.css';
 
-export default function WorkshopCoordination({orders,resources,user,canAssign,stale,loading,resourcesPending,onDirtyChange,renderDetails,material='ALL',guided=false,viewToggle,renderToolbar,hidePersonalTasks=false}) {
-    const [pane,setPane]=useState('received');
+export default function WorkshopCoordination({orders,resources,user,canAssign,stale,loading,resourcesPending,onDirtyChange,renderDetails,material='ALL',guided=false,viewToggle,renderToolbar,hidePersonalTasks=false,initialTeam=false}) {
+    const [pane,setPane]=useState(initialTeam ? 'team' : 'received');
     const [layout,setLayout]=useState(guided ? 'liste' : 'kanban');
     const scopedOrders=orders.map(order=>({...order,positions:positionsForWorkshop(order,material)}));
     const [query,setQuery]=useState('');
     const [team,setTeam]=useState('ALL');
     const [scope,setScope]=useState('OPEN');
-    const [focus,setFocus]=useState(guided ? 'assign' : 'ALL');
+    const [focus,setFocus]=useState(guided && !initialTeam ? 'assign' : 'ALL');
     const [targetPositionId,setTargetPositionId]=useState(null);
     const [selectedId,setSelectedId]=useState(null);
     const [drafts,setDrafts]=useState({});
@@ -50,7 +50,12 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         setPane('dispatch');
         window.requestAnimationFrame(()=>heading.current?.focus());
     }
-    function navigate(value) {setPane(value);}
+    function navigate(value) {
+        if (renderToolbar && guided && value !== pane && pane !== 'dispatch') {
+            setFocus(value === 'team' ? 'ALL' : 'assign');
+        }
+        setPane(value);
+    }
     const tabs=[['received','Commandes reçues',Inbox],['team','Équipes et suivi',Users]];
     const day=workshopDay();
     const supervisorList = Boolean(renderToolbar && guided && pane === 'received' && layout === 'liste');
