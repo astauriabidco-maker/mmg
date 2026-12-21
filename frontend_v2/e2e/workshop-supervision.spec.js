@@ -92,6 +92,7 @@ for(const [width,height] of [[1024,768],[2560,1440]]){
         await expect(dlg).toContainText('Reprise manuelle');
         expect(writes[1]).toMatchObject({action:'resolve',note:'Matériel disponible',expected_revision:2});
         positions.forEach(p=>p.operations.forEach(t=>Object.assign(t,{status:'DONE',completed_quantity:t.quantity})));
+        Object.assign(positions[0].operations[0],{assigned_to:'ancien_compte',assigned_display_name:'Alice Recette'});
         order.status='AWAITING_VISA';order.revision++;
         await page.reload();
         await btn(/À viser/).click();
@@ -105,12 +106,17 @@ for(const [width,height] of [[1024,768],[2560,1440]]){
         expect(writes[2].checks).toHaveLength(3);
         await expect(dlg.locator('.sv-validated li')).toHaveCount(3);
         await expect(dlg).toContainText('6 positions');
+        const firstCard=dlg.locator('.sv-row').first();
+        await expect(firstCard).toContainText('Alice Recette');
+        await expect(firstCard).not.toContainText('ancien_compte');
         await snap('visa-accorde');
         await dlg.getByText('Historique',{exact:true}).click();
         const log=dlg.getByRole('alertdialog');
         await expect(log).toContainText('Débit ALU');
         await expect(log).toContainText('Alice Recette');
         await expect(log).not.toContainText('ancien_compte');
+        await log.getByRole('button',{name:'Retour'}).click();
+        await expect(firstCard).toContainText('Alice Recette');
     });
 }
 

@@ -201,11 +201,13 @@ def _load_execution_snapshot(db, position_ids):
         if event.action == "complete" and event.response.get("scrap_report"):
             scraps.setdefault(event.task_id, []).append(event.response["scrap_report"])
     stations = db.query(m.Station).filter(m.Station.code.in_({task.station for task in tasks})).all()
-    users = db.query(m.User.id, m.User.username).filter(m.User.id.in_(
+    assignees = {task.assigned_to for task in tasks if task.assigned_to}
+    users = db.query(m.User.id, m.User.username, m.User.first_name, m.User.last_name).filter(m.User.id.in_(
         {session.user_id for session in sessions} | {cycle.user_id for cycle in cycles} |
         {event.user_id for event in incidents.values()} |
-        {member.user_id for task in tasks for member in task.workshop_members})).all()
-    usernames = dict(users)
+        {member.user_id for task in tasks for member in task.workshop_members}) |
+        m.User.username.in_(assignees)).all()
+    usernames = {user.id: user.username for user in users}
     from .workshop_lots import lot_snapshot
     lots, shared_sessions, lot_times = lot_snapshot(db, [task.id for task in tasks])
     return {
@@ -218,7 +220,9 @@ def _load_execution_snapshot(db, position_ids):
         "sessions": by_task,
         "machine_cycles": by_machine_task,
         "stations": {station.code: station for station in stations},
-        "users": {user.id: user.username for user in users},
+        "users": usernames,
+        "assignee_names": {user.username: " ".join(filter(None, [user.first_name, user.last_name])).strip()
+                           for user in users if user.username in assignees},
     }
 
 
@@ -511,6 +515,11 @@ def serialize_workshop_order(db, batch, snapshot=None, position_rows=None):
             "source_page": p.source_page, "notes": p.notes, "instructions": position_instructions(p),
             **({"technical_hold": hold} if (hold := position_technical_hold(p)) else {}),
             "operations": [serialize_task(db, task, now, snapshot) for task in operations(db, p.id, snapshot)]})
+        # Display only the people already assigned to visible operations. Eligibility stays separate.
+        for operation in positions[-1]["operations"]:
+            display = snapshot["assignee_names"].get(operation["assigned_to"])
+            if display:
+                operation["assigned_display_name"] = display
     tasks = [t for p in positions for t in p["operations"]]
     return {"id": batch.id, "source_id": batch.source_id, "reference": batch.reference, "client_name": batch.client_name,
             "bureau_control_required": bool(batch.bureau_control_required),

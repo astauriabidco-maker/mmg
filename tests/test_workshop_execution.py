@@ -2072,6 +2072,8 @@ def test_supervision_api_authority_and_audit(db):
         assert client.post(path,json={**body, "approved": True}).status_code == 422
         assert client.post(path,json=body).status_code == 200
         assert client.post(path,json=body).status_code == 200
+        assigned = db.query(models.User).filter_by(username="bob").one()
+        assigned.first_name, assigned.last_name, assigned.is_active = "Bob", "Recette", False
         former = db.query(models.User).filter_by(username="alice").one()
         former.first_name, former.last_name, former.is_active = "Alice", "Recette", False
         db.commit()
@@ -2084,6 +2086,8 @@ def test_supervision_api_authority_and_audit(db):
         workshop.block_task(db,tasks[0]["id"],{"reason":"Incident test","request_id":"alert"},ADMIN)
         db.commit()
         snapshot = workshop.list_orders(db, ADMIN)[0]["positions"][0]["operations"][0]
+        assert snapshot["assigned_to"] == "bob"
+        assert snapshot["assigned_display_name"] == "Bob Recette"
         assert snapshot["incident"]["by"] == "bureau" and snapshot["incident"]["at"]
 
 

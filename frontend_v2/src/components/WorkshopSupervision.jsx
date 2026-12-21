@@ -97,7 +97,10 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const task=rows.find(t=>t.id===id)||first;
     const stations=[...new Map(rows.filter(t=>!redo||!t.delivery).map(t=>[t.station,stationLabel(t)])).entries()];
     const people=operators.filter(p=>p.stations?.some(st=>(st.code||st)===station));
-    const name=login=>history?.find(event=>Object.hasOwn(event.display_names||{},login))?.display_names[login]||operators.find(p=>p.username===login)?.full_name||login||'Sans opérateur';
+    const displayNames=new Map(rows.filter(t=>t.assigned_to&&t.assigned_display_name)
+        .map(t=>[t.assigned_to,t.assigned_display_name]));
+    for(const entry of history||[])for(const [login,label] of Object.entries(entry.display_names||{}))displayNames.set(login,label);
+    const name=login=>displayNames.get(login)||operators.find(p=>p.username===login)?.full_name||login||'Sans opérateur';
     const list=tab===1?issues.filter((t,i,a)=>!t.hold||a.findIndex(x=>x.p.id===t.p.id)===i):tab===2&&!redo?
         order.positions.map(p=>rows.find(t=>t.p===p&&!closed(t)&&!t.delivery)||rows.find(t=>t.p===p)):
         rows.filter(t=>t.station===station);
