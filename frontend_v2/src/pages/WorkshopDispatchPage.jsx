@@ -609,7 +609,7 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                     </ChiefAssignmentDisclosure>
                 </>;
             };
-            if (guided && scopedDispatch && material === 'PVC' && canOrganize && positions.some(p => p.operations?.length)) {
+            if (guided && scopedDispatch && ['PVC','ALU','ACIER','VOLET_ROULANT'].includes(material) && canOrganize && positions.some(p => p.operations?.length)) {
                 return <WorkshopAssignmentGrid order={order} positions={positions} firstPositionId={targetPositionId}
                     material={material} operators={operators} username={user?.username} disabled={unavailable}
                     onSaved={refresh} onDraft={(dirty,busy)=>trackDirty('grid-'+order.id,dirty,busy)}

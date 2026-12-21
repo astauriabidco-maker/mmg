@@ -91,25 +91,17 @@ for (const [material, [station, label, next, nextLabel]] of Object.entries(stati
                 await expect(page.locator('.ws-order')).toHaveCount(1);
                 await btn('Précédent').click();
                 await page.locator('.ws-positions button').nth(2).click();
-                if (material==='PVC') {
-                    await expect(page.locator('.ag-summary')).toContainText('003');
-                    await btn('Débit · 003 · Prêt').click();
-                    await page.locator('.ag-people button').filter({hasText:'Sarah'}).click();
-                    await expect(btn('Vérifier l’affectation')).toBeEnabled();
-                    await snap('affectation');
-                    await btn('Effacer la sélection').click();
-                } else {
-                    await expect(page.locator('.mmg-chief-task-editor')).toContainText('003');
-                    await expect(page.locator('.ws-people')).not.toContainText('Hors poste');
-                    await page.locator('.ws-people button').filter({hasText:'Sarah'}).click();
-                    await expect(btn('Enregistrer l’affectation')).toBeEnabled();
-                    await snap('affectation');
-                    await btn('Annuler mes choix').click();
-                    await btn('Affecter plusieurs positions').click();
-                    await expect(btn('Affecter plusieurs positions')).toHaveAttribute('aria-pressed','true');
-                    await btn('Affecter par commande').click();
-                    await expect(btn('Affecter par commande')).toHaveAttribute('aria-pressed','true');
+                await expect(page.locator('.ag-summary')).toContainText('003');
+                if(material==='ALU'){
+                    await btn('Débit · 002 · Bloqué').click();
+                    await expect(page.getByRole('dialog')).toContainText('Contrôle ferrure');
+                    await btn('Fermer').click();
                 }
+                await btn(label.replace(/ (ALU|PVC|ACIER)$/,'')+' · 003 · Prêt').click();
+                await page.locator('.ag-people button').filter({hasText:'Sarah'}).click();
+                await expect(btn('Vérifier l’affectation')).toBeEnabled();
+                await snap('affectation');
+                await btn('Effacer la sélection').click();
                 await btn('Retour aux commandes').click();
                 await btn('Équipes et suivi').click();
                 await expect(btn('Équipes et suivi')).toHaveAttribute('aria-pressed','true');

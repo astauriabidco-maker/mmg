@@ -10,7 +10,7 @@ import './workshop-assignment-grid.css';
 const count = (n, label) => n + ' ' + label + (n > 1 ? 's' : '');
 const display = person => person.full_name || person.label || person.username;
 const canWork = (person, task) => person.stations?.some(station => (station.code || station) === task.station);
-const code = task => stationLabel(task).replace(/\s+PVC$/i, '');
+const code = task => stationLabel(task).replace(/\s+(?:PVC|ALU|ACIER|VOLET[ _]ROULANT)$/i, '');
 const PAGE = 6;
 const sameIds = (ids, selected) => Array.isArray(ids) && ids.length === selected.size &&
     new Set(ids).size === selected.size && ids.every(id => selected.has(id));
@@ -29,7 +29,7 @@ function describe(position, task, people) {
     return Number(task.available_quantity) > 0 ? ['ready', 'Prêt', PlayCircle] : ['free', 'Libre', Plus];
 }
 
-function Overlay({ title, children, busy, onClose }) {
+export function Overlay({ title, children, busy, onClose }) {
     const ref = useRef(null);
     useEffect(() => {
         const node = ref.current;
@@ -44,7 +44,7 @@ function Overlay({ title, children, busy, onClose }) {
     </dialog>;
 }
 
-function Pager({ page, length, size, setPage, label }) {
+export function Pager({ page, length, size, setPage, label }) {
     if (length <= size) return null;
     return <div className="ag-pager">
         <button type="button" aria-label={label + ' précédents'} disabled={!page} onClick={() => setPage(page-1)}><ChevronLeft/></button>
@@ -53,11 +53,34 @@ function Pager({ page, length, size, setPage, label }) {
     </div>;
 }
 
+export function OperatorChoice({ team, username, operator, enabled, locked, onSelect, help }) {
+    const [teamPage, setTeamPage] = useState(0);
+    const lastTeamPage = Math.max(0,Math.ceil(team.length/6)-1);
+    const staffPage = Math.min(teamPage,lastTeamPage);
+    const ordered = [...team].sort((a,b)=>Number(b.username===username)-Number(a.username===username));
+    return (
+        <section>
+            <div className="ag-line"><h3>Choisir un opérateur</h3>
+                <Pager page={staffPage} length={team.length} size={6} setPage={setTeamPage} label="Opérateurs"/></div>
+            {!team.length && <span>Aucun opérateur habilité</span>}
+            <div className="ag-people">{ordered.slice(staffPage*6,staffPage*6+6).map(person=>{
+                const name=display(person), active=operator===person.username, self=person.username===username;
+                return <button type="button" key={person.username} disabled={locked||!enabled(person)} aria-pressed={active}
+                    title={!enabled(person)?'Habilitation manquante pour un poste choisi':name}
+                    onClick={()=>{onSelect(active?'':person.username);}}>
+                    <b aria-hidden="true">{active?<Check/>:name?.[0]?.toUpperCase()}</b>
+                    <span>{self?'Moi · ':''}{name}</span>
+                </button>;
+            })}</div>
+            {help}
+        </section>
+    );
+}
+
 export default function WorkshopAssignmentGrid({ order, positions, firstPositionId, operators, username,
     material, disabled, onSaved, onDraft, renderPosition, renderTask }) {
     const first = Math.max(0, positions.findIndex(p => p.id === firstPositionId));
     const [page, setPage] = useState(Math.floor(first/PAGE));
-    const [teamPage, setTeamPage] = useState(0);
     const [selection, setSelection] = useState(new Set());
     const [operator, setOperator] = useState('');
     const [revision, setRevision] = useState(null);
@@ -155,8 +178,6 @@ export default function WorkshopAssignmentGrid({ order, positions, firstPosition
     const selectedPost = posts.length === 1 ? code(selected[0].task) : count(posts.length,'poste');
     const pieces = picked.reduce((sum,p) => sum + Number(p.quantity || 0),0);
     const detailHold = pos?.technical_hold || operation?.technical_hold;
-    const lastTeamPage = Math.max(0,Math.ceil(team.length/6)-1);
-    const staffPage = Math.min(teamPage,lastTeamPage);
     const help = selected.length>0 && team.some(person=>!enabled(person))
         ? <small className="ag-help">En gris, les opérateurs non habilités à tous les postes choisis.</small> : null;
     const warning = stale ? 'Le dossier a changé. Effacez la sélection et vérifiez les tâches.' : info;
@@ -227,21 +248,8 @@ export default function WorkshopAssignmentGrid({ order, positions, firstPosition
                         </> : <span>Touchez une case libre ou prête.</span>}</div>
                 </div>}
             </section>
-            <section>
-                <div className="ag-line"><h3>Choisir un opérateur</h3>
-                    <Pager page={staffPage} length={team.length} size={6} setPage={setTeamPage} label="Opérateurs"/></div>
-                {!team.length && <span>Aucun opérateur habilité</span>}
-                <div className="ag-people">{team.slice(staffPage*6,staffPage*6+6).map(person=>{
-                    const name=display(person), active=operator===person.username, self=person.username===username;
-                    return <button type="button" key={person.username} disabled={locked||!enabled(person)} aria-pressed={active}
-                        title={!enabled(person)?'Habilitation manquante pour un poste choisi':name}
-                        onClick={()=>{setRevision(order.revision);setOperator(active?'':person.username);setInfo('');}}>
-                        <b aria-hidden="true">{active?<Check/>:name?.[0]?.toUpperCase()}</b>
-                        <span>{self?'Moi · ':''}{name}</span>
-                    </button>;
-                })}</div>
-                {help}
-            </section>
+            <OperatorChoice team={team} username={username} operator={operator} enabled={enabled} locked={locked} help={help}
+                onSelect={name=>{ setRevision(order.revision); setOperator(name); setInfo(''); }}/>
             <section className="ag-review" aria-live="polite">
                 {warning ? <strong>{warning}</strong> : <>
                     <b>{selected.length ? selectedPost+' → ' : ''}{chosen? display(chosen) : 'Choisissez un opérateur'}</b>

@@ -16,7 +16,7 @@ for (const [workshop, path] of Object.entries(shops)) {
                 sessionStorage.setItem('mmg-kiosk-auth',JSON.stringify({user,token:'synthetic'}));
             }, user);
             const ops = ['PENDING','IN_PROGRESS','BLOCKED','COMPLETED'].map((status,i) => ({
-                id:i+1, status, material:workshop, station:'TEST', station_name:'Test', category:'folding',
+                id:i+1, status, material:workshop, station:'TEST', station_name:'Test', category:'folding', station_code:'PLIAGE_COUPE', station_label:'Coupe', revision:1,
                 assigned_to:i ? user.username : null, assignee_id:i ? 1 : null, title:'Essai ' + i,
                 quantity:1, completed_quantity:0, available_quantity:1, position_reference:'1',order_reference:'TEST',
             }));
@@ -53,7 +53,7 @@ for (const [workshop, path] of Object.entries(shops)) {
                 await btn('Atelier PVC').click();
             }
             await assign.click();
-            if(folding) await expect(page.locator('.ws-job')).toHaveCount(1);
+            if(folding) await expect(page.locator('.fg-entry')).toHaveCount(1);
             else await expect(page.locator('.ws-order')).toHaveCount(1);
             await btn('Accueil').click();
             await team.click();

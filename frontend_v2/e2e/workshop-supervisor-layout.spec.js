@@ -43,13 +43,14 @@ for (const [width, height] of [[1025,851],[1152,852],[1440,960],[1280,720],[1366
         await page.locator('.mmg-coordination-extra-filters > summary').click();
         await card.getByRole('button',{name:'Affecter les tâches'}).click();
         await expect(page.getByRole('button',{name:'Retour aux commandes'})).toBeVisible();
-        const personal=page.getByRole('button',{name:'Me l’attribuer'});
+        await page.locator('.ag-cell.ag-ready').click();
+        const personal=page.getByRole('button',{name:'Moi · Chef de recette'});
         await personal.click();
-        const save=page.getByRole('button',{name:'Enregistrer l’affectation'});
+        const save=page.getByRole('button',{name:'Vérifier l’affectation'});
         await expect(save).toBeEnabled();
         if(width>=901) await expect(save).toBeInViewport({ratio:1});
         await page.screenshot({path:info.outputPath('repartition-'+width+'.png')});
-        await page.getByRole('button',{name:'Annuler mes choix'}).click();
+        await page.getByRole('button',{name:'Effacer la sélection'}).click();
         await expect(save).toBeDisabled();
         await modes.getByRole('button',{name:'Mes tâches',exact:true}).click();
         await expect(page.getByRole('heading',{name:'Position 002'})).toBeVisible();

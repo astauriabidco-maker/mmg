@@ -1,0 +1,24 @@
+html #root .ws-home .folding-grid .fg-columns {
+    display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:.65em;flex:1;
+}
+html #root .ws-home .folding-grid .fg-columns section {display:flex;flex-direction:column;gap:.45em;min-width:0}
+html #root .ws-home .folding-grid .fg-post {width:100%;background:#e5f1f9;color:#064c72}
+html #root .ws-home .folding-grid .fg-post[aria-pressed=mixed] {box-shadow:inset 0 0 0 2px var(--ag-blue)}
+html #root .ws-home .folding-grid .fg-entry {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.22em}
+html #root .ws-home .folding-grid .fg-entry button {min-height:clamp(54px,8.5vh,122px);font-size:.84em;padding:.6em}
+html #root .ws-home .folding-grid .fg-entry button:first-child {justify-content:flex-start;text-align:left}
+html #root .ws-home .folding-grid .fg-entry button[aria-pressed=true],
+html #root .ws-home .folding-grid .fg-post[aria-pressed=true] {background:var(--ag-blue);color:white}
+html #root .ws-home .folding-grid .fg-entry small {display:block;margin-top:.18em;font-weight:550}
+html #root .ws-home .folding-grid .ag-side p {font-size:.93em;margin:.55em 0;color:var(--ag-muted)}
+html #root .ws-home .folding-grid .ag-dialog p {white-space:pre-wrap;overflow-wrap:anywhere}
+@media(min-width:901px) and (max-width:1250px) {
+    html #root .ws-home .folding-grid .fg-entry button {min-height:46px;padding:.26em .6em;font-size:14px}
+    html #root .ws-home .folding-grid .fg-columns section {gap:4px}
+    html #root .ws-home .folding-grid .ag-footer span {display:flex;align-items:center;gap:12px}
+    html #root .ws-home .folding-grid .ag-footer .ag-help {margin:0}
+    html #root .ws-home .ws-fold:has(.folding-grid) .ws-list-title {margin-block:4px}
+}
+@media(max-width:700px) {
+    html #root .ws-home .folding-grid .fg-columns {grid-auto-flow:row}
+}

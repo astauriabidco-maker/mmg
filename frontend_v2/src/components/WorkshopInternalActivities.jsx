@@ -9,6 +9,7 @@ import { userHasPermission } from '../utils/roleNavigation';
 import Alert from './ui/Alert';
 import Button from './ui/Button';
 import Input from './ui/Input';
+import FoldingAssignmentGrid from './FoldingAssignmentGrid';
 import WorkshopSupervisorHeader from './WorkshopSupervisorHeader';
 
 const endpoint = '/v2/workshop/internal-activities';
@@ -295,6 +296,9 @@ function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initia
                 </select>
             </div>
             {query.isPending ? <p role="status">Chargement des activités…</p> :
+            focus === 'assign' ? <FoldingAssignmentGrid key={post} jobs={filtered} operators={catalog.data?.operators || []}
+                user={user} writer={writer} failed={failed || catalog.isPending} onEdit={setDirty}
+                onAssigned={()=>{setFocus('ALL');setDirty(false);}} /> :
             <WorkList key={focus + post} items={filtered} disabled={writer.locked} beforeChange={canChange}
                 empty={<p role="status">Aucune activité dans cette liste.</p>} renderRow={(item, active, pick) => {
                     const Icon = item.station_code === 'PLIAGE_COUPE' ? Scissors : Layers;

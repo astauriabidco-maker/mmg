@@ -56,6 +56,23 @@ def test_restricted_leads_and_explicit_shutters(db):
         ids = {u["id"] for u in users}
         assert (steel_id in ids) == (workshop == "ACIER")
         assert (multi.id in ids) == (workshop in ("PVC", "PLIAGE", "VOLET_ROULANT"))
+    activities = root + "/internal-activities"
+    from uuid import uuid4
+    free = []
+    for kind in ("cutting", "folding"):
+        response = api.post(activities, headers=many, json={
+            "request_id": str(uuid4()), "category":"folding", "activity_type":kind, "title":"Test " + kind})
+        assert response.status_code == 201, response.text
+        free.append({"id":response.json()["id"], "revision":1})
+    body = {"operator_id":multi.id, "request_id":str(uuid4()), "tasks":free}
+    assert api.patch(activities+"/folding-selection", headers=one, json=body).status_code == 403
+    receipt = api.patch(activities+"/folding-selection", headers=many, json=body)
+    assert receipt.status_code == 200, receipt.text
+    mine = api.get(activities+"?mine=true&workshop=PLIAGE", headers=many).json()
+    assert {job["id"] for job in mine if job["status"]=="PENDING"} == {row["id"] for row in free}
+    for job in mine:
+        assert api.post(activities+f"/{job['id']}/unassign", headers=many, json={
+            "request_id": str(uuid4()), "revision":job["revision"]}).status_code == 200
     positions = [{**payload()["positions"][0], "material": material, "reference": material}
                  for material in ("PVC", "ALU", "ACIER", "VOLET_ROULANT")]
     released(db, payload(positions=positions))
@@ -70,6 +87,15 @@ def test_restricted_leads_and_explicit_shutters(db):
         assert username in {u["username"] for u in resources["operators"]}
         task_id = positions[0]["operations"][0]["id"]
         path = root + f"/tasks/{task_id}/assign"
+        batch = result.json()[0]
+        base = root + f"/orders/{batch['id']}"
+        selection = {"assigned_to": username, "expected_revision": batch["revision"],
+                     "material": material, "task_ids": [task_id]}
+        check = api.post(base+"/selection-preview", headers=headers, params=params, json=selection)
+        assert check.status_code == 200 and check.json()["free_task_ids"] == [task_id]
+        receipt = api.patch(base+"/assign-selection", headers=headers, params=params, json=selection)
+        assert receipt.status_code == 200 and receipt.json()["assigned_task_ids"] == [task_id]
+        assert api.patch(path, headers=headers, params=params, json={"assigned_to": None}).status_code == 200
         assert api.patch(path, headers=headers, params=params, json={"assigned_to": username}).status_code == 200
         tasks = api.get(root + "/tasks?mine=true", headers=headers, params=params).json()
         assert [task["id"] for task in tasks] == [task_id]

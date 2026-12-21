@@ -77,6 +77,26 @@ def create(payload: CreateActivity, db: Session = Depends(get_db), user=Depends(
     return mutate(db, user, "create", payload)
 
 
+class FoldingTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int = Field(gt=0, strict=True)
+    revision: int = Field(gt=0, strict=True)
+
+
+class FoldingSelection(Request):
+    operator_id: int = Field(gt=0, strict=True)
+    tasks: list[FoldingTask] = Field(min_length=1, max_length=500)
+
+
+@router.patch("/folding-selection", dependencies=[Depends(require_lead_session)])
+def assign_folding(payload: FoldingSelection, db: Session = Depends(get_db), user=Depends(current_actor)):
+    try:
+        return activity.assign_folding(db, user, payload.model_dump(mode="json"))
+    except (IntegrityError, OperationalError) as error:
+        db.rollback()
+        raise HTTPException(409, "Modification concurrente. Vérifiez les tâches de Pliage.") from error
+
+
 @router.patch("/{activity_id}/assignment", dependencies=[Depends(require_lead_session)])
 def assign(activity_id: int, payload: Assignment, db: Session = Depends(get_db), user=Depends(current_actor)):
     return mutate(db, user, "assign", payload, activity_id)

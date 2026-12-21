@@ -42,9 +42,10 @@ for (const width of [390, 1024, 1366, 2560]) {
             await page.screenshot({path: info.outputPath('chef.png')});
             expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
             await card.getByRole('button', {name: 'Affecter les tâches'}).click();
-            await button('Me l’attribuer').click();
-            await expect(button('Enregistrer l’affectation')).toBeEnabled();
-            await button('Annuler mes choix').click();
+            await page.locator('.ag-cell.ag-ready').click();
+            await button('Moi · responsable').click();
+            await expect(button('Vérifier l’affectation')).toBeEnabled();
+            await button('Effacer la sélection').click();
             await button('Mes tâches').click();
             await expect(button('Démarrer')).toBeEnabled();
             await page.screenshot({path: info.outputPath('perso.png')});
