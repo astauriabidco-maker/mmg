@@ -482,6 +482,27 @@ async def release(order_id: int, db: Session = Depends(get_db), current_user: di
     return await mutate(db, lambda: service.release_order(db, order_id, current_user))
 
 
+class TaskSelection(PositionAssignment):
+    task_ids: list[StrictInt] = Field(min_length=1, max_length=2000)
+    material: WorkshopMaterial
+
+
+@router.post("/orders/{order_id}/selection-preview")
+def preview_selection(order_id: int, payload: TaskSelection, db: Session = Depends(get_db),
+                      current_user: dict = Depends(dispatch_view)):
+    return service.order_assignment_plan(
+        db, order_id, payload.assigned_to, payload.expected_revision, payload.material,
+        current_user, task_ids=payload.task_ids)[0]
+
+
+@router.patch("/orders/{order_id}/assign-selection")
+async def assign_selection(order_id: int, payload: TaskSelection, db: Session = Depends(get_db),
+                           current_user: dict = Depends(dispatch_view)):
+    return await mutate(db, lambda: service.assign_order(
+        db, order_id, payload.assigned_to, payload.expected_revision, payload.material,
+        current_user, task_ids=payload.task_ids))
+
+
 @router.post("/orders/{order_id}/assignment-preview")
 def preview_order_assignment(order_id: int, payload: OrderAssignment, db: Session = Depends(get_db),
                              current_user: dict = Depends(dispatch_view)):

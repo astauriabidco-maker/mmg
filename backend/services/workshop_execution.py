@@ -935,7 +935,7 @@ def assign_position(db, position_id, username, expected_revision, current_user):
 
 
 
-def order_assignment_plan(db, batch_id, username, expected_revision, material, current_user, lock=False):
+def order_assignment_plan(db, batch_id, username, expected_revision, material, current_user, lock=False, *, task_ids=None):
     user = actor(db, current_user)
     require_assignment(db, user)
     scoped = production_scope(user)
@@ -966,6 +966,22 @@ def order_assignment_plan(db, batch_id, username, expected_revision, material, c
             fail(f"Opérateur non habilité en {scoped}", 422)
         stations = workshop_station_codes(db, scoped)
         tasks = [task for task in tasks if task.station in stations]
+    if task_ids is not None:
+        # Never silently widen, trim or partly apply a selection from the grid.
+        selected = set(task_ids)
+        if not selected or len(selected) != len(task_ids) or material == "ALL":
+            fail("Sélection invalide", 422)
+        all_ids = [task.id for task in tasks]
+        tasks = [task for task in tasks if task.id in selected]
+        if len(tasks) != len(selected):
+            fail("Sélection hors de ce dossier ou de cet atelier", 404)
+        from .workshop_lots import lot_snapshot
+        active, _, _ = lot_snapshot(db, all_ids)
+        if (selected.intersection(active) or db.query(m.WorkshopSession).filter(
+                m.WorkshopSession.task_id.in_(selected), m.WorkshopSession.ended_at.is_(None)).first()
+                or db.query(m.WorkshopMachineCycle).filter(
+                m.WorkshopMachineCycle.active_task_id.in_(selected)).first()):
+            fail("Une tâche est déjà active. Vérifiez la sélection.")
     by_id = {position.id: position for position in positions}
     allowed = station_codes(operator)
     station_names = {station.code: station.display_name for station in db.query(m.Station).filter(m.Station.code.in_({task.station for task in tasks})).all()}
@@ -973,6 +989,10 @@ def order_assignment_plan(db, batch_id, username, expected_revision, material, c
     for task in tasks:
         position = by_id[task.order_id]
         available = value(task.status) in ("PENDING", "PAUSED") and not (task.assigned_to or task.team or task.workshop_members)
+        if task_ids is not None:
+            require_technical_clearance(task)
+            if not available:
+                fail("Une tâche sélectionnée n’est plus libre. Vérifiez la répartition.")
         if not available:
             decision, reason = "PRESERVED", "Affectation ou état conservé"
             preserved.append(task.id)
@@ -997,8 +1017,9 @@ def preview_order_assignment(db, batch_id, username, expected_revision, material
     return order_assignment_plan(db, batch_id, username, expected_revision, material, current_user)[0]
 
 
-def assign_order(db, batch_id, username, expected_revision, material, current_user):
-    plan, batch, tasks, user = order_assignment_plan(db, batch_id, username, expected_revision, material, current_user, lock=True)
+def assign_order(db, batch_id, username, expected_revision, material, current_user, *, task_ids=None):
+    plan, batch, tasks, user = order_assignment_plan(
+        db, batch_id, username, expected_revision, material, current_user, lock=True, task_ids=task_ids)
     if plan["incompatible_task_ids"]:
         fail("Aucune affectation enregistrée : l’opérateur n’est pas habilité sur tous les postes libres du périmètre.", 422)
     if not plan["free_task_ids"]:

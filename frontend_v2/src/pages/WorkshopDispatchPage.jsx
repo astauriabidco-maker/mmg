@@ -1,3 +1,4 @@
+import WorkshopAssignmentGrid from '../components/WorkshopAssignmentGrid';
 import WorkshopStationAssignment from '../components/WorkshopStationAssignment';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import WorkshopBoard from '../components/WorkshopBoard';
@@ -580,10 +581,10 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                     {children}
                 </WorkshopPositionCard>
             );
-            const renderTask = operation => {
+            const renderTask = (operation, trackEditor) => {
                 const completed = ['IN_PROGRESS','COMPLETED','DONE','CANCELLED'].includes(operation.status);
                 const assignment = <AssignmentForm guided={guided} scopedDispatch={scopedDispatch} operation={operation} expectedRevision={order.revision} resources={resourcesQuery.data} currentUsername={user?.username}
-                    onDirtyChange={(dirty,busy)=>trackDirty('assignment-'+operation.id,dirty,busy)}
+                    onDirtyChange={(dirty,busy)=>typeof trackEditor==='function' ? trackEditor({dirty,busy}) : trackDirty('assignment-'+operation.id,dirty,busy)}
                     disabled={!canOrganize || unavailable || completed} onSaved={refresh} />;
                 if (operation.technical_hold) return <>
                     <Alert tone="warning"><strong>En attente de validation technique du Bureau</strong>
@@ -608,6 +609,13 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                     </ChiefAssignmentDisclosure>
                 </>;
             };
+            if (guided && scopedDispatch && material === 'PVC' && canOrganize && positions.some(p => p.operations?.length)) {
+                return <WorkshopAssignmentGrid order={order} positions={positions} firstPositionId={targetPositionId}
+                    material={material} operators={operators} username={user?.username} disabled={unavailable}
+                    onSaved={refresh} onDraft={(dirty,busy)=>trackDirty('grid-'+order.id,dirty,busy)}
+                    renderPosition={position=><WorkshopPositionCard position={position} order={order} day={day} showOperations={false}/>}
+                    renderTask={renderTask}/>;
+            }
             if (guided) {
                 const picker = <WorkshopChiefTaskPicker positions={positions} firstPositionId={targetPositionId}
                     operators={operators} renderTask={renderTask} renderPosition={renderTechnical} />;
