@@ -23,7 +23,7 @@ from ..core import security
 from ..core.security import roles_have_permission
 from ..core.time import utcnow
 from .workshop_bureau import assess_exceptions, bureau_blockers, completed_exception_review, technical_snapshot
-from . import workshop_supervision as supervision
+from . import workshop_supervision as supervision, workshop_quality as quality
 from .workshop_materials import WORKSHOP_MATERIALS
 
 
@@ -488,7 +488,8 @@ def atelier_order(db, batch, snapshot=None, position_rows=None):
     public_keys = ("id", "status", "priority", "due_date", "revision", "updated_at", "updated_by",
                    "active_seconds", "shared_lot_seconds", "machine_seconds", "state", "bureau_control_required")
     visa = supervision.approval(batch) if len(position_rows) == len(batch.positions) else {}
-    return {"visa": visa, "whole_order": len(position_rows) == len(batch.positions),
+    return {"quality_checks": (batch.bureau_review or {}).get("quality_checks") if len(position_rows) == len(batch.positions) else None,
+            "visa": visa, "whole_order": len(position_rows) == len(batch.positions),
             **{key: order[key] for key in public_keys}, "reference": workshop_reference(batch), "internal_reference": f"AT-{batch.id}",
             "positions": technical_positions, "bureau_blocker_count": len(order["bureau_blockers"]),
             "has_source_visuals": any(atelier_visual_source(position) for position in position_rows)}
@@ -901,6 +902,7 @@ def release_order(db, batch_id, current_user):
             ):
                 fail("Dimensions de fabrication à qualifier avant diffusion", 422)
         touch(db, batch, username=user.username)
+        quality.freeze(db, batch)
         batch.status = "TO_ASSIGN"
         db.flush()
     return atelier_order(db, batch)
@@ -1126,6 +1128,7 @@ def open_operator_session(db, task, user, now, responsible):
     if production_scope(operator) and (
             not operator_permitted(db, operator, "planning:start") or not can_work_task(operator, task)):
         fail("Opération non affectée à cet opérateur ou poste non autorisé", 403)
+    quality.check_free(db, user.username)
     if db.query(m.WorkshopInternalActivity).filter_by(running_user_id=user.id).first():
         fail("Cet opérateur a déjà un chronomètre actif sur une activité interne")
     if db.query(m.WorkshopSession).filter_by(active_user_id=user.id).first():

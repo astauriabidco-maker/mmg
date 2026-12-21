@@ -305,6 +305,7 @@ def apply_transition(db, activity, user, action, payload, now):
             execution.fail("L’accès au poste Coupe est nécessaire pour démarrer.", 403)
         if activity.status not in ("PENDING", "PAUSED"):
             execution.fail("Cette activité ne peut pas démarrer dans son état actuel.")
+        execution.quality.check_free(db, user.username)
         if (db.scalar(select(Activity.id).filter_by(running_user_id=user.id))
                 or db.scalar(select(m.WorkshopSession.id).filter_by(active_user_id=user.id))):
             execution.fail("Terminez ou mettez en pause votre chronomètre actif avant de démarrer.")

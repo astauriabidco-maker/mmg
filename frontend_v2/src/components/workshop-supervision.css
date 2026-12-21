@@ -76,3 +76,13 @@ body:has(.mmg-sv[open]){overflow:hidden}
  .mmg-sv nav button{padding-inline:.25em}.mmg-sv nav svg{display:none}
  .mmg-sv .sv-rows{grid-template-rows:auto}.mmg-sv button.sv-row{grid-template-columns:2em 1fr auto}
 }
+
+.mmg-sv .sv-rules,.mmg-sv .sv-rework{display:grid;gap:.45em}
+.mmg-sv .sv-many,.mmg-sv .sv-rework{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mmg-sv .sv-rework input{min-height:max(44px,2.85em);border:1px solid #9bb9cd;border-radius:.45em;padding:.35em .6em;font:inherit;color:#112f44}
+.mmg-sv .sv-proof{display:flex;align-items:center;gap:.5em;flex-wrap:wrap}
+.mmg-sv .sv-proof label{flex:1}
+.mmg-sv .sv-proof img{height:3.5em;width:4em;object-fit:contain}
+.mmg-sv .sv-preview{max-height:30vh;object-fit:contain}
+.mmg-sv .sv-proof input::file-selector-button{min-height:44px;background:#066b9f;color:white;font:inherit;border:0;border-radius:.45em;padding:.35em .65em;cursor:pointer}
+@media(max-width:600px){.mmg-sv .sv-many,.mmg-sv .sv-rework{grid-template-columns:1fr}}

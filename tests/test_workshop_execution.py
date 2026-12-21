@@ -1971,7 +1971,7 @@ def test_visa_gate_delivery_and_rework(db):
     db.commit()
     order = released(db)
     cut, weld, ship = order["positions"][0]["operations"]
-    checks = ["quality","packing","instructions"]
+    checks = ["quality","packing","instructions","detail","finish"]
     for task in [cut,weld,ship]:
         assign(db,task)
     reject(db, lambda: decide(db,order,"approve",checks=checks))
@@ -1982,7 +1982,25 @@ def test_visa_gate_delivery_and_rework(db):
     assert batch.status == "AWAITING_VISA"
     reject(db, lambda: action(db,ship,"start","premature"))
     reject(db, lambda: decide(db,order,"approve",checks=checks[:2]),422)
-    decide(db,order,"rework",task_ids=[weld["id"]],note="Contrôler le joint")
+    target = [weld["id"]]
+    reject(db, lambda: decide(db,order,"rework",task_ids=target,note="Joint",quantity=4,operator="alice"),422)
+    reject(db, lambda: decide(db,order,"rework",task_ids=target,note="Joint",quantity=1,operator="alu"),422)
+    decide(db,order,"rework",task_ids=target,note="Contrôler le joint",operator="alice",quantity=1)
+    assert workshop.quality.mine(db,ALICE)[0]["quantity"] == 1
+    assert workshop.quality.mine(db,BOB) == []
+    def repair(verb, actor=ALICE, note=""):
+        body = dict(request_id="fix-"+verb, action=verb, expected_revision=batch.revision, note=note)
+        response=workshop.quality.transition(db,batch.id,body,actor)
+        db.commit()
+        assert workshop.quality.transition(db,batch.id,body,actor) == response
+        return response
+    reject(db,lambda:repair("start",BOB),403)
+    assert repair("start")["state"] == "RUNNING"
+    reject(db,lambda:workshop.quality.check_free(db,"alice"))
+    reject(db,lambda:decide(db,order,"corrected",note="Trop tôt"))
+    reject(db,lambda:repair("submit"),422)
+    assert repair("submit",note="Joint corrigé")["state"] == "SUBMITTED"
+    assert db.get(models.Planning,weld["id"]).completed_quantity == 3
     reject(db, lambda: decide(db,order,"approve",checks=checks))
     decide(db,order,"corrected",note="Joint remplacé")
     decide(db,order,"approve",checks=checks)
@@ -2008,7 +2026,7 @@ def test_visa_last_lot_and_scoped_lead(db):
     db.commit()
     chef={"sub":"chef"}
     assert workshop.list_orders(db,chef)[0]["status"] == "AWAITING_VISA"
-    decide(db,order,"approve",chef,checks=["quality","packing","instructions"])
+    decide(db,order,"approve",chef,checks=["quality","packing","instructions","detail","finish"])
     assert workshop.list_orders(db,chef)[0]["status"] == "DONE"
 
 
@@ -2029,7 +2047,7 @@ def test_visa_delivery_lot_requires_signoff(db):
     with pytest.raises(HTTPException, match="Visa"):
         lot_start(db,delivery,"before-visa")
     db.rollback()
-    decide(db,order,"approve",checks=["quality","packing","instructions"])
+    decide(db,order,"approve",checks=["quality","packing","instructions","detail","finish"])
     lot=lot_start(db,delivery,"authorized")
     assert len(lot["task_ids"]) == 2
 
@@ -2062,3 +2080,34 @@ def test_supervision_api_authority_and_audit(db):
         db.commit()
         snapshot = workshop.list_orders(db, ADMIN)[0]["positions"][0]["operations"][0]
         assert snapshot["incident"]["by"] == "bureau" and snapshot["incident"]["at"]
+
+
+def test_quality_settings_snapshot_and_evidence(db):
+    import base64
+    import fitz
+    quality = workshop.quality
+    reject(db, lambda: quality.office(db, ALICE), 403)
+    reject(db, lambda: quality.office(db, dict(ADMIN,kiosk=True)), 403)
+    initial = quality.office(db, ADMIN)
+    assert len(initial["catalog"]) == 5
+    initial["catalog"]["PVC"] = [dict(id="joint", label="Joint contrôlé", required=True, photo=True)]
+    saved = quality.office(db, ADMIN, initial)
+    db.commit()
+    reject(db, lambda: quality.office(db, ADMIN, initial))
+    order = released(db)
+    saved["catalog"]["PVC"][0]["photo"] = False
+    quality.office(db, ADMIN, saved)
+    db.commit()
+    snapshot = workshop.get_workshop_order(db,order["id"],ADMIN)
+    assert snapshot["quality_checks"][0]["photo"]
+    for task in order["positions"][0]["operations"]:
+        assign(db,task)
+        action(db,task,"start","qc-start-"+str(task["id"]))
+        action(db,task,"complete","qc-end-"+str(task["id"]),quantity=3)
+    reject(db,lambda:decide(db,order,"approve",checks=["joint"]),422)
+    reject(db,lambda:decide(db,order,"approve",checks=["joint"],photo="not-an-image"),422)
+    with fitz.open() as pdf:
+        raw = pdf.new_page(width=32,height=32).get_pixmap().tobytes("jpg")
+    photo = "data:image/jpeg;base64,"+base64.b64encode(raw).decode()
+    assert decide(db,order,"approve",checks=["joint"],photo=photo)["photo"].startswith("data:image/jpeg")
+    assert "photo" not in workshop.get_workshop_order(db,order["id"],ADMIN)["visa"]

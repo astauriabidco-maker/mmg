@@ -182,7 +182,7 @@ def test_pilot_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_
     waiting = success(client.get(order_path, headers=chief))
     assert waiting["status"] == "AWAITING_VISA"
     visa = {"action": "approve", "request_id": "visa-pilot", "expected_revision": waiting["revision"],
-            "checks": ["quality", "packing", "instructions"]}
+            "checks": ["quality","packing","instructions","detail","finish"]}
     assert client.post(order_path + "/supervision", headers=worker, json=visa).status_code == 403
     success(client.post(order_path + "/supervision", headers=chief, json=visa))
     final_order = success(client.get(order_path, headers=chief))

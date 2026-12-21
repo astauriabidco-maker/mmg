@@ -687,7 +687,9 @@ class SupervisionDecision(Action):
     task_ids: list[StrictInt] = Field(default_factory=list, max_length=1000)
     operator: str | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=2000)
-    checks: list[Literal["quality", "packing", "instructions"]] = Field(default_factory=list, max_length=3)
+    checks: list[str] = Field(default_factory=list, max_length=80)
+    quantity: StrictInt | None = Field(default=None, ge=1)
+    photo: str | None = Field(default=None, max_length=350000)
 
 
 @router.post("/orders/{order_id}/supervision")
@@ -700,3 +702,41 @@ async def supervise_order(order_id: int, payload: SupervisionDecision, db: Sessi
 def supervision_history(order_id: int, db: Session = Depends(get_db),
                         current_user: dict = Depends(dispatch_view)):
     return service.supervision.history(db, order_id, current_user)
+
+class QualityRule(BaseModel):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    label: str = Field(min_length=1, max_length=80)
+    required: StrictBool
+    photo: StrictBool
+
+
+class QualitySettings(BaseModel):
+    revision: StrictInt = Field(ge=0)
+    catalog: dict[str, list[QualityRule]]
+
+
+@router.get("/quality-settings")
+def quality_settings(db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.quality.office(db, current_user)
+
+
+@router.put("/quality-settings")
+async def update_quality(payload: QualitySettings, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.quality.office(db, current_user, payload.model_dump()))
+
+
+class ReworkAction(Action):
+    expected_revision: StrictInt = Field(ge=1)
+    action: Literal["start","submit"]
+    note: str | None = Field(default=None, max_length=2000)
+
+
+@router.get("/reworks")
+def reworks(db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
+    return service.quality.mine(db, current_user)
+
+
+@router.post("/orders/{order_id}/rework")
+async def rework_action(order_id: int, payload: ReworkAction, db: Session = Depends(get_db),
+                        current_user: dict = Depends(operator_view)):
+    return await mutate(db, lambda: service.quality.transition(db, order_id, payload.model_dump(), current_user))

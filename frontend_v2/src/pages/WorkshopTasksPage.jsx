@@ -1,3 +1,4 @@
+import WorkshopRework from '../components/WorkshopRework';
 import WorkshopOperatorLot from '../components/WorkshopOperatorLot';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
@@ -159,7 +160,8 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
     const [now, setNow] = useState(Date.now());
     const busy = useRef(false);
     const attempt = useRef(null);
-    const leaveBlocked = pending || lotBusy || Boolean(attempt.current);
+    const [reworkBusy, setReworkBusy] = useState(false);
+    const leaveBlocked = reworkBusy || pending || lotBusy || Boolean(attempt.current);
     useEffect(() => { onDraftChange?.({ dirty: Boolean(dialog), busy: leaveBlocked }); }, [dialog, leaveBlocked, onDraftChange]);
     const onLotLockChange = useCallback(value => { setLotBusy(value); busy.current = value; }, []);
     const formRef = useRef(null);
@@ -340,7 +342,7 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
     const canJoin = assignedParticipant && !ownParticipation && !ownOtherActive && running(selected) && !selected.machine_running && Boolean(owner(selected));
     const firstStation = user?.stations?.[0];
     const firstStationCode = (typeof firstStation === 'string' ? firstStation : firstStation?.code) || 'PVC_DEBIT';
-    const disabled = pending || lotBusy || Boolean(selected?.active_lot) || !online || tasksQuery.isError || Boolean(attempt.current);
+    const disabled = reworkBusy || pending || lotBusy || Boolean(selected?.active_lot) || !online || tasksQuery.isError || Boolean(attempt.current);
     const returnToKiosk = () => {
         if (busy.current || attempt.current) return;
         logout(); navigate('/atelier', { replace: true });
@@ -497,7 +499,11 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
                     {user?.kiosk && (pending || attempt.current) && <p className="text-sm">Enregistrement à confirmer : restez sur cet écran avant de le libérer.</p>}
                 </div>
             </header>
-<div className="operator-global-warnings">            {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
+<div className="operator-global-warnings">
+            <WorkshopRework key={user.username+'-'+workshop} username={user.username} workshop={workshop}
+                tasks={tasks} now={now} active={tasks.some(t=>ownsRunningTask(t,user.username)||t.active_lot?.operator===user.username)}
+                online={online} locked={leaveBlocked || Boolean(dialog) || !tasksQuery.isSuccess} onBusy={setReworkBusy}/>
+            {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
             {failure && !dialog && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}
             {notice?.message && <Alert tone="success" description={notice.message} />}
             {!showReturnScreen && tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">

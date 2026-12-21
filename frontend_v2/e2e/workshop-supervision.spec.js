@@ -142,6 +142,7 @@ test('Bureau · retirer une affectation et vérifier la reprise avant visa',asyn
     await page.locator('.sv-launch').first().click();
     await click('Demander une reprise');
     await dlg.locator('.sv-row').click();
+    await dlg.getByLabel('Opérateur habilité').selectOption('test');
     await dlg.locator('textarea').fill('Revoir la poignée');
     await click('Demander une reprise');
     await click('Confirmer');
@@ -153,3 +154,63 @@ test('Bureau · retirer une affectation et vérifier la reprise avant visa',asyn
     await expect(dlg.locator('.sv-check')).toHaveCount(3);
     expect(decisions.map(d=>d.action)).toEqual(['remove','rework','corrected']);
 });
+
+for(const width of [1024,2560]){
+ test('V1 · bureau et preuve photo '+width,async({page},info)=>{
+    await page.setViewportSize({width,height:width===1024?768:1440});
+    await page.addInitScript(()=>{
+        localStorage.setItem('token','synthetic');
+        localStorage.setItem('role','ADMIN');
+        localStorage.setItem('username','bureau');
+        localStorage.setItem('roles',JSON.stringify(['ADMIN']));
+        localStorage.setItem('permissions',JSON.stringify(['PROD_VIEW','SALES_EDIT','planning:assign']));
+    });
+    let config={revision:0,catalog:Object.fromEntries(['PVC','ALU','ACIER','PLIAGE','VOLET_ROULANT'].map(code=>[code,['Dimensions','Ferrures','Vitrage','Consignes','Emballage'].map((label,i)=>({label,id:'id'+i,required:true,photo:false}))]))};
+    await page.routeWebSocket(/\/ws\//,()=>{});
+    await page.route('**/api/**',route=>{
+        const req=route.request(),path=new URL(req.url()).pathname;
+        if(path.endsWith('/quality-settings')){
+            if(req.method()==='PUT')config={...req.postDataJSON(),revision:1};
+            return route.fulfill({json:config});
+        }
+        return route.fulfill({json:path.endsWith('/resources')?{operators:[],stations:[]}:[]});
+    });
+    await page.goto('/manager?view=workshop-dispatch');
+    await page.getByText('Qualité atelier',{exact:true}).click();
+    await page.getByLabel('Photo requise · Dimensions').click();
+    await page.screenshot({path:info.outputPath('bureau.png')});
+    await page.getByRole('button',{name:'Enregistrer',exact:true}).click();
+    await expect.poll(()=>config.revision).toBe(1);
+    expect(config.catalog.ALU[0].photo).toBe(true);
+    expect(config.catalog.PVC[0].photo).toBe(false);
+ });
+ test('V1 · reprise prioritaire à la borne '+width,async({page},info)=>{
+    await page.setViewportSize({width,height:width===1024?768:1440});
+    await page.addInitScript(()=>{
+        const user={username:'test',role:'OPERATOR',roles:['OPERATOR'],stations:['ALU_DEBIT'],kiosk:true,permissions:['PROD_VIEW','planning:start','planning:stop']};
+        sessionStorage.setItem('mmg-workshop-kiosk','1');
+        sessionStorage.setItem('mmg-kiosk-auth',JSON.stringify({user,token:'synthetic'}));
+    });
+    const job={order_id:12,operator:'test',state:'ASSIGNED',material:'ALU',quantity:1,positions:['A1'],stations:['ALU_DEBIT'],reference:'AT-12',revision:4,note:'Joint à contrôler'};
+    await page.routeWebSocket(/\/ws\//,()=>{});
+    await page.route('**/api/**',route=>{
+        const req=route.request(),path=new URL(req.url()).pathname;
+        if(path.endsWith('/rework')){
+            const body=req.postDataJSON();
+            expect(body.expected_revision).toBe(job.revision);
+            Object.assign(job,{state:body.action==='start'?'RUNNING':'SUBMITTED',revision:job.revision+1,started_at:new Date().toISOString(),correction:body.note});
+            return route.fulfill({json:job});
+        }
+        return route.fulfill({json:path.endsWith('/reworks')?[job]:[]});
+    });
+    await page.goto('/workshop/tasks?atelier=ALU');
+    const btn=name=>page.getByRole('button',{name});
+    await btn(/Reprise prioritaire/).click();
+    await btn('Démarrer la reprise').click();
+    await page.getByLabel('Correction effectuée').fill('Joint remplacé');
+    await page.screenshot({path:info.outputPath('reprise.png')});
+    await btn('Renvoyer au contrôle').click();
+    await expect(page.getByText(/Correction envoyée/)).toBeVisible();
+    expect(job.quantity).toBe(1);
+ });
+}

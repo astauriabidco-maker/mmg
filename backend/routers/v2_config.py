@@ -525,10 +525,12 @@ def save_company_settings(
 
 @router.get("/app_configs", response_model=List[schemas.AppConfigResponse])
 def get_app_configs(db: Session = Depends(get_db)):
-    return db.query(models.AppConfig).all()
+    return db.query(models.AppConfig).filter(models.AppConfig.id > 0).all()
 
 @router.post("/app_configs", response_model=schemas.AppConfigResponse)
 def create_app_config(config: schemas.AppConfigCreate, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
+    if config.category == "WORKSHOP_QUALITY_V1":
+        raise HTTPException(422, "Utilisez Qualité atelier")
     new_config = models.AppConfig(**config.model_dump())
     db.add(new_config)
     db.commit()
@@ -537,6 +539,8 @@ def create_app_config(config: schemas.AppConfigCreate, db: Session = Depends(get
 
 @router.delete("/app_configs/{config_id}")
 def delete_app_config(config_id: int, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
+    if config_id <= 0:
+        raise HTTPException(404, "Référentiel introuvable")
     db_config = db.query(models.AppConfig).filter(models.AppConfig.id == config_id).first()
     if db_config:
         db.delete(db_config)

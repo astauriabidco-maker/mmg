@@ -132,20 +132,21 @@ def supervise(db, order_id, payload, current_user):
             w.fail("Visa impossible. Vérifiez la fabrication et les blocages.")
         pending = approval(batch).get("rework")
         if action == "corrected":
+            if pending and pending.get("state") not in (None, "SUBMITTED"):
+                w.fail("Attendez le retour de l’opérateur avant de vérifier la reprise")
             if not pending or not note:
                 w.fail("Indiquez la correction apportée", 422)
             data = {}
         elif pending:
             w.fail("Vérifiez la reprise demandée avant de viser le chantier.")
         elif action == "approve":
-            if set(payload.get("checks") or []) != CHECKS:
-                w.fail("Confirmez les trois contrôles avant le visa", 422)
-            result.update(checks=sorted(CHECKS), approved=True, revision=batch.revision + 1)
-            data = dict(result)
+            w.quality.validate_checks(batch, payload, result)
+            data = {k:v for k,v in result.items() if k != "photo"}
         else:
             codes = delivery_codes(db)
             if not chosen or not note or any(t.station in codes for t in chosen):
                 w.fail("Précisez le poste de fabrication, les positions et le motif", 422)
+            w.quality.assign(db, chosen, payload, result)
             data = {"rework": dict(result)}
         w.touch(db, batch, username=user.username)
         set_approval(batch, data)

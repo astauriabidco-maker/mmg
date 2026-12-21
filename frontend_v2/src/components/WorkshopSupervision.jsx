@@ -8,10 +8,28 @@ import api from '../services/api';
 import WorkshopOrderThumbnail from './WorkshopOrderThumbnail';
 import './workshop-supervision.css';
 
-const labels = {remove:'Retirer l’affectation', transfer:'Réaffecter', pause:'Mettre en pause', resolve:'Lever le blocage',
+const labels = {rework_start:'Reprise démarrée', rework_submit:'Correction signalée', remove:'Retirer l’affectation', transfer:'Réaffecter', pause:'Mettre en pause', resolve:'Lever le blocage',
     send:'Transmettre au Bureau', hold:'Maintenir en attente', rework:'Demander une reprise',
     corrected:'Confirmer la correction', approve:'Apposer mon visa', clear:'Valider la cote ou la décision technique'};
 const checks = {quality:'Contrôle qualité effectué', packing:'Emballage vérifié', instructions:'Consignes du Bureau respectées'};
+const defaultRules=Object.entries(checks).map(([id,label])=>({id,label,required:true}));
+
+async function resizeProof(file) {
+    const image=await createImageBitmap(file);
+    try {
+        const canvas=document.createElement('canvas');
+        const ratio=Math.min(1,1000/Math.max(image.width,image.height));
+        canvas.width=Math.max(1,Math.floor(image.width*ratio));
+        canvas.height=Math.max(1,Math.floor(image.height*ratio));
+        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+        for(const q of [.86,.72,.58,.42,.3]){
+            const data=canvas.toDataURL('image/jpeg',q);
+            if(data.startsWith('data:image/jpeg;base64,')&&data.length<350000)return data;
+        }
+        throw new Error('Photo trop volumineuse');
+    } finally {image.close();}
+}
+
 const closed = t => ['DONE','COMPLETED','CANCELLED'].includes(t.status);
 const held = t => t.hold || ['ISSUE','BLOCKED'].includes(t.status);
 const running = t => t.status==='IN_PROGRESS' || t.active_lot || t.machine_running;
@@ -59,6 +77,11 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const [note,write]=useState('');
     const [solution,solve]=useState('');
     const [marks,mark]=useState([]);
+    const [photo,attach]=useState('');
+    const [units,setUnits]=useState('1');
+    const rules=order.quality_checks??defaultRules;
+    const needsPhoto=rules.some(r=>marks.includes(r.id)&&r.photo);
+    const validChecks=rules.length>0&&rules.every(r=>!r.required||marks.includes(r.id))&&(!needsPhoto||!!photo);
     const [redo,changeRedo]=useState(false);
     const [confirm,ask]=useState(null);
     const [busy,lock]=useState(false);
@@ -78,6 +101,9 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
         order.positions.map(p=>rows.find(t=>t.p===p&&!closed(t)&&!t.delivery)||rows.find(t=>t.p===p)):
         rows.filter(t=>t.station===station);
     const chosen=group.length?rows.filter(t=>group.includes(t.id)):[task];
+    const maxUnits=group.length?Math.min(...chosen.map(t=>t.p.quantity)):0;
+    const validRework=group.length>0&&chosen.length===group.length&&chosen.every(t=>!t.delivery&&t.station===station)
+        &&people.some(person=>person.username===target)&&Number.isInteger(Number(units))&&Number(units)>0&&Number(units)<=maxUnits;
     const qty=chosen.reduce((n,t)=>n+left(t),0);
     const finished=order.positions.filter(p=>p.operations.some(t=>!t.delivery)&&p.operations.filter(t=>!t.delivery).every(closed));
     const reason=[solution,note.trim()].filter(Boolean).join(' · ');
@@ -85,8 +111,18 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const full=order.whole_order!==false;
     const waiting=order.status==='AWAITING_VISA' && full && !issues.length;
     const path='/v2/workshop/orders/'+order.id+'/supervision';
-    const dirty=!!(note||solution||marks.length||target||group.length||redo);
+    const dirty=!!(note||solution||photo||marks.length||target||group.length||redo);
+    async function addPhoto(event){
+        const file=event.target.files?.[0];
+        if(!file)return;
+        event.target.value='';
+        lock(true);tell('Préparation de la photo…');attach('');
+        try{attach(await resizeProof(file));tell('Photo prête à joindre au visa.');}
+        catch{tell('Photo illisible ou trop lourde. Choisissez un autre fichier JPEG ou PNG.');}
+        finally{lock(false);}
+    }
     function reset(){
+        attach('');setUnits('1');
         write('');solve('');choose('');mark([]);select([]);changeRedo(false);ask(null);more(0);tell('');
     }
     function navigate(n,t=task){
@@ -115,8 +151,10 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     }
     function prepare(action){
         const ids=['approve','corrected'].includes(action)?[]:chosen.map(t=>t.id);
-        ask({action,task_ids:ids,operator:action==='transfer'?target:null,
-            note:action==='send'&&!reason?'Décision du Bureau demandée':reason,checks:marks,
+        ask({action,task_ids:ids,operator:['transfer','rework'].includes(action)?target:null,
+            ...(action==='rework'?{quantity:Number(units)}:{}),
+            ...(action==='approve'&&needsPhoto?{photo}:{}),
+            note:action==='send'&&!reason?'Décision du Bureau demandée':reason,checks:action==='approve'?marks:[],
             expected_revision:revision,request_id:crypto.randomUUID()});
     }
     async function save(){
@@ -150,7 +188,8 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const noteField=label=><label>{label}<textarea value={note} maxLength={1800} onChange={e=>write(e.target.value)}/></label>;
     const action=(a,allowed=true,style='')=><button className={style} disabled={!canAct||!allowed} onClick={()=>prepare(a)}>
         {a==='remove'&&<UserMinus/>}{a==='approve'&&<Stamp/>}{labels[a]}</button>;
-    const badge=visa.approved?'Bon à livrer':pending?'Reprise demandée':waiting?'En attente de visa':'Livraison verrouillée';
+    const phaseLabel={ASSIGNED:'Reprise affectée',RUNNING:'Reprise en cours',SUBMITTED:'Reprise à vérifier'}[pending?.state]||'Reprise demandée';
+    const badge=visa.approved?'Bon à livrer':pending?phaseLabel:waiting?'En attente de visa':'Livraison verrouillée';
     return <dialog className="mmg-sv" ref={dialog} aria-label="Supervision du chantier" onCancel={e=>{e.preventDefault();leave();}}>
       <div className="sv-shell" inert={confirm||history?'':undefined}>
         <header><img src={logo} alt="MMG"/><strong>{workshopLabel(order)}</strong>
@@ -168,7 +207,7 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
             <div className="sv-line">
                 {tab===0||redo?<select aria-label="Poste" value={station} onChange={e=>{
                     const t=rows.find(x=>x.station===e.target.value);
-                    if(redo){post(t.station);pick(t.id);select([]);go(0);}else navigate(0,t);
+                    if(redo){choose('');setUnits('1');post(t.station);pick(t.id);select([]);go(0);}else navigate(0,t);
                 }}>{stations.map(([code,label])=><option key={code} value={code}>{label}</option>)}</select>:
                 <h3>{tab===1?'Blocages du chantier':'Positions du chantier'}</h3>}
                 {tab===0&&<button disabled={!changeable(task)} aria-pressed={!!group.length} onClick={()=>{select(group.length?[]:[task.id]);choose('');}}>
@@ -247,18 +286,44 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
                order.status==='DONE'?<p>Chantier clôturé avant la mise en place du visa.</p>:
                !waiting?<><p>Terminez la fabrication et levez les blocages avant de viser le chantier.</p>
                   {!!issues.length&&<button onClick={()=>navigate(1,issues[0])}>Voir les blocages</button>}</>:
-               pending?<><p className="sv-info">Reprise demandée · {pending.positions.join(', ')} · {pending.stations.join(', ')} · {pending.note}</p>
-                 {noteField('Correction vérifiée')}{action('corrected',!!reason,'sv-primary')}</>:
-               redo?<><p>Sélectionnez le poste et les positions concernées à gauche. Les quantités restent inchangées.</p>
+               pending?<><div className="sv-info">
+                   <b>Reprise demandée · {pending.positions.join(', ')} · {pending.stations.map(code=>stations.find(([s])=>s===code)?.[1]||code).join(', ')}</b>
+                   <p>{pending.note}</p>
+                   {pending.operator&&<p>{name(pending.operator)} · {count(pending.quantity)} par position</p>}
+                   {pending.state==='RUNNING'&&pending.started_at&&<p>Début · {when(pending.started_at)}</p>}
+                   {pending.state==='SUBMITTED'&&<p>Temps de reprise · {time(pending.seconds||0)} {Math.floor(pending.seconds||0)%60} s</p>}
+                   {pending.correction&&<p>Correction signalée · {pending.correction}</p>}
+                 </div>
+                 {(!pending.state||pending.state==='SUBMITTED')?<>{noteField('Correction vérifiée')}{action('corrected',!!reason,'sv-primary')}</>:
+                    <p>Visa suspendu jusqu’au retour de l’opérateur. Il doit terminer la reprise à la borne.</p>}</>:
+               redo?<><p>Choisissez les positions à gauche. La reprise ne change pas la quantité fabriquée.</p>
+                 <div className="sv-rework">
+                   <label>Opérateur habilité<select value={target} onChange={e=>choose(e.target.value)}>
+                     <option value="">{people.length?'Choisir un opérateur':'Aucun opérateur habilité'}</option>
+                     {people.map(p=><option key={p.username} value={p.username}>{name(p.username)}</option>)}
+                   </select></label>
+                   <label>Quantité par position<input type="number" inputMode="numeric" min="1" step="1" max={maxUnits||undefined}
+                     disabled={!group.length} value={units} onChange={e=>setUnits(e.target.value)}/></label>
+                 </div>
+                 {!!maxUnits&&<small>De 1 à {count(maxUnits)} par position · {group.length} position(s)</small>}
                  {noteField('Motif de la reprise')}
-                 <div className="sv-actions"><button onClick={reset}>Annuler</button>{action('rework',group.length&&!!reason,'sv-danger')}</div></>:
-               <>{Object.entries(checks).map(([key,title])=><button key={key} className="sv-check" aria-pressed={marks.includes(key)}
-                    onClick={()=>mark(marks.includes(key)?marks.filter(m=>m!==key):[...marks,key])}>
-                    <i>{marks.includes(key)&&<Check/>}</i>{title}</button>)}
+                 <div className="sv-actions"><button onClick={reset}>Annuler</button>{action('rework',validRework&&!!reason,'sv-danger')}</div></>:
+               <><div className={'sv-rules'+(rules.length>3?' sv-many':'')}>
+                 {rules.map(r=><button key={r.id} className="sv-check" aria-pressed={marks.includes(r.id)} disabled={busy}
+                    onClick={()=>mark(marks.includes(r.id)?marks.filter(m=>m!==r.id):[...marks,r.id])}>
+                    <i>{marks.includes(r.id)&&<Check/>}</i><span>{r.label}{!r.required&&' · facultatif'}{r.photo&&' · photo'}</span></button>)}
+                 {!rules.length&&<p>Aucun contrôle défini. Contactez le Bureau.</p>}
+                 </div>
+                 {needsPhoto&&<div className="sv-proof">
+                     <label>Photo requise pour le visa
+                       <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={addPhoto}/>
+                     </label>
+                     {photo&&<><img alt="Photo du contrôle" src={photo}/><button onClick={()=>attach('')}>Retirer</button></>}
+                 </div>}
                   {noteField('Observations facultatives')}
                   <div className="sv-actions"><button className="sv-danger" onClick={()=>{
                       reset();changeRedo(true);go(0);post(rows.find(t=>!t.delivery).station);
-                  }}>Demander une reprise</button>{action('approve',marks.length===3,'sv-green')}</div></>}
+                  }}>Demander une reprise</button>{action('approve',validChecks,'sv-green')}</div></>}
             </>}
           </section>
         </div>
@@ -268,14 +333,18 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
       {(confirm||history)&&<div className="sv-shade"><article role="alertdialog" aria-modal="true" aria-label="Décision">
         {history?<><h2>Historique du chantier</h2>{!history.length&&<p>Aucune décision de supervision.</p>}
           {history.map((e,i)=><div key={i} className="sv-info"><b>{labels[e.action]} · {e.by} · {when(e.at)}</b>
-            <p>{e.positions.join(', ')} {e.stations.join(', ')} {e.previous?.join(', ')} {e.operator&&' → '+name(e.operator)}</p><p>{e.note}</p></div>)}
+            <p>{e.positions.join(', ')} {e.stations.join(', ')} {e.previous?.join(', ')} {e.operator&&' → '+name(e.operator)}</p><p>{e.note}</p>
+            {e.action==='rework_submit'&&<p>Temps de reprise · {e.seconds} s</p>}
+            {e.photo&&<img className="sv-preview" src={e.photo} alt="Justificatif du visa"/>}</div>)}
           <button autoFocus onClick={leave}>Retour</button></>:<>
           <h2>{labels[confirm.action]} ?</h2>
           <p>{workshopLabel(order)} · Révision {revision} · {user?.display_name||user?.username}</p>
           {!!confirm.task_ids.length&&<p>{chosen.map(t=>t.p.reference+' · '+stationLabel(t)).join(', ')}</p>}
           {['transfer','remove'].includes(confirm.action)&&<p>{count(qty)} → {confirm.operator?name(target):'Sans opérateur'}.
             Les participants et équipes seront retirés. Les blocages, temps et quantités sont conservés.</p>}
-          {confirm.action==='approve'&&<p>Je confirme les trois contrôles et j’autorise la livraison de ce chantier.</p>}
+          {confirm.action==='approve'&&<p>Je confirme les contrôles sélectionnés et j’autorise la livraison de ce chantier.</p>}
+          {confirm.action==='rework'&&<p>{count(confirm.quantity)} par position → {name(confirm.operator)}</p>}
+          {confirm.photo&&<img className="sv-preview" src={confirm.photo} alt="Photo jointe au visa"/>}
           {confirm.action==='pause'&&<p>Arrêt des chronomètres de la tâche, participants et cycle machine compris.</p>}
           <p>{confirm.note}</p>
           <div className="sv-flex"><button autoFocus disabled={busy} onClick={leave}>Annuler</button>

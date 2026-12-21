@@ -64,7 +64,7 @@ export function orderGuidance(order) {
  const base={summary,targetPositionId:null};
  if(order.status==='DRAFT')return {...base,kind:'bureau',rank:5,label:'En attente du bureau',action:'Contrôle bureau requis'};
  if(['CANCELLED','DONE','COMPLETED'].includes(order.status))return {...base,kind:'history',rank:6,label:order.status==='CANCELLED'?'Commande annulée':'Commande terminée',action:'Consulter la répartition'};
- if(order.status==='AWAITING_VISA' && !summary.blocked)return {...base,kind:'visa',rank:1,label:order.visa?.rework?'Reprise à vérifier':'Visa requis',action:'Visa avant livraison'};
+ if(order.status==='AWAITING_VISA' && !summary.blocked)return {...base,kind:'visa',rank:1,label:({ASSIGNED:'Reprise affectée',RUNNING:'Reprise en cours'}[order.visa?.rework?.state] || (order.visa?.rework?'Reprise à vérifier':'Visa requis')),action:'Visa avant livraison'};
  if(summary.blocked) return {...base,kind:'blocked',rank:0,label:summary.blocked===1?'Un blocage à traiter':summary.blocked+' blocages à traiter',action:'Voir le blocage',targetPositionId:candidates.find(row=>isBlocked(row.task.status))?.position.id};
  if(summary.unassigned)return {...base,kind:'assign',rank:1,label:summary.unassigned===1?'Un poste reste à attribuer':summary.unassigned+' postes restent à attribuer',action:summary.unassigned===1?assignmentAction(candidates.filter(row=>canAssignTogether(row.task)).map(row=>row.task)):'Organiser cette commande',targetPositionId:candidates.find(row=>canAssignTogether(row.task))?.position.id};
  if(!summary.operations)return {...base,kind:'check',rank:2,label:'Aucun poste défini · à vérifier',action:'Consulter la répartition'};
