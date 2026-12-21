@@ -168,6 +168,8 @@ def start(db, payload, current_user):
     for task in tasks:
         if not w.can_work_task(user, task):
             w.fail("Position non affectée à cet opérateur ou poste non autorisé", 403)
+        w.require_technical_clearance(task)
+        w.supervision.require_visa(db, task)
         if task.workshop_members:
             w.fail("Conservez le parcours collectif pour les opérations avec participants", 422)
         if w.value(task.status) not in ("PENDING", "PAUSED") or active.get(task.id):
@@ -259,9 +261,8 @@ def finish(db, anchor_id, action, payload, current_user):
             task.status = m.PlanningStatus.ISSUE
             task.issue_notes = payload["reason"].strip()
     db.flush()
-    all_tasks = db.query(m.Planning).join(m.Order).filter(m.Order.batch_id == batch.id).all()
-    if all_tasks and all(w.value(t.status) == "DONE" for t in all_tasks):
-        batch.status = "DONE"
+    if action == "report":
+        w.supervision.after_production(db, batch)
     snapshot = w._load_execution_snapshot(db, [task.order_id for task in tasks])
     response = {"lot_id": lot["lot_id"], "task_ids": lot["task_ids"], "action": action,
         "shared_seconds": session.total_seconds, "positions": [w.serialize_task(db, t, now, snapshot) for t in tasks]}

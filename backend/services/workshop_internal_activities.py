@@ -1,5 +1,7 @@
 """Internal workshop tasks and operator time outside fabrication."""
 
+from uuid import uuid4
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -158,6 +160,41 @@ def prior_event(db, request_id, fingerprint):
     return event
 
 
+def assign_folding(db, user, payload):
+    """Assign only free folding jobs, keeping the audit trail and one commit for the selection."""
+    if user.role not in security.PLIAGE_SUPERVISOR_ROLES or not security.valid_pliage_scope(user):
+        execution.fail("Affectation réservée au responsable Pliage.", 403)
+    tasks = payload["tasks"]
+    revisions = {item["id"]: item["revision"] for item in tasks}
+    if not tasks or len(revisions) != len(tasks):
+        execution.fail("La sélection doit contenir des tâches distinctes.", 422)
+    request_id = payload["request_id"]
+    fingerprint = execution.digest({"action": "assign_folding", "actor": user.id, "payload": payload})
+    jobs = db.query(Activity).filter(Activity.category == "folding", Activity.id.in_(revisions.keys())).order_by(
+        Activity.id).populate_existing().with_for_update().all()
+    if len(jobs) != len(tasks) or any(
+        job.activity_type not in PLIAGE_POSTS or not has_pliage_station(user, job.activity_type) for job in jobs
+    ):
+        execution.fail("Tâche indisponible dans cet atelier.", 404)
+    previous = prior_event(db, request_id, fingerprint)
+    if previous:
+        return {"assigned_ids": [job.id for job in jobs]}
+    if any(job.status != "PENDING" or job.assignee_id is not None or job.revision != revisions[job.id] for job in jobs):
+        execution.fail("Une tâche a changé ou a déjà été confiée. Vérifiez votre sélection.")
+    worker = current_operator(db, payload["operator_id"])
+    if not eligible_operator(db, worker) or not all(has_pliage_station(worker, job.activity_type) for job in jobs):
+        execution.fail("Choisissez une personne habilitée à tous les postes sélectionnés.", 422)
+    now = utcnow()
+    for index, job in enumerate(jobs):
+        job.assignee_id = worker.id
+        job.revision += 1
+        db.add(Event(activity_id=job.id, request_id=request_id if index == 0 else str(uuid4()),
+                     fingerprint=fingerprint, actor=user.username, action="assign", created_at=now,
+                     response=snapshot(job, worker, now)))
+    db.commit()
+    return {"assigned_ids": [job.id for job in jobs]}
+
+
 def perform(db, user, action, payload, activity_id=None):
     scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if scoped:
@@ -268,6 +305,7 @@ def apply_transition(db, activity, user, action, payload, now):
             execution.fail("L’accès au poste Coupe est nécessaire pour démarrer.", 403)
         if activity.status not in ("PENDING", "PAUSED"):
             execution.fail("Cette activité ne peut pas démarrer dans son état actuel.")
+        execution.quality.check_free(db, user.username)
         if (db.scalar(select(Activity.id).filter_by(running_user_id=user.id))
                 or db.scalar(select(m.WorkshopSession.id).filter_by(active_user_id=user.id))):
             execution.fail("Terminez ou mettez en pause votre chronomètre actif avant de démarrer.")

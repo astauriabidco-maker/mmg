@@ -1,0 +1,151 @@
+/* Keep the grid local to the PIN supervisor workspace. */
+#root .ws-home .mmg-coordination-detail:has(.ag-root) { margin:0; padding:0; min-width:0; }
+html #root .ws-home .ag-root {
+    --ag-ink:#113349; --ag-blue:#066b9f; --ag-line:#bdd1df; --ag-muted:#486376;
+    --space:clamp(9px,1vw,25px);
+    display:grid; grid-template-columns:minmax(0,1fr) 28%; align-items:stretch;
+    gap:var(--space); color:var(--ag-ink); font-size:clamp(15px,min(1.11vw,1.94vh),29px);
+    line-height:1.2; margin-top:.4em; text-align:left; font-variant-numeric:tabular-nums;
+}
+html #root .ws-home .ag-root :is(.ag-panel,.ag-side,.ag-dialog) {
+    background:white; border:1px solid var(--ag-line); border-radius:.66em; padding:.78em; min-width:0;
+}
+html #root .ws-home .ag-root :is(.ag-panel,.ag-side) {
+    display:flex; flex-direction:column; gap:.68em; justify-content:space-between;
+}
+html #root .ws-home .ag-root :is(.ag-line,.ag-footer,.ag-actions,.ag-pager) {
+    display:flex; align-items:center; justify-content:space-between; gap:.5em; flex-wrap:wrap;
+}
+html #root .ws-home .ag-root .ag-pager {flex-wrap:nowrap; white-space:nowrap; font-size:.85em}
+html #root .ws-home .ag-root h3 { font-size:1.1em; margin:0; color:var(--ag-ink); font-weight:780; line-height:1.2; }
+html #root .ws-home .ag-root .ag-line span, html #root .ws-home .ag-root .ag-footer span {font-size:.87em; color:var(--ag-muted)}
+html #root .ws-home .ag-root .ag-line b {color:var(--ag-blue)}
+html #root .ws-home .ag-root :where(.ag-panel,.ag-side,.ag-dialog>.ag-line) button, html #root .ws-home .ag-root .ag-dialog>button {
+    display:inline-flex; align-items:center; justify-content:center; text-align:center;
+    border-radius:.5em; border:1px solid #aac3d4; color:var(--ag-ink); background:white;
+    font-weight:700; font-size:.94em; padding:.62em .76em; gap:.44em; line-height:1.13;
+    min-width:0; min-height:44px; margin:0; white-space:normal; overflow-wrap:anywhere; cursor:pointer;
+    touch-action:manipulation; box-shadow:none;
+}
+html #root .ws-home .ag-root button:not(:disabled):hover {outline:2px solid #3884ad;outline-offset:-2px}
+html #root .ws-home .ag-root button:focus-visible {outline:3px solid #086caf;outline-offset:1px;z-index:2}
+html #root .ws-home .ag-root button svg:not(.window){width:1.2em;height:1.2em;flex:none}
+html #root .ws-home .ag-root .ag-pager button {padding:.3em; min-width:44px}
+html #root .ws-home .ag-root .ag-scroll {min-width:0; overflow-x:auto; flex:1; display:flex}
+html #root .ws-home .ag-root .ag-matrix {
+    display:grid; flex:1; gap:.28em; min-width:max(100%,calc(9em + var(--columns) * 6.35em));
+    grid-template-columns:minmax(0,1.34fr) repeat(var(--columns),minmax(0,1fr));
+    grid-template-rows:minmax(46px,.86fr) repeat(var(--rows),minmax(clamp(52px,8.35vh,132px),1fr));
+    align-content:start;
+}
+html #root .ws-home .ag-root .ag-matrix>strong {align-self:center; font-size:.9em; padding-left:.4em}
+html #root .ws-home .ag-root .ag-group {display:flex; flex-direction:column; align-items:stretch; justify-content:center; gap:4px; text-align:center}
+html #root .ws-home .ag-root .ag-matrix :is(.ag-cell,.ag-post) {flex:1; flex-direction:column;gap:.22em;padding:.2em; font-size:.84em;border-color:#c8dbe8}
+html #root .ws-home .ag-root .ag-matrix .ag-post {background:#e5f1f9;color:#064c72;border-color:#b4cfe0;font-size:.88em}
+html #root .ws-home .ag-root .ag-post small {font-size:.88em; display:flex; align-items:center;gap:.15em}
+html #root .ws-home .ag-root .ag-matrix .ag-post[aria-pressed=true] {background:#084867;color:white}
+html #root .ws-home .ag-root .ag-matrix .ag-post[aria-pressed=mixed] {box-shadow:inset 0 0 0 2px var(--ag-blue)}
+html #root .ws-home .ag-root .ag-position {position:relative;display:grid;grid-template-columns:37% minmax(0,1fr);align-items:center;border:1px solid var(--ag-line);border-radius:.5em;background:#f7fbfd}
+html #root .ws-home .ag-root .ag-position button {position:absolute;inset:0;width:100%;height:100%;padding:0 .2em 0 40%;flex-direction:column;gap:.2em;align-items:flex-start;text-align:left;background:transparent;border:none}
+html #root .ws-home .ag-root .ag-position b {font-size:.97em}
+html #root .ws-home .ag-root .ag-position small {color:var(--ag-muted);font-size:.82em}
+html #root .ws-home .ag-root .ag-matrix .ag-free {color:#45657a;font-weight:550}
+html #root .ws-home .ag-root .ag-free svg {color:#126b9a}
+html #root .ws-home .ag-root .ag-matrix .ag-ready {background:#fff0d9;color:#934000;border-color:#ecbd79}
+html #root .ws-home .ag-root .ag-matrix .ag-hold {background:#fff0ee;color:#a52527;border-color:#e4a5a4}
+html #root .ws-home .ag-root .ag-matrix .ag-taken {background:#e6eff6;color:#124164;border-color:#b7cfe0}
+html #root .ws-home .ag-root .ag-matrix .ag-done {background:#def4eb;color:#006449;border-color:#aad9c8}
+html #root .ws-home .ag-root .ag-matrix .ag-cell[aria-pressed=true], html #root .ws-home .ag-root .ag-actions button[aria-pressed=true],
+html #root .ws-home .ag-root .ag-side .ag-primary, html #root .ws-home .ag-root .ag-dialog>button.ag-primary {
+    background:var(--ag-blue);color:white;border-color:var(--ag-blue);font-weight:750;
+}
+html #root .ws-home .ag-root .ag-cell[aria-pressed=true] svg {color:white}
+html #root .ws-home .ag-root .ag-side .ag-primary {width:100%;min-height:clamp(52px,6.6vh,104px);font-size:1em}
+html #root .ws-home .ag-root .ag-summary {display:grid;grid-template-columns:34% minmax(0,1fr);gap:.66em;align-items:center;margin-top:.54em;overflow-wrap:anywhere}
+html #root .ws-home .ag-root .ag-art {position:relative;border:1px solid #cddce6;border-radius:.42em}
+html #root .ws-home .ag-root .ag-art>button {position:absolute;inset:0;background:transparent;width:100%;height:100%;border:0}
+html #root .ws-home .ag-root .mmg-order-thumbnail {width:100%; height:clamp(88px,15vh,250px);min-width:0;max-width:none;display:grid;place-items:center;overflow:hidden;padding:.15em;background:transparent}
+html #root .ws-home .ag-root .ag-position .mmg-order-thumbnail {height:clamp(44px,6.4vh,90px)}
+html #root .ws-home .ag-root .mmg-order-thumbnail img {height:100%;width:100%;object-fit:contain;min-height:0}
+html #root .ws-home .ag-root .mmg-order-thumbnail :is(span,button) {display:none}
+html #root .ws-home .ag-root .ag-summary strong {color:#005a86;font-size:1.1em}
+html #root .ws-home .ag-root .ag-summary span,html #root .ws-home .ag-root .ag-review span {display:block;color:var(--ag-muted);font-size:.89em;margin-top:.3em}
+html #root .ws-home .ag-root .ag-people {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.42em;margin-top:.6em}
+html #root .ws-home .ag-root .ag-people button {justify-content:flex-start;padding:.43em;min-height:clamp(48px,6vh,96px);text-align:left}
+html #root .ws-home .ag-root .ag-people b {border-radius:50%;width:2em;height:2em;flex:none;display:grid;place-items:center;background:#dceffc;color:#035880}
+html #root .ws-home .ag-root .ag-people button[aria-pressed=true] {background:#e0f2ff;box-shadow:inset 0 0 0 2px var(--ag-blue)}
+html #root .ws-home .ag-root .ag-people button[aria-pressed=true] b {background:var(--ag-blue);color:white}
+html #root .ws-home .ag-root .ag-review {border-top:1px solid var(--ag-line);padding-top:.6em;overflow-wrap:anywhere}
+html #root .ws-home .ag-root .ag-review button {margin-top:.65em}
+html #root .ws-home .ag-root :is(.ag-panel,.ag-side,.ag-dialog) button:disabled {background:#e6edf2;color:#536975;border-color:#d6e0e7;cursor:default}
+html #root .ws-home .ag-root .ag-dialog {margin:auto;width:min(92vw,48em);max-height:92dvh;overflow:auto;color:var(--ag-ink);padding:1.1em}
+.ag-dialog::backdrop {background:rgb(8 34 52 / 55%)}
+html #root .ws-home .ag-root .ag-dialog>p {font-size:1em;margin:.9em 0}
+html #root .ws-home .ag-root .ag-dialog dl>div {display:grid;grid-template-columns:30% 1fr;gap:1em;border-bottom:1px solid var(--ag-line);padding:.45em 0}
+html #root .ws-home .ag-root .ag-dialog dt {font-weight:700;color:#075b86}
+html #root .ws-home .ag-root .ag-dialog dd {text-align:right;overflow-wrap:anywhere}
+@media (max-width:1250px){
+    html #root .ws-home .ag-root {grid-template-columns:1fr;font-size:15px;gap:5px;margin-top:3px}
+    html #root .ws-home .ag-root :is(.ag-panel,.ag-side){padding:6px;gap:4px}
+    html #root .ws-home .ag-root .ag-side {display:grid;grid-template-columns:1fr 1.8fr 1fr;gap:10px;align-items:center}
+    html #root .ws-home .ag-root .ag-matrix {grid-template-rows:44px repeat(var(--rows),minmax(44px,1fr));gap:4px}
+    html #root .ws-home .ag-root .ag-matrix .ag-cell {flex-direction:row;font-size:.9em}
+    html #root .ws-home .ag-root .ag-matrix .ag-post {gap:.08em;font-size:.9em}
+    html #root .ws-home .ag-root .ag-matrix .ag-position .mmg-order-thumbnail {height:38px}
+    html #root .ws-home .ag-root .ag-people {grid-template-columns:repeat(3,minmax(0,1fr));margin-top:3px}
+    html #root .ws-home .ag-root .ag-people button {min-height:44px;padding:.26em}
+    html #root .ws-home .ag-root .ag-review {border:none;padding-top:0}
+    html #root .ws-home .ag-root .ag-review button {margin-top:.5em;min-height:48px;padding:.35em}
+    html #root .ws-home .ag-root .ag-summary {margin-top:.3em}
+    html #root .ws-home .ag-root .ag-art .mmg-order-thumbnail {height:74px}
+    html #root .ws-home .ag-root .ag-line h3 {font-size:1em}
+    #root .ws-home:has(.ag-root) .mmg-supervisor-toolbar {padding-block:3px}
+}
+@media(max-width:900px){
+    html #root .ws-home .ag-root .ag-side {display:flex}
+    html #root .ws-home .ag-root .ag-footer span {display:none}
+    html #root .ws-home .ag-root .ag-matrix {min-width:calc(8em + var(--columns) * 6.5em)}
+    html #root .ws-home .ag-root .ag-position {position:sticky;left:0;z-index:1}
+}
+
+@media (min-width:901px) and (max-width:1250px) {
+    html #root .ws-home .ag-root .ag-people button {min-height:44px}
+    html #root .ws-home .ag-root .ag-panel .ag-line h3 {display:inline;margin-right:.6em}
+    html #root .ws-home .ag-root .ag-matrix .ag-position button {gap:0}
+}
+html #root .ws-home .ag-root .ag-art>button, html #root .ws-home .ag-root .ag-position>button {background:transparent;border:none}
+html #root .ws-home .ag-root .ag-matrix button.ag-cell[aria-pressed=true],
+html #root .ws-home .ag-root .ag-review button.ag-primary:enabled {background:#066b9f;color:white}
+
+html #root .ws-home .ag-root .ag-summary .mmg-order-thumbnail span {display:none}
+html #root .ws-home .ag-root .ag-side .ag-review button:disabled {background:#e6edf2;color:#536975}
+html #root .ws-home .ag-root .ag-people button:disabled b {background:#cadbe5;color:#475c69}
+html #root .ws-home .ag-root .ag-side .ag-help {font-size:.83em;color:var(--ag-muted);display:block;margin-top:.34em}
+html #root .ws-home .ag-root .ag-position button b {overflow-wrap:anywhere;line-height:1.04}
+html #root .ws-home .ag-root .ag-position button:has(.ag-long) {font-size:clamp(12px,.78em,22px);padding-left:28%;gap:.05em}
+html #root .ws-home .ag-root .ag-position:has(.ag-long) {grid-template-columns:26% minmax(0,1fr)}
+
+@media (min-width:901px) and (max-width:1250px){
+    html #root .ws-home:has(.ag-root) .mmg-supervisor-toolbar {flex-wrap:nowrap}
+    html #root .ws-home:has(.ag-root) .mmg-supervisor-toolbar .mmg-chief-detail-heading {min-width:0;flex:1;flex-wrap:nowrap}
+    html #root .ws-home:has(.ag-root) .mmg-chief-detail-heading h3 {overflow-wrap:anywhere;line-height:1.12;min-width:0}
+    html #root .ws-home:has(.ag-root) .mmg-chief-detail-heading button {flex:none}
+    html #root .ws-home:has(.ag-root) .mmg-chief-detail-heading [role=status] {max-width:8em;line-height:1.1}
+    html #root .ws-home .ag-root .ag-matrix {padding-block:1px;grid-template-rows:minmax(44px,auto) repeat(var(--rows),minmax(44px,auto))}
+    html #root .ws-home .ag-root .ag-scroll {flex:none}
+}
+
+@media (min-width:901px) and (max-width:1250px) {
+    html #root .ws-home .ag-root .ag-position:has(.ag-long) {grid-template-columns:20% minmax(0,1fr)}
+    html #root .ws-home .ag-root .ag-position button:has(.ag-long) {padding-left:22%;font-size:12px}
+    html #root .ws-home .ag-root .ag-position button .ag-long {letter-spacing:-.02em}
+    html #root .ws-home .ag-root .ag-people button {font-size:13px;gap:.3em}
+    html #root .ws-home .ag-root .ag-people button span {min-width:0}
+    html #root .ws-home .ag-root .ag-panel .ag-line:has(.ag-pager) h3 {display:block}
+}
+
+html #root .ws-home .ag-root .ag-footer .ag-help {display:none}
+@media(min-width:901px) and (max-width:1250px) {
+    html #root .ws-home .ag-root .ag-side .ag-help {display:none}
+    html #root .ws-home .ag-root .ag-footer .ag-help {display:block;font-size:12px;margin-top:3px}
+}

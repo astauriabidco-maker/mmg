@@ -49,6 +49,8 @@ test('un seul PIN ouvre les tâches et les affectations du chef sur la borne', a
     await page.getByRole('button', { name: 'MOMO', exact: true }).click();
     await page.getByLabel('PIN personnel', { exact: true }).fill('4891');
     await page.getByRole('button', { name: 'Accéder à mes tâches' }).click();
+    await expect(page.getByRole('heading', { name: /Que voulez-vous faire.*Pliage/ })).toBeVisible();
+    await page.getByRole('button', { name: /Mes tâches personnelles/ }).click();
     await expect(page).toHaveURL(/\/atelier\/pliage\/mes-taches$/);
     await expect(page.getByRole('heading', { name: 'Mes tâches de Pliage' })).toBeVisible();
     await page.getByRole('button', { name: 'Atelier PVC', exact: true }).click();

@@ -142,6 +142,7 @@ class BureauPositionReview(Request):
     accessory_preparation: str = Field(default="", max_length=4000)
     resolution: str = Field(default="", max_length=4000)
     atelier_crop: AtelierCrop | None = None
+    defer_technical_validation: StrictBool = False
 
 
 class BureauReview(Request):
@@ -168,6 +169,11 @@ class BureauReviewAction(Request):
 
 class BureauTransmitAction(BureauReviewAction):
     authorized_and_visuals_checked: StrictBool
+
+
+class TechnicalClearance(Request):
+    expected_revision: StrictInt = Field(ge=1)
+    decision: str = Field(min_length=1, max_length=4000)
 
 
 class PositionAssignment(Request):
@@ -438,6 +444,13 @@ async def bureau_transmit(order_id: int, payload: BureauTransmitAction, db: Sess
     return await mutate(db, transmit)
 
 
+@router.post("/positions/{position_id}/technical-clearance")
+async def clear_position_technical_hold(position_id: int, payload: TechnicalClearance,
+                                        db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.clear_position_technical_hold(
+        db, position_id, payload.model_dump(), current_user))
+
+
 @router.patch("/orders/{order_id}/atelier-visuals")
 async def review_released_visuals(order_id: int, payload: AtelierVisualReview, db: Session = Depends(get_db),
                                   current_user: dict = Depends(view)):
@@ -467,6 +480,27 @@ async def patch_order(order_id: int, payload: OrderPatch, db: Session = Depends(
 @router.post("/orders/{order_id}/release")
 async def release(order_id: int, db: Session = Depends(get_db), current_user: dict = Depends(view)):
     return await mutate(db, lambda: service.release_order(db, order_id, current_user))
+
+
+class TaskSelection(PositionAssignment):
+    task_ids: list[StrictInt] = Field(min_length=1, max_length=2000)
+    material: WorkshopMaterial
+
+
+@router.post("/orders/{order_id}/selection-preview")
+def preview_selection(order_id: int, payload: TaskSelection, db: Session = Depends(get_db),
+                      current_user: dict = Depends(dispatch_view)):
+    return service.order_assignment_plan(
+        db, order_id, payload.assigned_to, payload.expected_revision, payload.material,
+        current_user, task_ids=payload.task_ids)[0]
+
+
+@router.patch("/orders/{order_id}/assign-selection")
+async def assign_selection(order_id: int, payload: TaskSelection, db: Session = Depends(get_db),
+                           current_user: dict = Depends(dispatch_view)):
+    return await mutate(db, lambda: service.assign_order(
+        db, order_id, payload.assigned_to, payload.expected_revision, payload.material,
+        current_user, task_ids=payload.task_ids))
 
 
 @router.post("/orders/{order_id}/assignment-preview")
@@ -645,3 +679,64 @@ async def start_station_lot(payload: LotStart, db: Session = Depends(get_db), cu
 async def finish_station_lot(anchor_id: int, action: Literal["report", "pause", "issue"], payload: LotFinish,
                             db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: workshop_lots.finish(db, anchor_id, action, payload.model_dump(), current_user))
+
+
+class SupervisionDecision(Action):
+    expected_revision: StrictInt = Field(ge=1)
+    action: Literal["transfer", "remove", "pause", "resolve", "hold", "send", "approve", "rework", "corrected"]
+    task_ids: list[StrictInt] = Field(default_factory=list, max_length=1000)
+    operator: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=2000)
+    checks: list[str] = Field(default_factory=list, max_length=80)
+    quantity: StrictInt | None = Field(default=None, ge=1)
+    photo: str | None = Field(default=None, max_length=350000)
+
+
+@router.post("/orders/{order_id}/supervision")
+async def supervise_order(order_id: int, payload: SupervisionDecision, db: Session = Depends(get_db),
+                          current_user: dict = Depends(dispatch_view)):
+    return await mutate(db, lambda: service.supervision.supervise(db, order_id, payload.model_dump(), current_user))
+
+
+@router.get("/orders/{order_id}/supervision")
+def supervision_history(order_id: int, db: Session = Depends(get_db),
+                        current_user: dict = Depends(dispatch_view)):
+    return service.supervision.history(db, order_id, current_user)
+
+class QualityRule(BaseModel):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    label: str = Field(min_length=1, max_length=80)
+    required: StrictBool
+    photo: StrictBool
+
+
+class QualitySettings(BaseModel):
+    revision: StrictInt = Field(ge=0)
+    catalog: dict[str, list[QualityRule]]
+
+
+@router.get("/quality-settings")
+def quality_settings(db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return service.quality.office(db, current_user)
+
+
+@router.put("/quality-settings")
+async def update_quality(payload: QualitySettings, db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return await mutate(db, lambda: service.quality.office(db, current_user, payload.model_dump()))
+
+
+class ReworkAction(Action):
+    expected_revision: StrictInt = Field(ge=1)
+    action: Literal["start","submit"]
+    note: str | None = Field(default=None, max_length=2000)
+
+
+@router.get("/reworks")
+def reworks(db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
+    return service.quality.mine(db, current_user)
+
+
+@router.post("/orders/{order_id}/rework")
+async def rework_action(order_id: int, payload: ReworkAction, db: Session = Depends(get_db),
+                        current_user: dict = Depends(operator_view)):
+    return await mutate(db, lambda: service.quality.transition(db, order_id, payload.model_dump(), current_user))

@@ -583,7 +583,7 @@ def test_done_batch_and_no_rework_or_uncontrolled_reassignment(db):
     action(db, first, "start", "start")
     reject(db, lambda: assign(db, first, "bob"))
     action(db, first, "complete", "complete", quantity=1)
-    assert workshop.get_workshop_order(db, order["id"], ADMIN)["status"] == "DONE"
+    assert workshop.get_workshop_order(db, order["id"], ADMIN)["status"] == "AWAITING_VISA"
     reject(db, lambda: action(db, first, "start", "rework"))
     assert db.query(models.StockMove).count() == 0
 
@@ -1115,7 +1115,7 @@ def test_position_assignment_and_piece_handoff_http(db, downstream):
         assert operator(downstream)[second["id"]]["available_quantity"] == 1
         assert production(second, "start", "weld-2").status_code == 200
         assert production(second, "complete", "weld-last", quantity=1).json()["status"] == "DONE"
-        assert db.get(models.WorkshopBatch, order["id"]).status == "DONE"
+        assert db.get(models.WorkshopBatch, order["id"]).status == "AWAITING_VISA"
         logs = db.query(models.ProductionLog).all()
         assert [(log.station, log.operator_name) for log in logs] == [
             ("PVC_DEBIT", "alice"), ("PVC_SOUDURE", downstream),
@@ -1921,3 +1921,202 @@ def test_operator_release_rework_is_personal_and_clears_after_manual_restart(db)
     later = operator_task(ALICE)["block_release"]
     assert later["id"] != mine["id"] and later["rework_quantity"] == 0
     assert operator_task(ALICE)["scrap_quantity"] == 1
+
+
+def decide(db, order, verb, who=ADMIN, **args):
+    batch = db.get(models.WorkshopBatch, order["id"])
+    body = {"request_id": "decision-" + str(batch.revision), "expected_revision": batch.revision,
+            "action": verb, **args}
+    response = workshop.supervision.supervise(db, batch.id, body, who)
+    db.commit()
+    assert workshop.supervision.supervise(db, batch.id, body, who) == response
+    return response
+
+
+def test_supervision_lead_and_office(db):
+    order, tasks = lot_tasks(db, 2)
+    db.add_all([models.User(username="chef", role="WORKSHOP_PVC_PLIAGE_LEAD", is_active=True),
+                models.User(username="other", role="WORKSHOP_ALU_LEAD", is_active=True)])
+    db.commit()
+    chef = {"sub": "chef"}
+    ids = [t["id"] for t in tasks]
+    reject(db, lambda: decide(db, order, "remove", ALICE, task_ids=ids), 403)
+    reject(db, lambda: decide(db, order, "remove", {"sub":"other"}, task_ids=ids), 404)
+    reject(db, lambda: decide(db, order, "remove", chef, task_ids=ids, expected_revision=1))
+    action(db, tasks[0], "start", "a")
+    action(db, tasks[0], "complete", "b", quantity=1)
+    action(db, tasks[0], "start", "c")
+    reject(db, lambda: decide(db, order, "transfer", chef, task_ids=ids, operator="bob"))
+    decide(db, order, "pause", chef, task_ids=ids[:1], note="Relève")
+    decide(db, order, "remove", chef, task_ids=ids)
+    decide(db, order, "transfer", ADMIN, task_ids=ids, operator="bob")
+    first = db.get(models.Planning, ids[0])
+    assert first.completed_quantity == 1 and first.assigned_to == "bob"
+    assert db.query(models.WorkshopSession).filter_by(task_id=first.id).count() == 2
+    workshop.block_task(db, first.id, {"request_id":"hold", "reason":"Profilé"}, ADMIN)
+    db.commit()
+    decide(db, order, "send", chef, task_ids=ids[:1], note="À vérifier")
+    assert "À vérifier" in first.issue_notes
+    decide(db, order, "transfer", chef, task_ids=ids[:1], operator="alice")
+    assert first.status.value == "ISSUE"
+    decide(db, order, "resolve", chef, task_ids=ids[:1], note="Profilé reçu")
+    assert first.status.value == "PAUSED"
+    assert len(workshop.supervision.history(db, order["id"], chef)) == 6
+
+
+def test_visa_gate_delivery_and_rework(db):
+    station = models.Station(code="PVC_LIV", display_name="Livraison PVC", material="PVC", order_index=30)
+    alice = db.query(models.User).filter_by(username="alice").one()
+    alice.stations.append(station)
+    db.commit()
+    order = released(db)
+    cut, weld, ship = order["positions"][0]["operations"]
+    checks = ["quality","packing","instructions","detail","finish"]
+    for task in [cut,weld,ship]:
+        assign(db,task)
+    reject(db, lambda: decide(db,order,"approve",checks=checks))
+    for task in [cut,weld]:
+        action(db, task, "start", "start"+task["station"])
+        action(db, task, "complete", "end"+task["station"], quantity=3)
+    batch = db.get(models.WorkshopBatch, order["id"])
+    assert batch.status == "AWAITING_VISA"
+    reject(db, lambda: action(db,ship,"start","premature"))
+    reject(db, lambda: decide(db,order,"approve",checks=checks[:2]),422)
+    target = [weld["id"]]
+    reject(db, lambda: decide(db,order,"rework",task_ids=target,note="Joint",quantity=4,operator="alice"),422)
+    reject(db, lambda: decide(db,order,"rework",task_ids=target,note="Joint",quantity=1,operator="alu"),422)
+    decide(db,order,"rework",task_ids=target,note="Contrôler le joint",operator="alice",quantity=1)
+    assert workshop.quality.mine(db,ALICE)[0]["quantity"] == 1
+    assert workshop.quality.mine(db,BOB) == []
+    def repair(verb, actor=ALICE, note=""):
+        body = dict(request_id="fix-"+verb, action=verb, expected_revision=batch.revision, note=note)
+        response=workshop.quality.transition(db,batch.id,body,actor)
+        db.commit()
+        assert workshop.quality.transition(db,batch.id,body,actor) == response
+        return response
+    reject(db,lambda:repair("start",BOB),403)
+    assert repair("start")["state"] == "RUNNING"
+    reject(db,lambda:workshop.quality.check_free(db,"alice"))
+    reject(db,lambda:decide(db,order,"corrected",note="Trop tôt"))
+    reject(db,lambda:repair("submit"),422)
+    assert repair("submit",note="Joint corrigé")["state"] == "SUBMITTED"
+    assert db.get(models.Planning,weld["id"]).completed_quantity == 3
+    reject(db, lambda: decide(db,order,"approve",checks=checks))
+    decide(db,order,"corrected",note="Joint remplacé")
+    decide(db,order,"approve",checks=checks)
+    workshop.update_order(db,batch.id,{"expected_revision":batch.revision,"notes":"Nouvelle consigne"},ADMIN)
+    db.commit()
+    reject(db, lambda: action(db,ship,"start","premature2"))
+    decide(db,order,"approve",checks=checks)
+    action(db,ship,"start","delivery")
+    action(db,ship,"complete","end",quantity=3)
+    assert batch.status == "DONE"
+
+
+def test_visa_last_lot_and_scoped_lead(db):
+    data = payload()
+    data["positions"] = [dict(data["positions"][0], reference=str(i), position_type="ACCESSORY") for i in range(2)]
+    order = released(db,data)
+    tasks = [p["operations"][0] for p in order["positions"]]
+    for t in tasks:
+        assign(db,t)
+    lot = lot_start(db,tasks)
+    lot_finish(db,lot,"report","all",rows=[{"task_id":t["id"], "quantity":3} for t in tasks])
+    db.add(models.User(username="chef", role="WORKSHOP_PVC_PLIAGE_LEAD", is_active=True))
+    db.commit()
+    chef={"sub":"chef"}
+    assert workshop.list_orders(db,chef)[0]["status"] == "AWAITING_VISA"
+    decide(db,order,"approve",chef,checks=["quality","packing","instructions","detail","finish"])
+    assert workshop.list_orders(db,chef)[0]["status"] == "DONE"
+
+
+def test_visa_delivery_lot_requires_signoff(db):
+    station = models.Station(code="SHIP", display_name="Livraison PVC", material="PVC", order_index=30)
+    alice = db.query(models.User).filter_by(username="alice").one()
+    alice.stations.append(station)
+    db.commit()
+    order, cuts = lot_tasks(db,2)
+    for position in order["positions"]:
+        for t in position["operations"][1:]:
+            assign(db,t)
+    for i in [0,1]:
+        tasks=[p["operations"][i] for p in order["positions"]]
+        lot=lot_start(db,tasks,"begin"+str(i))
+        lot_finish(db,lot,"report","end"+str(i),rows=[{"task_id":t["id"],"quantity":2} for t in tasks])
+    delivery=[p["operations"][2] for p in order["positions"]]
+    with pytest.raises(HTTPException, match="Visa"):
+        lot_start(db,delivery,"before-visa")
+    db.rollback()
+    decide(db,order,"approve",checks=["quality","packing","instructions","detail","finish"])
+    lot=lot_start(db,delivery,"authorized")
+    assert len(lot["task_ids"]) == 2
+
+
+def test_supervision_api_authority_and_audit(db):
+    from backend.core.security import get_workshop_dispatch_user
+    order, tasks = lot_tasks(db, 2)
+    app = FastAPI()
+    app.include_router(router)
+    identity = [ADMIN]
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_workshop_dispatch_user] = lambda: identity[0]
+    path = f"/v2/workshop/orders/{order['id']}/supervision"
+    body = {"action":"transfer", "operator":"bob", "request_id":"hand-off",
+            "expected_revision":db.get(models.WorkshopBatch, order["id"]).revision,
+            "task_ids":[task["id"] for task in tasks]}
+    with TestClient(app) as client:
+        identity[0] = ALICE
+        assert client.get(path).status_code == 403
+        assert client.post(path,json=body).status_code == 403
+        identity[0] = ADMIN
+        assert client.post(path,json={**body, "approved": True}).status_code == 422
+        assert client.post(path,json=body).status_code == 200
+        assert client.post(path,json=body).status_code == 200
+        assigned = db.query(models.User).filter_by(username="bob").one()
+        assigned.first_name, assigned.last_name, assigned.is_active = "Bob", "Recette", False
+        former = db.query(models.User).filter_by(username="alice").one()
+        former.first_name, former.last_name, former.is_active = "Alice", "Recette", False
+        db.commit()
+        rows = client.get(path).json()
+        assert rows[0]["display_names"]["alice"] == "Alice Recette"
+        assert "alu" not in rows[0]["display_names"]
+        assert len(rows) == 1 and rows[0]["previous"] == ["alice", "alice"]
+        assert rows[0]["operator"] == "bob"
+        assert client.post(path,json={**body, "operator":"alice"}).status_code == 409
+        workshop.block_task(db,tasks[0]["id"],{"reason":"Incident test","request_id":"alert"},ADMIN)
+        db.commit()
+        snapshot = workshop.list_orders(db, ADMIN)[0]["positions"][0]["operations"][0]
+        assert snapshot["assigned_to"] == "bob"
+        assert snapshot["assigned_display_name"] == "Bob Recette"
+        assert snapshot["incident"]["by"] == "bureau" and snapshot["incident"]["at"]
+
+
+def test_quality_settings_snapshot_and_evidence(db):
+    import base64
+    import fitz
+    quality = workshop.quality
+    reject(db, lambda: quality.office(db, ALICE), 403)
+    reject(db, lambda: quality.office(db, dict(ADMIN,kiosk=True)), 403)
+    initial = quality.office(db, ADMIN)
+    assert len(initial["catalog"]) == 5
+    initial["catalog"]["PVC"] = [dict(id="joint", label="Joint contrôlé", required=True, photo=True)]
+    saved = quality.office(db, ADMIN, initial)
+    db.commit()
+    reject(db, lambda: quality.office(db, ADMIN, initial))
+    order = released(db)
+    saved["catalog"]["PVC"][0]["photo"] = False
+    quality.office(db, ADMIN, saved)
+    db.commit()
+    snapshot = workshop.get_workshop_order(db,order["id"],ADMIN)
+    assert snapshot["quality_checks"][0]["photo"]
+    for task in order["positions"][0]["operations"]:
+        assign(db,task)
+        action(db,task,"start","qc-start-"+str(task["id"]))
+        action(db,task,"complete","qc-end-"+str(task["id"]),quantity=3)
+    reject(db,lambda:decide(db,order,"approve",checks=["joint"]),422)
+    reject(db,lambda:decide(db,order,"approve",checks=["joint"],photo="not-an-image"),422)
+    with fitz.open() as pdf:
+        raw = pdf.new_page(width=32,height=32).get_pixmap().tobytes("jpg")
+    photo = "data:image/jpeg;base64,"+base64.b64encode(raw).decode()
+    assert decide(db,order,"approve",checks=["joint"],photo=photo)["photo"].startswith("data:image/jpeg")
+    assert "photo" not in workshop.get_workshop_order(db,order["id"],ADMIN)["visa"]

@@ -36,7 +36,7 @@ def test_publish_crop_permissions_revision_and_withdrawal(db, monkeypatch, tmp_p
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
-    for dependency in (get_current_user, get_pvc_dispatch_user, get_workshop_operator_user):
+    for dependency in (get_pvc_dispatch_user, get_current_user, get_workshop_operator_user):
         app.dependency_overrides[dependency] = lambda: identity[0]
     client = TestClient(app)
     endpoint = f'/v2/workshop/orders/{order["id"]}/positions/{position["id"]}/operator-sheet'

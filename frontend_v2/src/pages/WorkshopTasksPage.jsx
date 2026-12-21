@@ -1,3 +1,4 @@
+import WorkshopRework from '../components/WorkshopRework';
 import WorkshopOperatorLot from '../components/WorkshopOperatorLot';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
@@ -159,7 +160,8 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
     const [now, setNow] = useState(Date.now());
     const busy = useRef(false);
     const attempt = useRef(null);
-    const leaveBlocked = pending || lotBusy || Boolean(attempt.current);
+    const [reworkBusy, setReworkBusy] = useState(false);
+    const leaveBlocked = reworkBusy || pending || lotBusy || Boolean(attempt.current);
     useEffect(() => { onDraftChange?.({ dirty: Boolean(dialog), busy: leaveBlocked }); }, [dialog, leaveBlocked, onDraftChange]);
     const onLotLockChange = useCallback(value => { setLotBusy(value); busy.current = value; }, []);
     const formRef = useRef(null);
@@ -340,7 +342,7 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
     const canJoin = assignedParticipant && !ownParticipation && !ownOtherActive && running(selected) && !selected.machine_running && Boolean(owner(selected));
     const firstStation = user?.stations?.[0];
     const firstStationCode = (typeof firstStation === 'string' ? firstStation : firstStation?.code) || 'PVC_DEBIT';
-    const disabled = pending || lotBusy || Boolean(selected?.active_lot) || !online || tasksQuery.isError || Boolean(attempt.current);
+    const disabled = reworkBusy || pending || lotBusy || Boolean(selected?.active_lot) || !online || tasksQuery.isError || Boolean(attempt.current);
     const returnToKiosk = () => {
         if (busy.current || attempt.current) return;
         logout(); navigate('/atelier', { replace: true });
@@ -497,7 +499,11 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
                     {user?.kiosk && (pending || attempt.current) && <p className="text-sm">Enregistrement à confirmer : restez sur cet écran avant de le libérer.</p>}
                 </div>
             </header>
-<div className="operator-global-warnings">            {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
+<div className="operator-global-warnings">
+            <WorkshopRework key={user.username+'-'+workshop} username={user.username} workshop={workshop}
+                tasks={tasks} now={now} active={tasks.some(t=>ownsRunningTask(t,user.username)||t.active_lot?.operator===user.username)}
+                online={online} locked={leaveBlocked || Boolean(dialog) || !tasksQuery.isSuccess} onBusy={setReworkBusy}/>
+            {tasksQuery.isError && <Alert tone="error" className="mb-4" description="Synchronisation impossible. Les informations affichées peuvent être anciennes. Réessayez avec Actualiser." />}
             {failure && !dialog && <Alert tone="error" className="mb-4"><p>{failure}</p>{attempt.current && <Button variant="secondary" busy={pending} className={`${buttonStyle} bg-white mt-2`} disabled={pending || !online} onClick={() => void execute(attempt.current)}>Réessayer la même action</Button>}</Alert>}
             {notice?.message && <Alert tone="success" description={notice.message} />}
             {!showReturnScreen && tasks.some(task => task.machine_running) && <section aria-label="Cycles machine en cours" className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
@@ -590,7 +596,7 @@ waitingForResume ? <p role="status">Chargement de vos tâches…</p> :
 {!dialog && bureauChange === 'schedule' && bureauNotice}
 <section aria-label="Prochaine action" className="operator-primary-zone">
 {!compactInstructions && showInstructionsBeforeAction && bureauInstructions}
-{blocked && <div className="operator-block-state" role="alert"><strong>Opération bloquée · contrôle du chef requis</strong><p>{selected.issue_notes || 'Le chef d’atelier doit lever ce blocage avant reprise.'}</p></div>}
+{blocked && <div className="operator-block-state" role="alert"><strong>{selected.visa_pending ? 'Livraison en attente de visa' : selected.technical_hold ? 'En attente de validation technique du Bureau' : 'Opération bloquée · contrôle du chef requis'}</strong><p>{selected.visa_pending ? 'Le chef ou le Bureau doit approuver le chantier.' : selected.technical_hold ? selected.technical_hold.reasons.join(' · ') : selected.issue_notes || 'Le chef d’atelier doit lever ce blocage avant reprise.'}</p></div>}
 {selected.machine_running && <p className="operator-machine-notice">Cycle autonome en cours sur {selected.machine_name}, lancé par {selected.machine_operator}. Aucune pièce validée automatiquement.</p>}{!blocked && !blockRelease && !notice?.receipt && <p className="operator-action-help">{terminal ? (myShare ? 'Votre part est terminée.' : 'Cette opération est terminée.') : blocked ? 'Attendre le contrôle du chef d’atelier.' : ownMachine ? 'Cycle autonome : terminez-le avant le contrôle des pièces.' : ownActive ? 'Contrôler les pièces puis déclarer le résultat.' : ownParticipation ? 'Votre temps de participation est enregistré séparément.' : primary ? `${available(selected)} pièce(s) disponible(s). Consultez le plan et les consignes.` : ownOtherActive ? 'Terminer ou mettre en pause votre autre tâche.' : selected.active_lot ? 'Position dans un lot · suivi dans Mes fiches.' : 'Attendre les pièces du poste amont ou le responsable.'}</p>}
 {myShare && <p className="operator-action-help"><strong>Votre part · {pieceCount(myShare.quantity)}</strong> · Position entière {selected.completed_quantity || 0} / {selected.quantity} bonnes</p>}
 {blockRelease && <Alert tone="success" className="operator-block-release">
@@ -598,7 +604,7 @@ waitingForResume ? <p role="status">Chargement de vos tâches…</p> :
     {available(selected) <= 0 && <p>En attente des pièces du poste amont.</p>}
 </Alert>}
 {!blockRelease && notice?.receipt && <p role="status" className="operator-action-help"><strong>Déclaration enregistrée</strong> · {notice.receipt}</p>}
-{blocked ? <Button disabled className="operator-main-action operator-blocked-action"><Ban aria-hidden="true"/>En attente du contrôle du chef</Button> : primary ? <Button busy={pending} className="operator-main-action" disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}><Play aria-hidden="true"/>{primary.label}</Button> : <Button className="operator-main-action" disabled={disabled || !selected.active_lot} onClick={()=>{setDrawerView('lots');taskDrawer.current?.showModal();}}>{selected.active_lot ? 'Ouvrir le lot en cours' : terminal ? (myShare ? 'Part terminée' : 'Opération terminée') : ownOtherActive ? startLabel : ownParticipation ? 'Participation en cours' : blockRelease && myShare ? startLabel : 'En attente de disponibilité'}</Button>}
+{blocked ? <Button disabled className="operator-main-action operator-blocked-action"><Ban aria-hidden="true"/>{selected.visa_pending ? 'En attente du visa' : selected.technical_hold ? 'En attente du Bureau' : 'En attente du contrôle du chef'}</Button> : primary ? <Button busy={pending} className="operator-main-action" disabled={disabled || !can(actionPermissions[primary.action]) || (primary.action === 'complete' && available(selected) <= 0)} onClick={() => primary.action === 'complete' ? openReport() : submit(primary.action)}><Play aria-hidden="true"/>{primary.label}</Button> : <Button className="operator-main-action" disabled={disabled || !selected.active_lot} onClick={()=>{setDrawerView('lots');taskDrawer.current?.showModal();}}>{selected.active_lot ? 'Ouvrir le lot en cours' : terminal ? (myShare ? 'Part terminée' : 'Opération terminée') : ownOtherActive ? startLabel : ownParticipation ? 'Participation en cours' : blockRelease && myShare ? startLabel : 'En attente de disponibilité'}</Button>}
 </section><div className="operator-cycle-pause">
 {selected.autonomous_allowed && !selected.split_assignment ? <Button className="operator-machine-action" disabled={disabled || !ownActive || activePeople > 1 || !can('planning:start')} onClick={() => { setDialog('machine-start'); setMachineName(''); }}><Cog aria-hidden="true"/>Lancer un cycle autonome</Button> : <Button disabled>Cycle autonome non prévu</Button>}
 <Button className="operator-pause" disabled={disabled || !ownActive || !can('planning:pause')} onClick={() => { setDialog('pause'); setReason(''); }}><Pause aria-hidden="true"/>Pause avec motif</Button>

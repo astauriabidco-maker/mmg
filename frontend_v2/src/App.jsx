@@ -86,7 +86,7 @@ function UserRoutes({ children }) {
             <Route path={home} element={<WorkshopPvcPliagePage workshop={material} />} />
             {user.workshopOperatorEnabled && <Route path={home + '/mes-taches'}
                 element={<WorkshopPvcPliagePage workshop={material} personal />} />}
-            <Route path="*" element={<Navigate to={home} replace />} />
+            <Route path="*" element={<Navigate to={user.kiosk && pathname === '/workshop/tasks' ? home + '?vue=accueil' : home} replace />} />
         </Routes>;
     }
     if (userHasRole(user, PVC_PLIAGE_LEAD_ROLE)) {
@@ -112,7 +112,7 @@ function UserRoutes({ children }) {
                     <Route path={PVC_HOME + '/mes-taches'} element={<WorkshopPvcPliagePage workshop="PVC" personal />} />
                     <Route path={PLIAGE_HOME + '/mes-taches'} element={<WorkshopPvcPliagePage workshop="PLIAGE" personal />} />
                 </>}
-                <Route path="*" element={<Navigate to={user.kiosk ? startingWorkshop + '/mes-taches' : PVC_HOME} replace />} />
+                <Route path="*" element={<Navigate to={user.kiosk ? startingWorkshop + '?vue=accueil' : PVC_HOME} replace />} />
             </Routes>
         );
     }

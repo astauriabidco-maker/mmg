@@ -95,6 +95,20 @@ def test_alu_supervisor_can_assign_only_within_alu(db):
     assert db.get(m.Planning, pvc_task.id).assigned_to is None
 
     assert api.get("/v2/workshop/tasks?mine=false", headers=lead).json() == []
+    batch = api.get("/v2/workshop/orders", headers=lead).json()[0]
+    base = f"/v2/workshop/orders/{batch['id']}"
+    selection = {"assigned_to":"karan-recette", "expected_revision":batch["revision"],
+                 "material":"ALU", "task_ids":[alu_task.id]}
+    assert api.patch(base+"/assign-selection", headers=lead, json={**selection,"task_ids":[pvc_task.id]}).status_code == 404
+    assert api.post(base+"/selection-preview", headers=lead, json=selection).status_code == 409
+    assert db.get(m.Planning, alu_task.id).assigned_to == "yannick"
+    assert api.patch(f"/v2/workshop/tasks/{alu_task.id}/assign", headers=lead, json={"assigned_to":None}).status_code == 200
+    selection["expected_revision"] = api.get("/v2/workshop/orders", headers=lead).json()[0]["revision"]
+    check = api.post(base+"/selection-preview", headers=lead, json=selection)
+    assert check.status_code == 200 and check.json()["can_assign"], check.text
+    receipt = api.patch(base+"/assign-selection", headers=lead, json=selection)
+    assert receipt.status_code == 200 and receipt.json()["assigned_task_ids"] == [alu_task.id]
+    assert api.patch(f"/v2/workshop/tasks/{alu_task.id}/assign", headers=lead, json={"assigned_to":None}).status_code == 200
     self_assignment = api.patch(f"/v2/workshop/tasks/{alu_task.id}/assign", headers=lead,
                                 json={"assigned_to": "karan-recette"})
     assert self_assignment.status_code == 200 and self_assignment.json()["assigned_to"] == "karan-recette"
