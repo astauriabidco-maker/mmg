@@ -34,6 +34,7 @@ const closed = t => ['DONE','COMPLETED','CANCELLED'].includes(t.status);
 const held = t => t.hold || ['ISSUE','BLOCKED'].includes(t.status);
 const running = t => t.status==='IN_PROGRESS' || t.active_lot || t.machine_running;
 const changeable = t => !closed(t) && !running(t) && !t.split_assignment;
+const positionCount = n => n+' position'+(n>1?'s':'');
 const count = n => n+' pièce'+(n>1?'s':'');
 const left = t => Math.max(0,t.quantity-t.completed_quantity);
 const time = s => Math.floor(s/3600)+' h '+String(Math.floor(s/60)%60).padStart(2,'0');
@@ -96,7 +97,7 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const task=rows.find(t=>t.id===id)||first;
     const stations=[...new Map(rows.filter(t=>!redo||!t.delivery).map(t=>[t.station,stationLabel(t)])).entries()];
     const people=operators.filter(p=>p.stations?.some(st=>(st.code||st)===station));
-    const name=login=>operators.find(p=>p.username===login)?.full_name||login||'Sans opérateur';
+    const name=login=>history?.find(event=>Object.hasOwn(event.display_names||{},login))?.display_names[login]||operators.find(p=>p.username===login)?.full_name||login||'Sans opérateur';
     const list=tab===1?issues.filter((t,i,a)=>!t.hold||a.findIndex(x=>x.p.id===t.p.id)===i):tab===2&&!redo?
         order.positions.map(p=>rows.find(t=>t.p===p&&!closed(t)&&!t.delivery)||rows.find(t=>t.p===p)):
         rows.filter(t=>t.station===station);
@@ -189,15 +190,18 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const action=(a,allowed=true,style='')=><button className={style} disabled={!canAct||!allowed} onClick={()=>prepare(a)}>
         {a==='remove'&&<UserMinus/>}{a==='approve'&&<Stamp/>}{labels[a]}</button>;
     const phaseLabel={ASSIGNED:'Reprise affectée',RUNNING:'Reprise en cours',SUBMITTED:'Reprise à vérifier'}[pending?.state]||'Reprise demandée';
-    const badge=visa.approved?'Bon à livrer':pending?phaseLabel:waiting?'En attente de visa':'Livraison verrouillée';
+    const validated=rules.filter(rule=>visa.checks?.includes(rule.id));
+    const postName=code=>stations.find(([s])=>s===code)?.[1]||code.replaceAll('_',' ');
+    const blocks=listBlocks(rows);
+    const badge=blocks?blocks+' blocage'+(blocks>1?'s':''):visa.approved?'Bon à livrer':pending?phaseLabel:waiting?'En attente de visa':'Livraison verrouillée';
     return <dialog className="mmg-sv" ref={dialog} aria-label="Supervision du chantier" onCancel={e=>{e.preventDefault();leave();}}>
       <div className="sv-shell" inert={confirm||history?'':undefined}>
         <header><img src={logo} alt="MMG"/><strong>{workshopLabel(order)}</strong>
             <span>{bureau?'Bureau':'Chef'} · {user?.display_name||user?.username}</span>
             <button disabled={busy||!!confirm} onClick={logs}><History/>Historique</button>
             <button disabled={busy} onClick={leave}><X/>Fermer</button></header>
-        <div className="sv-line"><b>{order.positions.length} positions · {count(order.positions.reduce((s,p)=>s+p.quantity,0))} · Révision {order.revision}</b>
-            <b className={visa.approved?'sv-good':'sv-warning'}>{badge}</b></div>
+        <div className="sv-line"><b>{positionCount(order.positions.length)} · {count(order.positions.reduce((s,p)=>s+p.quantity,0))} · Révision {order.revision}</b>
+            <b className={blocks?'sv-blocked':visa.approved?'sv-good':pending?'sv-warning':'sv-neutral'}>{badge}</b></div>
         <nav>{[[ArrowLeftRight,'Affectations'],[AlertTriangle,'Blocages'],[Stamp,'Visa avant livraison']].map(([Icon,title],i)=>
             <button key={title} aria-pressed={tab===i} disabled={busy} onClick={()=>navigate(i,i===1?issues[0]||task:task)}>
                 <Icon/>{title}{i===1&&issues.length>0&&<em>{listBlocks(rows)}</em>}
@@ -224,11 +228,11 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
               </button>)}
               {!list.length&&<p>Aucun blocage en cours.</p>}
             </div>
-            <div className="sv-line"><small>{redo?'Choisissez les positions à reprendre.':group.length?group.length+' sélectionnée(s)':'Touchez une position pour voir sa tâche.'}</small><Pager page={page} total={list.length} set={go}/></div>
+            <div className="sv-line"><small>{redo?'Choisissez les positions à reprendre.':group.length?positionCount(group.length)+' sélectionnée'+(group.length>1?'s':''):'Touchez une position pour voir sa tâche.'}</small><Pager page={page} total={list.length} set={go}/></div>
           </section>
           <section>
             {tab===0&&<>
-              <div className="sv-line"><h2>{group.length?group.length+' positions · '+stationLabel(task):stationLabel(task)+' · '+task.p.reference}</h2>
+              <div className="sv-line"><h2>{group.length?positionCount(group.length)+' · '+stationLabel(task):stationLabel(task)+' · '+task.p.reference}</h2>
               {advanced&&!group.length&&!held(task)&&!closed(task)&&!running(task)&&
                 <button disabled={busy||dirty} onClick={()=>{close();advanced(task.p,task);}}>Options du poste</button>}</div>
               {!group.length&&<div className="sv-hero"><WorkshopOrderThumbnail position={task.p}/>
@@ -279,15 +283,19 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
               <h2>Visa avant livraison</h2>
               <div className="sv-summary"><div>{finished.length} / {order.positions.length}<small>Positions finies</small></div>
                 <div>{order.positions.reduce((n,p)=>n+Math.min(p.quantity,...p.operations.filter(t=>!t.delivery).map(t=>t.completed_quantity||0)),0)} / {order.positions.reduce((n,p)=>n+p.quantity,0)}<small>Pièces finies</small></div>
-                <div>{listBlocks(rows)}<small>Blocages actifs</small></div></div>
+                <div className={blocks?'sv-blocked':''}>{blocks}<small>{blocks===1?'Blocage actif':'Blocages actifs'}</small></div></div>
               {!full?<p>Le Bureau contrôle l’ensemble de ce chantier multi-ateliers.</p>:
-               visa.approved?<div className="sv-info"><b>Bon à livrer · Visa de {visa.by}</b>
-                 <p>{when(visa.at)} · Révision {visa.revision}</p><p>{visa.note}</p></div>:
+               visa.approved?<><div className="sv-info sv-approved"><b>Bon à livrer · Visa de {name(visa.by)}</b>
+                 <p>{when(visa.at)} · Révision {visa.revision}</p><p>{visa.note}</p></div>
+                 {validated.length>0?<div className="sv-validated">
+                    <h3>Contrôles validés ({validated.length})</h3>
+                    <ul>{validated.map(rule=><li key={rule.id}><Check aria-hidden="true"/>{rule.label}</li>)}</ul>
+                 </div>:<p>Détail des contrôles indisponible pour ce visa.</p>}</>:
                order.status==='DONE'?<p>Chantier clôturé avant la mise en place du visa.</p>:
                !waiting?<><p>Terminez la fabrication et levez les blocages avant de viser le chantier.</p>
                   {!!issues.length&&<button onClick={()=>navigate(1,issues[0])}>Voir les blocages</button>}</>:
-               pending?<><div className="sv-info">
-                   <b>Reprise demandée · {pending.positions.join(', ')} · {pending.stations.map(code=>stations.find(([s])=>s===code)?.[1]||code).join(', ')}</b>
+               pending?<><div className="sv-info sv-pending">
+                   <b>{phaseLabel} · {pending.positions.join(', ')} · {pending.stations.map(postName).join(', ')}</b>
                    <p>{pending.note}</p>
                    {pending.operator&&<p>{name(pending.operator)} · {count(pending.quantity)} par position</p>}
                    {pending.state==='RUNNING'&&pending.started_at&&<p>Début · {when(pending.started_at)}</p>}
@@ -332,8 +340,8 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
       </div>
       {(confirm||history)&&<div className="sv-shade"><article role="alertdialog" aria-modal="true" aria-label="Décision">
         {history?<><h2>Historique du chantier</h2>{!history.length&&<p>Aucune décision de supervision.</p>}
-          {history.map((e,i)=><div key={i} className="sv-info"><b>{labels[e.action]} · {e.by} · {when(e.at)}</b>
-            <p>{e.positions.join(', ')} {e.stations.join(', ')} {e.previous?.join(', ')} {e.operator&&' → '+name(e.operator)}</p><p>{e.note}</p>
+          {history.map((e,i)=><div key={i} className="sv-info" data-action={e.action}><b>{labels[e.action]} · {name(e.by)} · {when(e.at)}</b>
+            <p>{e.positions.join(', ')} {[...new Set(e.stations.map(postName))].join(', ')} {e.previous?.filter(Boolean).map(name).join(', ')} {e.operator&&' → '+name(e.operator)}</p><p>{e.note}</p>
             {e.action==='rework_submit'&&<p>Temps de reprise · {e.seconds} s</p>}
             {e.photo&&<img className="sv-preview" src={e.photo} alt="Justificatif du visa"/>}</div>)}
           <button autoFocus onClick={leave}>Retour</button></>:<>

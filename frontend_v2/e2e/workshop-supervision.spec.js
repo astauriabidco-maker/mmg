@@ -38,6 +38,9 @@ for(const [width,height] of [[1024,768],[2560,1440]]){
         await page.routeWebSocket(/\/ws\//,()=>{});
         await page.route('**/api/**',route=>{
             const req=route.request(),path=new URL(req.url()).pathname;
+            if(path.endsWith('/supervision')&&req.method()==='GET')return route.fulfill({json:[{
+                action:'transfer',by:'KARAN',at:new Date().toISOString(),positions:['001'],stations:[stations[0]],
+                previous:['ancien_compte'],display_names:{ancien_compte:'Alice Recette'}}]});
             if(path.endsWith('/visual'))return route.fulfill({contentType:'image/png',
                 body:Buffer.from(sketches[Number(path.split('/').at(-2))-1],'base64')});
             if(req.method()!=='GET'){
@@ -46,7 +49,7 @@ for(const [width,height] of [[1024,768],[2560,1440]]){
                 writes.push(body);
                 if(body.action==='transfer')positions[2].operations[0].assigned_to=body.operator;
                 if(body.action==='resolve')positions[3].operations[0].status='PAUSED';
-                if(body.action==='approve'){order.visa={approved:true,by:'KARAN',at:new Date().toISOString(),revision:order.revision+1};order.status='DONE';}
+                if(body.action==='approve'){order.visa={approved:true,checks:body.checks,by:'KARAN',at:new Date().toISOString(),revision:order.revision+1};order.status='DONE';}
                 return route.fulfill({json:{revision:++order.revision}});
             }
             return route.fulfill({json:path.endsWith('/orders')?[order]:path.endsWith('/resources')?{operators,stations:[]}:[]});
@@ -100,6 +103,14 @@ for(const [width,height] of [[1024,768],[2560,1440]]){
         await dlg.getByText('Confirmer',{exact:true}).click();
         await expect(dlg).toContainText('Bon à livrer');
         expect(writes[2].checks).toHaveLength(3);
+        await expect(dlg.locator('.sv-validated li')).toHaveCount(3);
+        await expect(dlg).toContainText('6 positions');
+        await snap('visa-accorde');
+        await dlg.getByText('Historique',{exact:true}).click();
+        const log=dlg.getByRole('alertdialog');
+        await expect(log).toContainText('Débit ALU');
+        await expect(log).toContainText('Alice Recette');
+        await expect(log).not.toContainText('ancien_compte');
     });
 }
 

@@ -94,9 +94,20 @@ def history(db, order_id, current_user):
     user = w.actor(db, current_user)
     batch = w.batch_by_id(db, order_id)
     tasks = access(db, batch, user)
-    return [event.response for event in db.query(m.WorkshopEvent).filter(
+    events = [event.response for event in db.query(m.WorkshopEvent).filter(
         m.WorkshopEvent.task_id.in_([t.id for t in tasks]),
         m.WorkshopEvent.action == "supervise").order_by(m.WorkshopEvent.id.desc()).all()]
+
+    # Resolve only people recorded on accessible events, including former operators.
+    def participants(event):
+        return [event.get("by"), event.get("operator"), *(event.get("previous") or [])]
+
+    logins = {login for event in events for login in participants(event) if login}
+    names = {login: " ".join(filter(None, [first, last])).strip() or login
+             for login, first, last in db.query(m.User.username, m.User.first_name, m.User.last_name)
+             .filter(m.User.username.in_(logins))} if logins else {}
+    return [dict(event, display_names={key: names[key] for key in participants(event) if key in names})
+            for event in events]
 
 
 def supervise(db, order_id, payload, current_user):

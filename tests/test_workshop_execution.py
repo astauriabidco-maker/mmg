@@ -2072,7 +2072,12 @@ def test_supervision_api_authority_and_audit(db):
         assert client.post(path,json={**body, "approved": True}).status_code == 422
         assert client.post(path,json=body).status_code == 200
         assert client.post(path,json=body).status_code == 200
+        former = db.query(models.User).filter_by(username="alice").one()
+        former.first_name, former.last_name, former.is_active = "Alice", "Recette", False
+        db.commit()
         rows = client.get(path).json()
+        assert rows[0]["display_names"]["alice"] == "Alice Recette"
+        assert "alu" not in rows[0]["display_names"]
         assert len(rows) == 1 and rows[0]["previous"] == ["alice", "alice"]
         assert rows[0]["operator"] == "bob"
         assert client.post(path,json={**body, "operator":"alice"}).status_code == 409

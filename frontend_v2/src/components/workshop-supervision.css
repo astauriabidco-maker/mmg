@@ -86,3 +86,12 @@ body:has(.mmg-sv[open]){overflow:hidden}
 .mmg-sv .sv-preview{max-height:30vh;object-fit:contain}
 .mmg-sv .sv-proof input::file-selector-button{min-height:44px;background:#066b9f;color:white;font:inherit;border:0;border-radius:.45em;padding:.35em .65em;cursor:pointer}
 @media(max-width:600px){.mmg-sv .sv-many,.mmg-sv .sv-rework{grid-template-columns:1fr}}
+
+.mmg-sv .sv-line :is(.sv-blocked,.sv-neutral){padding:.42em .7em;border-radius:.45em;font-size:.86em}
+.mmg-sv .sv-neutral{color:#154969;background:#dcebf6}
+.mmg-sv .sv-blocked,.mmg-sv .sv-summary .sv-blocked,.mmg-sv .sv-info:is([data-action=hold],[data-action=send]){background:#ffeded;color:#931b28;border:1px solid #d1525c}
+.mmg-sv .sv-info.sv-pending,.mmg-sv .sv-info[data-action^=rework]{background:#fff0df;color:#903905;border-left:5px solid #d76605}
+.mmg-sv .sv-info.sv-approved,.mmg-sv .sv-info[data-action=approve]{background:#e5f7ef;color:#07563f;border-left:5px solid #07815f}
+.mmg-sv .sv-validated ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16em),1fr));gap:.5em;margin:.6em 0 0;padding:0}
+.mmg-sv .sv-validated li{display:flex;align-items:center;gap:.45em;overflow-wrap:anywhere;line-height:1.25;font-weight:650}
+.mmg-sv .sv-validated svg{flex:none;color:#067655;width:1.2em;height:1.2em}
