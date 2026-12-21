@@ -12,6 +12,7 @@ function productionSummary(orders, workshop) {
     }));
     const rows = coordinationRows(scoped);
     return {
+        visas: scoped.filter(order => orderGuidance(order).kind === 'visa').length,
         assign: scoped.filter(order => orderGuidance(order).kind === 'assign').length,
         running: rows.filter(({ task }) => isRunning(task.status) || task.machine_running).length,
         blocked: rows.filter(({ task }) => isBlocked(task.status)).length,
@@ -67,7 +68,7 @@ export default function WorkshopStart({ user, workshop, onAssign, onTeam, onPers
         <div className="ws-start-actions">
             <Action tone="assign" icon={ClipboardList} onClick={onAssign} title="Affecter des tâches"
                 detail={status(board) ?? (folding ? count(totals.assign, 'tâche') + ' à affecter'
-                    : count(totals.assign, 'dossier') + ' à répartir')} />
+                    : count(totals.assign, 'dossier') + ' à répartir' + (totals.visas?' · '+totals.visas+' à viser':''))} />
             <Action tone="team" icon={Users} onClick={onTeam} title="Suivre mon équipe"
                 detail={status(board) ?? (count(totals.running, 'tâche') + ' en cours · ' + count(totals.blocked, 'blocage'))} />
             {user.workshopOperatorEnabled && <Action tone="mine" icon={UserRoundCheck} onClick={onPersonal}

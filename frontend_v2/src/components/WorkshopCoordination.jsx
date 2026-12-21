@@ -20,6 +20,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     const [scope,setScope]=useState('OPEN');
     const [focus,setFocus]=useState(guided && !initialTeam ? 'assign' : 'ALL');
     const [targetPositionId,setTargetPositionId]=useState(null);
+    const [inspect,setInspect]=useState(false);
     const [selectedId,setSelectedId]=useState(null);
     const [drafts,setDrafts]=useState({});
     const dirty=Object.values(drafts).some(value=>value.dirty||value.busy);
@@ -36,6 +37,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     const visibleOrders=sortCoordinationOrders(matchingOrders).filter(order=>focus==='ALL'||orderGuidance(order).kind===focus);
     const focusOptions=renderToolbar && guided ? [['assign','À répartir'],['running','En cours'],['blocked','Blocages'],['ALL','Toutes']] : guided ? [['assign','À répartir'],['blocked','Blocages'],['ALL','Toutes']]
         : [['ALL','Toutes'],['assign','À répartir'],['blocked','Blocages']];
+    if(matchingOrders.some(order=>orderGuidance(order).kind==='visa'))focusOptions.splice(-1,0,['visa','À viser']);
     const selected=orders.find(order=>order.id===selectedId);
     const visibleIds=new Set(visibleOrders.map(order=>order.id));
     const operators=teamRows(visibleOrders,resources?.operators||[],team);
@@ -45,6 +47,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         if((selectedId!==order.id || position != null && targetPositionId!==position) && dirty && !window.confirm('Des modifications ne sont pas enregistrées. Changer de dossier et les abandonner ?'))return;
         if(selectedId!==order.id || position != null && targetPositionId!==position)setDrafts({});
         const positionId = position ?? (dirty && selectedId === order.id ? targetPositionId : orderGuidance(order).targetPositionId);
+        setInspect(position===null && ['blocked','visa'].includes(orderGuidance(order).kind));
         setSelectedId(order.id);
         setTargetPositionId(positionId);
         setPane('dispatch');
@@ -117,7 +120,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         <section hidden={pane!=='dispatch'} aria-label="Dossier à organiser" className="mmg-coordination-detail">
             {renderToolbar ? null : guided ? <div className="mmg-chief-detail-heading">{detailHeading}</div> : detailHeading}
             {!selected&&<p>Choisissez un dossier ci-dessus pour consulter ses positions, ses documents et ses affectations.</p>}
-            {selected&&<>{(!renderToolbar && selected.commercial_reference&&selected.commercial_reference!==selected.reference)&&<p className="mmg-coordination-identity">{[selected.commercial_reference,selected.reference].filter(Boolean).join(' · ')}</p>}{!guided && <p>Ouvrez une position, vérifiez les affectations puis modifiez uniquement les postes nécessaires. Les affectations existantes sont conservées tant que vous ne les modifiez pas explicitement.</p>}{dirty&&!renderToolbar&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}<div key={selected.id + ":" + targetPositionId}>{renderDetails(selected,trackDirty,targetPositionId)}</div></>}
+            {selected&&<>{(!renderToolbar && selected.commercial_reference&&selected.commercial_reference!==selected.reference)&&<p className="mmg-coordination-identity">{[selected.commercial_reference,selected.reference].filter(Boolean).join(' · ')}</p>}{!guided && <p>Ouvrez une position, vérifiez les affectations puis modifiez uniquement les postes nécessaires. Les affectations existantes sont conservées tant que vous ne les modifiez pas explicitement.</p>}{dirty&&!renderToolbar&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}<div key={selected.id + ":" + targetPositionId}>{renderDetails(selected,trackDirty,targetPositionId,inspect)}</div></>}
         </section>
     </div>;
 }

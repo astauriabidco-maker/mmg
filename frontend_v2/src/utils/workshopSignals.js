@@ -8,6 +8,7 @@ const blockedStatuses = new Set(['ISSUE', 'BLOCKED']);
 const signal = (key, label, tone) => ({ key, label, tone });
 
 const workflow = {
+    AWAITING_VISA: signal('visa','Visa requis','warning'),
     DRAFT: signal('draft', 'À valider au bureau', 'neutral'),
     TO_ASSIGN: signal('assign', 'À répartir', 'neutral'),
     ASSIGNED: signal('assigned', 'Affectée', 'neutral'),

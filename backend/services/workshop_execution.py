@@ -23,6 +23,7 @@ from ..core import security
 from ..core.security import roles_have_permission
 from ..core.time import utcnow
 from .workshop_bureau import assess_exceptions, bureau_blockers, completed_exception_review, technical_snapshot
+from . import workshop_supervision as supervision
 from .workshop_materials import WORKSHOP_MATERIALS
 
 
@@ -187,19 +188,30 @@ def _load_execution_snapshot(db, position_ids):
         by_machine_task.setdefault(cycle.task_id, []).append(cycle)
     reviews = db.query(m.WorkshopEvent).filter(
         m.WorkshopEvent.task_id.in_([task.id for task in tasks]),
-        m.WorkshopEvent.action.in_(["timer-stop", "complete"])).order_by(m.WorkshopEvent.id).all()
+        m.WorkshopEvent.action.in_(["timer-stop", "complete", "issue", "block", "lot-issue"])).order_by(m.WorkshopEvent.id).all()
+    incidents = {}
     scraps = {}
     for event in reviews:
+        if event.action == "lot-issue":
+            for entry in event.response.get("positions", []):
+                if entry.get("status") == "ISSUE":
+                    incidents[entry["id"]] = event
+        elif event.action in ("issue", "block") or event.response.get("scrap_report"):
+            incidents[event.task_id] = event
         if event.action == "complete" and event.response.get("scrap_report"):
             scraps.setdefault(event.task_id, []).append(event.response["scrap_report"])
     stations = db.query(m.Station).filter(m.Station.code.in_({task.station for task in tasks})).all()
     users = db.query(m.User.id, m.User.username).filter(m.User.id.in_(
         {session.user_id for session in sessions} | {cycle.user_id for cycle in cycles} |
+        {event.user_id for event in incidents.values()} |
         {member.user_id for task in tasks for member in task.workshop_members})).all()
+    usernames = dict(users)
     from .workshop_lots import lot_snapshot
     lots, shared_sessions, lot_times = lot_snapshot(db, [task.id for task in tasks])
     return {
         "active_lots": lots, "shared_sessions": shared_sessions, "lot_times": lot_times,
+        "incidents": {key: {"by": usernames.get(row.user_id), "at": iso(row.created_at)}
+                      for key, row in incidents.items()},
         "scrap_reports": scraps,
         "timer_reviews": {event.task_id: event.response["timer_review"] for event in reviews if event.action == "timer-stop"},
         "operations": by_position,
@@ -284,7 +296,9 @@ def serialize_task(db, task, now=None, snapshot=None):
                          else db.get(m.User, machine.user_id).username) if machine else None)
     station = (snapshot["stations"].get(task.station) if snapshot is not None
                else db.query(m.Station).filter_by(code=task.station).first())
-    available = available_quantity(db, task, snapshot)
+    is_delivery = supervision.delivery(task.station, station.display_name if station else "")
+    visa_pending = is_delivery and not supervision.approval(task.order.workshop_batch).get("approved") and value(task.status) != "DONE"
+    available = 0 if visa_pending else available_quantity(db, task, snapshot)
     active_operator = None
     if active:
         active_operator = (snapshot["users"].get(active.user_id) if snapshot is not None
@@ -331,6 +345,7 @@ def serialize_task(db, task, now=None, snapshot=None):
             "running": time.get("running", False),
         })
     return {"id": task.id, "station": task.station,
+            "delivery": is_delivery, "visa_pending": visa_pending,
             "split_assignment": split, "quantity_shares": shares,
             "active_lot": lots.get(task.id), "lot_times": lot_times.get(task.id, []),
             "scrap_quantity": sum(report["quantity"] for report in reports),
@@ -348,6 +363,7 @@ def serialize_task(db, task, now=None, snapshot=None):
             "machine_name": machine.machine_key if machine else None,
             "machine_operator": machine_operator,
             "machine_started_at": iso(machine.started_at) if machine else None,
+            "incident": snapshot.get("incidents", {}).get(task.id) if snapshot and status == "ISSUE" else None,
             "issue_notes": task.issue_notes, "state": state,
             **({"technical_hold": technical_hold} if technical_hold else {}),
             "started_at": iso(active.started_at) if active else None,
@@ -471,7 +487,9 @@ def atelier_order(db, batch, snapshot=None, position_rows=None):
     ]
     public_keys = ("id", "status", "priority", "due_date", "revision", "updated_at", "updated_by",
                    "active_seconds", "shared_lot_seconds", "machine_seconds", "state", "bureau_control_required")
-    return {**{key: order[key] for key in public_keys}, "reference": workshop_reference(batch), "internal_reference": f"AT-{batch.id}",
+    visa = supervision.approval(batch) if len(position_rows) == len(batch.positions) else {}
+    return {"visa": visa, "whole_order": len(position_rows) == len(batch.positions),
+            **{key: order[key] for key in public_keys}, "reference": workshop_reference(batch), "internal_reference": f"AT-{batch.id}",
             "positions": technical_positions, "bureau_blocker_count": len(order["bureau_blockers"]),
             "has_source_visuals": any(atelier_visual_source(position) for position in position_rows)}
 
@@ -577,8 +595,10 @@ def list_scoped_orders(db, material):
         order = atelier_order(db, batch, snapshot, position_rows=positions[batch.id])
         tasks = [task for position in order["positions"] for task in position["operations"]]
         if tasks:
-            if all(task["status"] == "DONE" for task in tasks):
-                order["status"] = "DONE"
+            if batch.status == supervision.WAITING:
+                order["status"] = supervision.WAITING
+            elif all(task["status"] == "DONE" for task in tasks):
+                order["status"] = batch.status
             elif any(task["status"] == "IN_PROGRESS" or task["completed_quantity"] for task in tasks):
                 order["status"] = "IN_PROGRESS"
             else:
@@ -678,7 +698,7 @@ def list_tasks(db, current_user, mine=True):
         p = task.order
         position = atelier_position(p)
         serialized = serialize_task(db, task, now, snapshot)
-        if serialized.get("technical_hold") and serialized["status"] != "CANCELLED":
+        if (serialized.get("technical_hold") or serialized.get("visa_pending")) and serialized["status"] != "CANCELLED":
             serialized["status"] = "ISSUE"
         if restricted:
             shares = serialized.pop("quantity_shares")
@@ -844,6 +864,7 @@ def update_order(db, batch_id, payload, current_user):
     before = {"revision": batch.revision, "priority": batch.priority,
               "notes": batch.notes, "due_date": iso(batch.due_date)}
     touch(db, batch, payload["expected_revision"], username=user.username)
+    supervision.before_revision(db, batch)
     for key in ("priority", "notes", "due_date"):
         if key in payload:
             setattr(batch, key, parse_date(payload[key]) if key == "due_date" else payload[key])
@@ -1034,9 +1055,10 @@ def assign_order(db, batch_id, username, expected_revision, material, current_us
     return {**plan, "assigned_task_ids": plan["free_task_ids"], "revision": batch.revision}
 
 
-def assign_task(db, task_id, payload, current_user):
+def assign_task(db, task_id, payload, current_user, *, supervised=False):
     user = actor(db, current_user)
-    require_assignment(db, user)
+    if not supervised:
+        require_assignment(db, user)
     scoped = production_scope(user)
     if scoped:
         stations = workshop_station_codes(db, scoped)
@@ -1046,7 +1068,7 @@ def assign_task(db, task_id, payload, current_user):
         ):
             fail("Opération atelier introuvable", 404)
     task, batch = locked_task(db, task_id)
-    if scoped and (not task_in_workshop(task, scoped, stations) or batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS")):
+    if scoped and (not task_in_workshop(task, scoped, stations) or batch.status not in ("TO_ASSIGN", "ASSIGNED", "IN_PROGRESS", supervision.WAITING)):
         fail(f"Opération atelier fermée ou hors {scoped}", 404)
     if value(task.status) in ("IN_PROGRESS", "DONE"):
         fail("Opération active ou terminée : affectation verrouillée")
@@ -1152,6 +1174,8 @@ def execute_task(db, task_id, action, payload, current_user):
             fail("request_id déjà utilisé pour une autre action")
         return event.response
     require_technical_clearance(task)
+    if action in ("start", "join", "machine-start"):
+        supervision.require_visa(db, task)
     touch(db, batch, username=user.username)
     now = utcnow()
     if has_quantity_shares(task):
@@ -1247,9 +1271,8 @@ def execute_task(db, task_id, action, payload, current_user):
 
 def _record_execution(db, task, batch, user, action, payload, fingerprint, now):
     db.flush()
-    all_tasks = db.query(m.Planning).join(m.Order).filter(m.Order.batch_id == batch.id).all()
-    if all_tasks and all(value(t.status) == "DONE" for t in all_tasks):
-        batch.status = "DONE"
+    if action == "complete":
+        supervision.after_production(db, batch)
     response = serialize_task(db, task, now)
     if action == "complete":
         # Store the delta and attribution with the idempotent completion event.
@@ -1303,9 +1326,10 @@ def block_task(db, task_id, payload, current_user):
     return response
 
 
-def unblock_task(db, task_id, payload, current_user):
+def unblock_task(db, task_id, payload, current_user, *, supervised=False):
     user = actor(db, current_user)
-    require(db, user, "planning:unblock", "PROD_EDIT")
+    if not supervised:
+        require(db, user, "planning:unblock", "PROD_EDIT")
     task, batch = locked_task(db, task_id)
     request_id = payload.get("request_id")
     reason = payload.get("reason")
@@ -1333,10 +1357,11 @@ def unblock_task(db, task_id, payload, current_user):
     return response
 
 
-def stop_forgotten_timer(db, task_id, payload, current_user):
+def stop_forgotten_timer(db, task_id, payload, current_user, *, supervised=False):
     """Chief stops recording now; never retroactively deletes time or counts pieces."""
     user = actor(db, current_user)
-    require(db, user, "PROD_EDIT", "planning:assign")
+    if not supervised:
+        require(db, user, "PROD_EDIT", "planning:assign")
     task, batch = locked_task(db, task_id)
     request_id, reason = payload.get("request_id"), payload.get("reason")
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
@@ -1535,6 +1560,7 @@ def review_released_visuals(db, batch_id, payload, current_user):
     touch(db, batch, payload["expected_revision"], username=user.username)
     review["positions"] = list(rows.values())
     batch.bureau_review = {**envelope, "review": review}
+    supervision.before_revision(db, batch)
     first_task = next((task for position in batch.positions for task in operations(db, position.id)), None)
     if first_task:
         db.add(m.WorkshopEvent(request_id="atelier-visual-" + uuid4().hex, task_id=first_task.id,

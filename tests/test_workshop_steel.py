@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from backend import models, schemas
-from backend.core.security import get_current_user, get_pvc_dispatch_user
+from backend.core.security import get_current_user, get_pvc_dispatch_user, get_workshop_operator_user
 from backend.database import get_db
 from backend.routers import v2_workshop, v2_workshop_imports
 from backend.routers.workshop_kiosk import operator_workshops, Workshop
@@ -120,6 +120,7 @@ def test_pilot_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_
     def identity(request: Request):
         return {"sub": request.headers["x-actor"]}
 
+    app.dependency_overrides[get_workshop_operator_user] = identity
     app.dependency_overrides[get_pvc_dispatch_user] = app.dependency_overrides[get_current_user] = identity
     client = TestClient(app)
     office = {"x-actor": "bureau"}
@@ -178,7 +179,14 @@ def test_pilot_pdf_flows_from_bureau_to_chief_and_operator(db, monkeypatch, tmp_
         completion = success(client.post(route + "/complete", headers=worker, json=report))
         assert completion["completed_quantity"] == 2
         assert success(client.post(route + "/complete", headers=worker, json=report)) == completion
+    waiting = success(client.get(order_path, headers=chief))
+    assert waiting["status"] == "AWAITING_VISA"
+    visa = {"action": "approve", "request_id": "visa-pilot", "expected_revision": waiting["revision"],
+            "checks": ["quality", "packing", "instructions"]}
+    assert client.post(order_path + "/supervision", headers=worker, json=visa).status_code == 403
+    success(client.post(order_path + "/supervision", headers=chief, json=visa))
     final_order = success(client.get(order_path, headers=chief))
+    assert final_order["visa"]["by"] == "chef-recette"
     assert final_order["status"] == "DONE"
 
 

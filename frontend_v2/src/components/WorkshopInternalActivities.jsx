@@ -239,6 +239,11 @@ function ReasonAction({ label, confirm, writer, blocked, onSubmit, onEdit }) {
         event.preventDefault();
         onSubmit(reason.trim());
     }}>
+        {confirm==='Lever le blocage'&&<label>Solution<select className={fieldClass} value="" disabled={writer.locked||blocked}
+            onChange={event=>setReason(event.target.value)}>
+            <option value="">Choisir ou saisir un motif</option>
+            {['Matériel disponible','Machine réparée','Consigne précisée','Contrôle conforme'].map(label=><option key={label}>{label}</option>)}
+        </select></label>}
         <label className="grow">Motif<Input className="block w-full" required maxLength={1000} value={reason} disabled={writer.locked || blocked}
             onChange={event => setReason(event.target.value)} /></label>
         <Button type="submit" disabled={writer.locked || blocked || !reason.trim()}>{confirm}</Button>

@@ -170,6 +170,8 @@ def review(db, batch_id, document_id, action, confirmed_safe, current_user):
     now = workshop.utcnow()
     if action == "withdraw":
         if not row.withdrawn_at:
+            workshop.touch(db, batch, username=user.username)
+            workshop.supervision.before_revision(db, batch)
             row.withdrawn_at = now
             row.withdrawn_by = user.username
             row.publication_slot = None
@@ -180,6 +182,8 @@ def review(db, batch_id, document_id, action, confirmed_safe, current_user):
         workshop.fail("Ce document ne peut plus être diffusé.")
     if row.approved_at:
         return summary(row, office=True)
+    workshop.touch(db, batch, username=user.username)
+    workshop.supervision.before_revision(db, batch)
     slot = workshop.digest([batch_id, row.position_id, row.title.casefold()])
     previous = db.query(Document).filter_by(publication_slot=slot).first()
     if previous is not None:

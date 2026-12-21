@@ -48,6 +48,7 @@ export function orderGuidance(order) {
  const base={summary,targetPositionId:null};
  if(order.status==='DRAFT')return {...base,kind:'bureau',rank:5,label:'En attente du bureau',action:'Contrôle bureau requis'};
  if(['CANCELLED','DONE','COMPLETED'].includes(order.status))return {...base,kind:'history',rank:6,label:order.status==='CANCELLED'?'Commande annulée':'Commande terminée',action:'Consulter la répartition'};
+ if(order.status==='AWAITING_VISA' && !summary.blocked)return {...base,kind:'visa',rank:1,label:order.visa?.rework?'Reprise à vérifier':'Visa requis',action:'Visa avant livraison'};
  if(summary.blocked) return {...base,kind:'blocked',rank:0,label:summary.blocked===1?'Un blocage à traiter':summary.blocked+' blocages à traiter',action:'Voir le blocage',targetPositionId:candidates.find(row=>isBlocked(row.task.status))?.position.id};
  if(summary.unassigned)return {...base,kind:'assign',rank:1,label:summary.unassigned===1?'Un poste reste à attribuer':summary.unassigned+' postes restent à attribuer',action:summary.unassigned===1?assignmentAction(candidates.filter(row=>canAssignTogether(row.task)).map(row=>row.task)):'Organiser cette commande',targetPositionId:candidates.find(row=>canAssignTogether(row.task))?.position.id};
  if(!summary.operations)return {...base,kind:'check',rank:2,label:'Aucun poste défini · à vérifier',action:'Consulter la répartition'};
@@ -103,11 +104,12 @@ export function ordersForWorkshop(orders,material='ALL') {
  return orders.filter(order=>material==='ALL'||positionsForWorkshop(order,material).length>0);
 }
 export const workshopLabel=order=>order.commercial_reference||order.reference;
-export const workshopColumns=[{key:'bureau',label:'À contrôler au bureau'},{key:'assign',label:'À répartir'},{key:'assigned',label:'Affectées'},{key:'running',label:'En cours'},{key:'blocked',label:'Blocages'},{key:'done',label:'Terminées'},{key:'cancelled',label:'Annulées'}];
+export const workshopColumns=[{key:'bureau',label:'À contrôler au bureau'},{key:'assign',label:'À répartir'},{key:'assigned',label:'Affectées'},{key:'running',label:'En cours'},{key:'blocked',label:'Blocages'},{key:'visa',label:'À viser'},{key:'done',label:'Terminées'},{key:'cancelled',label:'Annulées'}];
 export function workshopColumn(order) {
  if(order.status==='DRAFT')return 'bureau';if(order.status==='CANCELLED')return 'cancelled';if(['DONE','COMPLETED'].includes(order.status))return 'done';
  const tasks=(order.positions||[]).flatMap(position=>position.operations||[]);
- if(tasks.some(task=>isBlocked(task.status)))return 'blocked';
+ if(tasks.some(task=>isBlocked(task.status)||task.technical_hold))return 'blocked';
+ if(order.status==='AWAITING_VISA')return 'visa';
  if(tasks.some(task=>isRunning(task.status)||task.machine_running))return 'running';
  if(tasks.some(canAssignTogether))return 'assign';
  if(['DONE','COMPLETED'].includes(order.status)||tasks.length&&tasks.every(task=>isClosed(task.status)))return 'done';

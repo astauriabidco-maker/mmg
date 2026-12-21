@@ -11,7 +11,7 @@ import WorkshopAluManufacturingSheet from './WorkshopAluManufacturingSheet';
 import WorkshopPvcProgesSheet from './WorkshopPvcProgesSheet';
 
 export const workshopStatusLabel = status => ({
-    DRAFT: 'À valider au bureau', TO_ASSIGN: 'À répartir', ASSIGNED: 'Affectée',
+    AWAITING_VISA: 'En attente de visa', DRAFT: 'À valider au bureau', TO_ASSIGN: 'À répartir', ASSIGNED: 'Affectée',
     PENDING: 'En attente', READY: 'Prête', IN_PROGRESS: 'En cours', PAUSED: 'En pause',
     COMPLETED: 'Terminée', DONE: 'Terminée', BLOCKED: 'Bloquée', ISSUE: 'Incident', CANCELLED: 'Annulée',
 }[status] || status || 'État non renseigné');

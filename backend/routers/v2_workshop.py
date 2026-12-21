@@ -679,3 +679,24 @@ async def start_station_lot(payload: LotStart, db: Session = Depends(get_db), cu
 async def finish_station_lot(anchor_id: int, action: Literal["report", "pause", "issue"], payload: LotFinish,
                             db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: workshop_lots.finish(db, anchor_id, action, payload.model_dump(), current_user))
+
+
+class SupervisionDecision(Action):
+    expected_revision: StrictInt = Field(ge=1)
+    action: Literal["transfer", "remove", "pause", "resolve", "hold", "send", "approve", "rework", "corrected"]
+    task_ids: list[StrictInt] = Field(default_factory=list, max_length=1000)
+    operator: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=2000)
+    checks: list[Literal["quality", "packing", "instructions"]] = Field(default_factory=list, max_length=3)
+
+
+@router.post("/orders/{order_id}/supervision")
+async def supervise_order(order_id: int, payload: SupervisionDecision, db: Session = Depends(get_db),
+                          current_user: dict = Depends(dispatch_view)):
+    return await mutate(db, lambda: service.supervision.supervise(db, order_id, payload.model_dump(), current_user))
+
+
+@router.get("/orders/{order_id}/supervision")
+def supervision_history(order_id: int, db: Session = Depends(get_db),
+                        current_user: dict = Depends(dispatch_view)):
+    return service.supervision.history(db, order_id, current_user)

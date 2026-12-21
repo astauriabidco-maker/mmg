@@ -269,6 +269,7 @@ def publish(db, batch_id, position_id, payload, current_user):
     workshop.touch(db, batch, payload["expected_revision"], username=user.username)
     review["positions"] = list(rows.values())
     batch.bureau_review = {**envelope, "review": review}
+    workshop.supervision.before_revision(db, batch)
     first_task = next(iter(workshop.operations(db, position_id)), None)
     if first_task:
         db.add(workshop.m.WorkshopEvent(request_id="operator-sheet-" + workshop.uuid4().hex,

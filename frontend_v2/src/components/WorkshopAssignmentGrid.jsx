@@ -1,3 +1,4 @@
+import Supervision from './WorkshopSupervision';
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDown, Check, CheckCircle, ChevronLeft, ChevronRight, PlayCircle, Grid, Lock, Plus, User, X } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
@@ -78,7 +79,8 @@ export function OperatorChoice({ team, username, operator, enabled, locked, onSe
 }
 
 export default function WorkshopAssignmentGrid({ order, positions, firstPositionId, operators, username,
-    material, disabled, onSaved, onDraft, renderPosition, renderTask }) {
+    material, disabled, onSaved, onDraft, renderPosition, renderTask, user, inspect }) {
+    const supervise = useRef(null);
     const first = Math.max(0, positions.findIndex(p => p.id === firstPositionId));
     const [page, setPage] = useState(Math.floor(first/PAGE));
     const [selection, setSelection] = useState(new Set());
@@ -187,6 +189,10 @@ export default function WorkshopAssignmentGrid({ order, positions, firstPosition
                 <div><h3>Choisir les tâches</h3><span>{count(positions.length,'position')} · {count(positions.reduce((n,p)=>n+Number(p.quantity||0),0),'pièce')} · {count(available.length,'tâche')} libre{available.length>1?'s':''}</span></div>
                 <Pager page={currentPage} length={positions.length} size={PAGE} setPage={setPage} label="Groupes de positions"/>
                 <div className="ag-actions">
+                    <Supervision order={order} user={user} operators={operators} onSaved={onSaved} disabled={disabled} autoOpen={inspect} advanced={openDetails}>
+                        {show=>{supervise.current=show;return <button type="button" disabled={locked||dirty} onClick={()=>show()}>
+                         {order.status==='AWAITING_VISA'?'Visa requis':order.visa?.approved?'Voir le visa':'Superviser'}</button>;}}
+                    </Supervision>
                     <button type="button" onClick={()=>clear()} disabled={busy || !dirty}><X/> Effacer la sélection</button>
                     <button type="button" disabled={locked || !available.length} aria-pressed={!!available.length && selected.length===available.length}
                         onClick={()=>toggle(available)}><Grid/> Tout le chantier</button>
@@ -222,7 +228,8 @@ export default function WorkshopAssignmentGrid({ order, positions, firstPosition
                                 return <button type="button" className={'ag-cell ag-'+tone} key={task.id}
                                     aria-label={label+' · '+p.reference+' · '+word} title={word}
                                     aria-pressed={selectable?active:undefined} disabled={busy || (selectable && locked)}
-                                    onClick={()=>selectable ? toggle([cell]) : openDetails(p,task)}>
+                                    onClick={()=>selectable ? toggle([cell]) : !dirty && !locked && (tone==='hold'||(tone==='taken'&&!task.split_assignment&&!task.active_lot))
+                                        ? supervise.current?.(task) : openDetails(p,task)}>
                                     <Glyph/><span>{active?'Choisi':word}</span>
                                 </button>;
                             })}
