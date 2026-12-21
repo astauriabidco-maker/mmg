@@ -41,7 +41,7 @@ export default function Supervision({order,operators=[],user,bureau=false,onSave
     if(['DRAFT','CANCELLED'].includes(order.status)||!rows.length)return null;
     return <>
         {children?children(show):<button type="button" className="sv-launch" disabled={disabled} onClick={()=>show()}>
-            {issues.length?'Blocages ('+issues.length+')':order.status==='AWAITING_VISA'?'Visa avant livraison':order.visa?.approved?'Consulter le visa':'Gérer les tâches et le visa'}
+            {issues.length?'Blocages ('+listBlocks(rows)+')':order.status==='AWAITING_VISA'?'Visa avant livraison':order.visa?.approved?'Consulter le visa':'Gérer les tâches et le visa'}
         </button>}
         {opened&&createPortal(<Screen {...{order,operators,user,bureau,onSaved,disabled,rows,issues,opened,advanced}}
             close={()=>setOpen(null)}/>,document.body)}
@@ -161,7 +161,7 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
             <b className={visa.approved?'sv-good':'sv-warning'}>{badge}</b></div>
         <nav>{[[ArrowLeftRight,'Affectations'],[AlertTriangle,'Blocages'],[Stamp,'Visa avant livraison']].map(([Icon,title],i)=>
             <button key={title} aria-pressed={tab===i} disabled={busy} onClick={()=>navigate(i,i===1?issues[0]||task:task)}>
-                <Icon/>{title}{i===1&&issues.length>0&&<em>{new Set(issues.map(t=>t.hold?t.p.id+'-tech':t.id)).size}</em>}
+                <Icon/>{title}{i===1&&issues.length>0&&<em>{listBlocks(rows)}</em>}
             </button>)}</nav>
         <div className="sv-board">
           <section>

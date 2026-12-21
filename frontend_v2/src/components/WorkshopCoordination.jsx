@@ -4,8 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Inbox, Users, ArrowRight, AlertTriangle } from 'lucide-react';
 import Button from './ui/Button';
-import { coordinationRows, teamRows, coordinationPriority, tasksByOrder, orderGuidance, sortCoordinationOrders, positionsForWorkshop, materialsForOrder, workshopLabel, workshopCodeLabel } from '../utils/workshopCoordination';
-import { isBlocked, orderSignals, workshopDay } from '../utils/workshopSignals';
+import { workshopBlocks, coordinationRows, teamRows, coordinationPriority, tasksByOrder, orderGuidance, sortCoordinationOrders, positionsForWorkshop, materialsForOrder, workshopLabel, workshopCodeLabel } from '../utils/workshopCoordination';
+import { orderSignals, workshopDay } from '../utils/workshopSignals';
 import WorkshopSignalBadges from './WorkshopSignalBadges';
 import { relayStatus, stationLabel } from '../utils/workshopRelay';
 import WorkshopOrderThumbnail from './WorkshopOrderThumbnail';
@@ -34,20 +34,25 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     const matchingOrders=scopedOrders.filter(order=>(scope==='ALL'||!['DONE','COMPLETED','CANCELLED'].includes(order.status))&&
         (!search||[order.reference,order.commercial_reference,...(order.positions||[]).map(p=>p.reference)].join(' ').toLocaleLowerCase('fr').includes(search))&&
         (team==='ALL'||(order.positions||[]).some(p=>(p.operations||[]).some(task=>task.team===team))));
-    const visibleOrders=sortCoordinationOrders(matchingOrders).filter(order=>focus==='ALL'||orderGuidance(order).kind===focus);
+    const matching = new Set(matchingOrders);
+    const inScope = rows.filter(({order,task})=>matching.has(order)&&(team==='ALL'||task.team===team));
+    const {atelier,bureau} = workshopBlocks(inScope);
+    const blocked = [...atelier,...bureau];
+    const hasBlock = order => blocked.some(row=>row.order===order);
+    const focusCount = key => key==='blocked' ? blocked.length :
+        matchingOrders.filter(order=>key==='ALL'||orderGuidance(order).kind===key).length;
+    const visibleOrders=sortCoordinationOrders(matchingOrders).filter(order=>focus==='blocked'?hasBlock(order):focus==='ALL'||orderGuidance(order).kind===focus);
     const focusOptions=renderToolbar && guided ? [['assign','À répartir'],['running','En cours'],['blocked','Blocages'],['ALL','Toutes']] : guided ? [['assign','À répartir'],['blocked','Blocages'],['ALL','Toutes']]
         : [['ALL','Toutes'],['assign','À répartir'],['blocked','Blocages']];
     if(matchingOrders.some(order=>orderGuidance(order).kind==='visa'))focusOptions.splice(-1,0,['visa','À viser']);
     const selected=orders.find(order=>order.id===selectedId);
-    const visibleIds=new Set(visibleOrders.map(order=>order.id));
     const operators=teamRows(visibleOrders,resources?.operators||[],team);
-    const blocked=rows.filter(({order,task})=>isBlocked(task.status)&&visibleIds.has(order.id)&&(team==='ALL'||task.team===team));
     function open(order, position = null) {
         if(busy)return;
         if((selectedId!==order.id || position != null && targetPositionId!==position) && dirty && !window.confirm('Des modifications ne sont pas enregistrées. Changer de dossier et les abandonner ?'))return;
         if(selectedId!==order.id || position != null && targetPositionId!==position)setDrafts({});
         const positionId = position ?? (dirty && selectedId === order.id ? targetPositionId : orderGuidance(order).targetPositionId);
-        setInspect(position===null && ['blocked','visa'].includes(orderGuidance(order).kind));
+        setInspect(position===null && ((hasBlock(order) && (focus==='blocked'||pane==='team')) || ['blocked','visa'].includes(orderGuidance(order).kind)));
         setSelectedId(order.id);
         setTargetPositionId(positionId);
         setPane('dispatch');
@@ -91,12 +96,12 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         </div>}
         {supervisorList ? <div className="mmg-coordination-focus ws-focus">
             <WorkFilters value={focus} onChange={setFocus} options={focusOptions.map(([id,label]) =>
-                [id,label,matchingOrders.filter(order=>id==='ALL'||orderGuidance(order).kind===id).length])} />
-        </div> : pane!=='dispatch'&&<div className="mmg-coordination-focus" role="group" aria-label="Travail à traiter">{focusOptions.map(([value,label])=><button type="button" key={value} aria-pressed={focus===value} onClick={()=>setFocus(value)}>{label} <span>{matchingOrders.filter(order=>value==='ALL'||orderGuidance(order).kind===value).length}</span></button>)}</div>}
+                [id,label,focusCount(id)])} />
+        </div> : pane!=='dispatch'&&<div className="mmg-coordination-focus" role="group" aria-label="Travail à traiter">{focusOptions.map(([value,label])=><button type="button" key={value} aria-pressed={focus===value} onClick={()=>setFocus(value)}>{label} <span>{focusCount(value)}</span></button>)}</div>}
         {loading&&<p role="status">Chargement des dossiers de l’atelier…</p>}
         {!loading&&stale&&<p role="alert" className="mmg-coordination-notice">Informations non actualisées. Rechargez les données avant toute affectation.</p>}
         {pane!=='team'&&(pane!=='dispatch'||!selected)&&<section aria-label={pane==='received'?'Commandes reçues du bureau':'Choisir une commande à répartir'} className="mmg-coordination-register">
-            <div className={guided ? 'mmg-coordination-section-heading' : 'sr-only'}><h3>{guided ? focusOptions.find(([value]) => value === focus)?.[1] : pane==='received'?'Vos commandes':'Choisir une commande'}</h3><span>{visibleOrders.length} dossier(s)</span></div>
+            <div className={guided ? 'mmg-coordination-section-heading' : 'sr-only'}><h3>{guided ? focusOptions.find(([value]) => value === focus)?.[1] : pane==='received'?'Vos commandes':'Choisir une commande'}</h3><span>{bureau.length>0 && focus==='blocked' ? atelier.length+' atelier · '+bureau.length+' Bureau' : visibleOrders.length+' dossier(s)'}</span></div>
             {!loading&&!stale&&!visibleOrders.length&&<p className="mmg-coordination-empty">{guided && focus === 'assign' && orders.length ? 'Aucun dossier à répartir pour ce choix. Ouvrez Toutes pour consulter les autres dossiers.'
                 : orders.length ? 'Aucune commande pour ce choix. Sélectionnez Toutes, effacez la recherche ou incluez l’historique.'
                 : 'Aucune commande reçue. Les dossiers apparaîtront après transmission par le bureau.'}</p>}
@@ -115,7 +120,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
                 <div>{operator.assigned.length?<div className="mmg-team-orders">{tasksByOrder(operator.assigned).map(group=><details key={group.order.id} className="mmg-team-order"><summary>{workshopLabel(group.order)} · {new Set(group.rows.map(row=>row.position.id)).size} position(s) · {group.rows.length} opération(s)</summary><ul className="mmg-coordination-task-list">{group.rows.map(({order,position,task})=><li key={task.id}><button type="button" onClick={()=>open(order)}><span><strong>{order.commercial_reference||order.reference} · {position.reference}</strong><span>{stationLabel(task)} · {relayStatus(task)}</span></span><span className="mmg-coordination-numbers">{task.completed_quantity||0} / {task.quantity??position.quantity} réalisées <ArrowRight size={16} aria-hidden="true" /></span></button></li>)}</ul></details>)}</div>:<p className="mmg-coordination-secondary">Aucune opération ouverte affectée.</p>}</div>
             </article>)}
             <div className="mmg-coordination-section-heading"><h3><AlertTriangle size={20} aria-hidden="true"/> Blocages à traiter</h3></div>
-            {!blocked.length?<p className="mmg-coordination-empty">Aucun blocage signalé dans ce périmètre.</p>:<ul className="mmg-coordination-issues">{blocked.map(({order,position,task})=><li key={task.id}><div><strong>{order.reference} · {position.reference} · {stationLabel(task)}</strong><p>{task.issue_notes||'Motif à vérifier avec l’opérateur.'}</p></div><Button variant="secondary" onClick={()=>open(order)}>Ouvrir pour traiter</Button></li>)}</ul>}
+            {!blocked.length?<p className="mmg-coordination-empty">Aucun blocage signalé dans ce périmètre.</p>:<ul className="mmg-coordination-issues">{blocked.map(({order,position,task,hold})=><li key={task.id}><div><strong>{order.reference} · {position.reference} · {stationLabel(task)}</strong><p>{hold ? 'Validation Bureau · '+(hold.reasons?.join(' · ') || 'Contrôle technique requis') : task.issue_notes||'Motif à vérifier avec l’opérateur.'}</p></div><Button variant="secondary" onClick={()=>open(order)}>Ouvrir pour traiter</Button></li>)}</ul>}
         </section>}
         <section hidden={pane!=='dispatch'} aria-label="Dossier à organiser" className="mmg-coordination-detail">
             {renderToolbar ? null : guided ? <div className="mmg-chief-detail-heading">{detailHeading}</div> : detailHeading}

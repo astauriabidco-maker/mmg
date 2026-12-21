@@ -5,6 +5,22 @@ export function coordinationRows(orders) {
     return orders.filter(order => !['DRAFT', 'CANCELLED', 'DONE', 'COMPLETED'].includes(order.status)).flatMap(order =>
         (order.positions || []).flatMap(position => (position.operations || []).map(task => ({order,position,task}))));
 }
+// A technical clearance applies to a position, not every station in its route.
+export function workshopBlocks(rows) {
+    const seen = new Set();
+    const bureau = [], atelier = [];
+    for (const row of rows) {
+        const { position, task } = row;
+        if (isClosed(task.status)) continue;
+        const hold = position.technical_hold || task.technical_hold;
+        if (hold && !seen.has(position)) {
+            seen.add(position);
+            bureau.push({...row, hold});
+        }
+        if (!hold && isBlocked(task.status)) atelier.push(row);
+    }
+    return { bureau, atelier };
+}
 export function positionSummary(order) {
     const positions = order.positions || [];
     const tasks = positions.flatMap(position => position.operations || []);

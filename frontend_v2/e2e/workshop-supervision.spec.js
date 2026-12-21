@@ -61,6 +61,14 @@ for(const [width,height] of [[1024,768],[2560,1440]]){
             expect.soft(await dlg.evaluate(d=>[d,...d.querySelectorAll('section')].map(e=>[e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight]))).toEqual([[0,0],[0,0],[0,0]]);
         }
         await page.goto('/atelier/alu');
+        positions[5].technical_hold={reasons:['Contrôle de cote']};
+        await page.reload();
+        await expect(btn(/2 Blocages/)).toBeVisible();
+        await btn(/2 Blocages/).click();
+        await expect(page.getByText('1 atelier · 1 Bureau')).toBeVisible();
+        delete positions[5].technical_hold;
+        await page.reload();
+        await expect(btn(/1 Blocages/)).toBeVisible();
         await btn(/Toutes/).click();
         await page.locator('.ws-positions button').first().click();
         await btn(/^Débit · 003/).click();

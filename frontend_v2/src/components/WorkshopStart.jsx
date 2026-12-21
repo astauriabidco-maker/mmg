@@ -2,8 +2,8 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, ClipboardList, Users, UserRoundCheck } from 'lucide-react';
 import api from '../services/api';
-import { coordinationRows, orderGuidance, ordersForWorkshop, positionsForWorkshop } from '../utils/workshopCoordination';
-import { isBlocked, isClosed, isRunning } from '../utils/workshopSignals';
+import { workshopBlocks, coordinationRows, orderGuidance, ordersForWorkshop, positionsForWorkshop } from '../utils/workshopCoordination';
+import { isClosed, isRunning } from '../utils/workshopSignals';
 import './workshop-start.css';
 
 function productionSummary(orders, workshop) {
@@ -11,11 +11,12 @@ function productionSummary(orders, workshop) {
         ...order, positions: positionsForWorkshop(order, workshop),
     }));
     const rows = coordinationRows(scoped);
+    const blocks = workshopBlocks(rows);
     return {
         visas: scoped.filter(order => orderGuidance(order).kind === 'visa').length,
         assign: scoped.filter(order => orderGuidance(order).kind === 'assign').length,
         running: rows.filter(({ task }) => isRunning(task.status) || task.machine_running).length,
-        blocked: rows.filter(({ task }) => isBlocked(task.status)).length,
+        blocked: blocks.atelier.length, bureau: blocks.bureau.length,
     };
 }
 
@@ -70,7 +71,7 @@ export default function WorkshopStart({ user, workshop, onAssign, onTeam, onPers
                 detail={status(board) ?? (folding ? count(totals.assign, 'tâche') + ' à affecter'
                     : count(totals.assign, 'dossier') + ' à répartir' + (totals.visas?' · '+totals.visas+' à viser':''))} />
             <Action tone="team" icon={Users} onClick={onTeam} title="Suivre mon équipe"
-                detail={status(board) ?? (count(totals.running, 'tâche') + ' en cours · ' + count(totals.blocked, 'blocage'))} />
+                detail={status(board) ?? (count(totals.running, 'tâche') + ' en cours · ' + count(totals.blocked, 'blocage') + (totals.bureau ? ' atelier · ' + count(totals.bureau, 'validation') + ' Bureau' : ''))} />
             {user.workshopOperatorEnabled && <Action tone="mine" icon={UserRoundCheck} onClick={onPersonal}
                 title="Mes tâches personnelles" detail={status(mine) ?? (count(mine.data, 'tâche') + ' à terminer')} />}
         </div>
