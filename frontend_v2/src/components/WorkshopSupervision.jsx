@@ -56,7 +56,12 @@ export default function Supervision({order,operators=[],user,bureau=false,onSave
     const [opened,setOpen]=useState(autoOpen?{}:null);
     const rows=rowsFor(order);
     const issues=rows.filter(held);
-    const show=t=>setOpen({id:t?.id,tab:t ? held(t)?1:0 : order.status==='AWAITING_VISA'||order.visa?.approved?2:issues.length?1:0});
+    const show=operation=>{
+        // A technical hold belongs to the position and applies to all of its operations.
+        const row=operation && rows.find(t=>t.id===operation.id);
+        const defaultTab=order.status==='AWAITING_VISA'||order.visa?.approved?2:issues.length?1:0;
+        setOpen({id:row?.id,tab:row ? (held(row)?1:0) : defaultTab});
+    };
     if(['DRAFT','CANCELLED'].includes(order.status)||!rows.length)return null;
     return <>
         {children?children(show):<button type="button" className="sv-launch" disabled={disabled} onClick={()=>show()}>
