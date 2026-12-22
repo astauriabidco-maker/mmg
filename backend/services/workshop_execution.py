@@ -188,7 +188,7 @@ def _load_execution_snapshot(db, position_ids):
         by_machine_task.setdefault(cycle.task_id, []).append(cycle)
     reviews = db.query(m.WorkshopEvent).filter(
         m.WorkshopEvent.task_id.in_([task.id for task in tasks]),
-        m.WorkshopEvent.action.in_(["timer-stop", "complete", "issue", "block", "lot-issue"])).order_by(m.WorkshopEvent.id).all()
+        m.WorkshopEvent.action.in_(["timer-stop", "complete", "issue", "block", "lot-issue", "start", "pause", "lot-start"])).order_by(m.WorkshopEvent.id).all()
     incidents = {}
     scraps = {}
     for event in reviews:
@@ -200,7 +200,7 @@ def _load_execution_snapshot(db, position_ids):
             incidents[event.task_id] = event
         if event.action == "complete" and event.response.get("scrap_report"):
             scraps.setdefault(event.task_id, []).append(event.response["scrap_report"])
-    stations = db.query(m.Station).filter(m.Station.code.in_({task.station for task in tasks})).all()
+    stations = db.query(m.Station).order_by(m.Station.order_index, m.Station.id).all()
     assignees = {task.assigned_to for task in tasks if task.assigned_to}
     users = db.query(m.User.id, m.User.username, m.User.first_name, m.User.last_name).filter(m.User.id.in_(
         {session.user_id for session in sessions} | {cycle.user_id for cycle in cycles} |
@@ -212,6 +212,7 @@ def _load_execution_snapshot(db, position_ids):
     lots, shared_sessions, lot_times = lot_snapshot(db, [task.id for task in tasks])
     return {
         "active_lots": lots, "shared_sessions": shared_sessions, "lot_times": lot_times,
+        "worked_ids": {e.task_id for e in reviews},
         "incidents": {key: {"by": usernames.get(row.user_id), "at": iso(row.created_at)}
                       for key, row in incidents.items()},
         "scrap_reports": scraps,
@@ -261,7 +262,7 @@ def next_operation(db, task, snapshot):
                else db.query(m.Station).filter_by(code=following.station).first())
     return {
         "id": following.id,
-        "station_name": station.display_name if station else following.station,
+        "station_name": station.display_name if station else historical_station(following.station),
         "assigned_to": following.assigned_to,
         "team": following.team,
         "status": value(following.status),
@@ -356,7 +357,7 @@ def serialize_task(db, task, now=None, snapshot=None):
             "last_scrap": reports[-1] if reports else None,
             "remaining_quantity": max(0, task.order.quantity - task.completed_quantity),
             "timer_monitors": monitors, "timer_review": review,
-            "station_name": station.display_name if station else task.station,
+            "station_name": station.display_name if station else historical_station(task.station),
             "status": status, "assigned_to": task.assigned_to, "team": task.team,
             "priority": task.priority, "quantity": task.order.quantity,
             "completed_quantity": task.completed_quantity, "available_quantity": available,
@@ -480,12 +481,44 @@ def atelier_position(position):
     }
 
 
+def is_optional_sav(code):
+    return code.upper().endswith("_SAV") or code.upper() == "SAV"
+
+
+def route_candidate(snapshot, tasks):
+    return bool(tasks) and all(
+        value(t.status) == "PENDING" and not t.completed_quantity and
+        not t.assigned_to and not t.team and not t.workshop_members and
+        not snapshot["sessions"].get(t.id) and not snapshot["machine_cycles"].get(t.id) and
+        not snapshot["lot_times"].get(t.id) and not snapshot["active_lots"].get(t.id) and
+        t.id not in snapshot["worked_ids"] for t in tasks
+    )
+
+
+def configured_route(snapshot, position, tasks):
+    material = value(position.material)
+    if position.position_type == "ACCESSORY" or material not in ("ALU", "PVC", "ACIER", "VOLET_ROULANT"):
+        return {}
+    stations = [s for s in snapshot["stations"].values() if value(s.material) == material]
+    configured = [{"code": s.code, "name": s.display_name, "optional": is_optional_sav(s.code)} for s in stations]
+    return {"configured_route": configured,
+            "route_changed": [s.code for s in stations if not is_optional_sav(s.code)] != [t.station for t in tasks]}
+
+
+def historical_station(code):
+    label = (code or "").partition("_")[2]
+    return {"CONTROLE": "Contrôle", "EMBALLAGE": "Emballage", "SOUDURE": "Soudure",
+            "VITRAGE": "Vitrage", "LIVRAISON_ENLEVEMENT": "Livraison / Enlèvement"}.get(label, code)
+
+
 def atelier_order(db, batch, snapshot=None, position_rows=None):
     position_rows = batch.positions if position_rows is None else position_rows
+    if snapshot is None:
+        snapshot = _load_execution_snapshot(db, [p.id for p in position_rows])
     order = serialize_workshop_order(db, batch, snapshot, position_rows=position_rows)
     positions = {position.id: position for position in position_rows}
     technical_positions = [
-        {**{key: entry[key] for key in ("id", "position_type", "quantity", "width", "height", "material", "operations")},
+        {**{key: entry[key] for key in ("id", "position_type", "quantity", "width", "height", "material", "operations", "configured_route", "route_changed") if key in entry},
          **atelier_position(positions[entry["id"]])}
         for entry in order["positions"]
     ]
@@ -514,6 +547,9 @@ def serialize_workshop_order(db, batch, snapshot=None, position_rows=None):
             "color": p.color, "system_type": p.system_type, "visual_url": p.visual_url,
             "source_page": p.source_page, "notes": p.notes, "instructions": position_instructions(p),
             **({"technical_hold": hold} if (hold := position_technical_hold(p)) else {}),
+            "route_candidate": batch.status in ("DRAFT", "TO_ASSIGN", "ASSIGNED", "IN_PROGRESS") and
+                not supervision.approval(batch).get("approved") and route_candidate(snapshot, operations(db, p.id, snapshot)),
+            **configured_route(snapshot, p, operations(db, p.id, snapshot)),
             "operations": [serialize_task(db, task, now, snapshot) for task in operations(db, p.id, snapshot)]})
         # Display only the people already assigned to visible operations. Eligibility stays separate.
         for operation in positions[-1]["operations"]:
@@ -643,7 +679,9 @@ def list_orders(db, current_user, bureau=False):
             office_positions = {position.id: position for position in batch.positions}
             for entry in order["positions"]:
                 position = office_positions[entry["id"]]
-                entry.update(reference=position.position_reference, system_type=position.system_type,
+                entry.update(route_candidate=batch.status in ("DRAFT", "TO_ASSIGN", "ASSIGNED", "IN_PROGRESS") and
+                                 not supervision.approval(batch).get("approved") and route_candidate(snapshot, operations(db, position.id, snapshot)),
+                             reference=position.position_reference, system_type=position.system_type,
                              color=position.color, bureau_spec=bureau_position_spec(batch, position.position_reference))
         elif not bureau:
             coordination_identity(db, user, batch, order)
@@ -718,7 +756,7 @@ def list_tasks(db, current_user, mine=True):
             remaining = share["remaining_quantity"] if share else serialized["remaining_quantity"]
             if release and remaining > 0 and (not serialized["split_assignment"] or share):
                 serialized["block_release"] = {**release, "rework_quantity": min(remaining, release["rework_quantity"])}
-        result.append({**serialized, "order_id": p.batch_id,
+        result.append({**serialized, **configured_route(snapshot, p, operations(db, p.id, snapshot)), "order_id": p.batch_id,
             "order_reference": workshop_reference(p.workshop_batch), "internal_order_reference": f"AT-{p.batch_id}", "position_id": p.id,
             "position_reference": position.pop("reference"), **position,
             "width": p.width, "height": p.height, "material": value(p.material),
@@ -819,6 +857,7 @@ def create_workshop_order(db, payload, current_user):
         references.add(ref)
         stations = db.query(m.Station).filter(m.Station.material == material).order_by(
             m.Station.order_index, m.Station.id).all()
+        stations = [s for s in stations if not is_optional_sav(s.code)]
         if not stations:
             fail("Aucun parcours configuré pour ce matériau", 422)
         if position_type == "ACCESSORY":
