@@ -6,6 +6,7 @@ import VisualFoundation from './components/VisualFoundation';
 import FloatingInsightAssistant from './components/FloatingInsightAssistant';
 import { ACIER_HOME, ACIER_LEAD_ROLE, SHUTTERS_HOME, ALU_HOME, ALU_LEAD_ROLE, getDefaultManagerView, getDefaultPathForUser, PLIAGE_HOME, PLIAGE_LEAD_ROLE, PVC_HOME, PVC_PLIAGE_LEAD_ROLE, userHasAnyRole, userHasRole } from './utils/roleNavigation';
 
+const BureauPage = lazy(() => import('./pages/BureauPage'));
 const FleetOffice = lazy(() => import('./pages/FleetOffice'));
 const FleetKiosk = lazy(() => import('./pages/FleetKiosk'));
 const FleetPhone = lazy(() => import('./pages/FleetPhotos').then(m => ({ default: m.FleetPhone })));
@@ -143,6 +144,7 @@ export default function App() {
                         <UserRoutes>
                         <Routes>
                             <Route path="/login" element={<Login />} />
+                            <Route path="/bureau" element={<RoleRoute allowedRoles={['ADMIN','MANAGER','SUPER_ADMIN']}><PermissionRoute permission="SALES_EDIT"><BureauPage /></PermissionRoute></RoleRoute>} />
                             <Route path="/parc" element={<RoleRoute allowedRoles={['ADMIN','MANAGER','SUPER_ADMIN']}><FleetOffice /></RoleRoute>} />
                             <Route path="/atelier" element={<WorkshopKioskPage />} />
                             {/* PUBLIC PORTAL ROUTE (NO AUTH REQUIRED) */}

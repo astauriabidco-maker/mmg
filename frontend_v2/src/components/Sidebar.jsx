@@ -82,6 +82,7 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
         {
             title: 'Atelier & Production',
             items: [
+                { id: 'bureau', label: 'Accueil Bureau', icon: ClipboardCheck, type: 'external', path: '/bureau', permission: 'SALES_EDIT' },
                 {
                     id: 'atelier-production',
                     label: 'Atelier & Production',

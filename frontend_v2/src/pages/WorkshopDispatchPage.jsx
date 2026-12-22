@@ -382,7 +382,9 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
     const canEdit = !scopedDispatch && userHasPermission(user, 'SALES_EDIT');
     const canAssign = scopedDispatch || userHasPermission(user, 'planning:assign');
     const canViewAtelier = ['PROD_VIEW', 'PROD_EDIT', 'planning:assign'].some(permission => userHasPermission(user, permission));
-    const [workspace, setWorkspace] = useState(null);
+    const bureauId = canEdit && new URLSearchParams(window.location.search).get('bureauId');
+    const fromBureau = bureauId && /^[1-9]\d*$/.test(bureauId);
+    const [workspace, setWorkspace] = useState(fromBureau ? 'bureau' : null);
     const [materialFilter,setMaterial]=useState('ALL');
     const [guideRequested, setGuideRequested] = useState(true);
     const [coordinationBusy,setCoordinationBusy]=useState(false);
@@ -418,7 +420,7 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
     const bureauMode = canEdit && (workspace === 'bureau' || (workspace !== 'atelier' && !userHasRole(user, 'WORKSHOP_LEAD')));
     const [feedback, setFeedback] = useState('');
     const canUnblock = userHasPermission(user, 'planning:unblock') || userHasPermission(user, 'PROD_EDIT');
-    const [search, setSearch] = useState('');
+    const [search, setSearch] = useState(fromBureau ? 'AT-' + bureauId : '');
     const [status, setStatus] = useState('ALL');
     const [signalFilter, setSignalFilter] = useState('ALL');
     const [selected, setSelected] = useState(null);
@@ -461,11 +463,12 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
     const orders = bureauMode?receivedOrders:receivedOrders.map(({client_name,...order})=>order);
     const workshopOrders=ordersForWorkshop(orders,material);
     const query = search.trim().toLocaleLowerCase('fr');
+    const exactBureau = bureauMode && fromBureau && search === 'AT-' + bureauId;
     const day = workshopDay();
     const signalsFor = order => orderSignals(order, day);
     const filtered = workshopOrders.filter(order => (status === 'ALL' || order.status === status) &&
         (signalFilter === 'ALL' || signalsFor(order).some(signal => signal.key === signalFilter)) &&
-        (!query || [order.reference, order.atelier_reference, order.client_name, order.commercial_reference, ...(order.positions || []).flatMap(position => [position.reference, position.material, workshopCodeLabel(position.material)])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query)));
+        (exactBureau ? String(order.id) === bureauId : !query || [order.reference, order.atelier_reference, order.client_name, order.commercial_reference, ...(order.positions || []).flatMap(position => [position.reference, position.material, workshopCodeLabel(position.material)])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query)));
     const groups = [
         { title: 'À valider au bureau', description: bureauMode ? 'Contrôler les positions, les consignes et les documents avant transmission.' : 'Dossiers reçus, en attente de validation.', items: filtered.filter(order => order.status === 'DRAFT') },
         { title: bureauMode ? 'Transmis au chef d’atelier' : 'À répartir', description: bureauMode ? 'Le chef d’atelier organise les postes et affecte les opérateurs.' : 'Dossiers validés par le bureau.', items: filtered.filter(order => order.status === 'TO_ASSIGN') },

@@ -1,0 +1,96 @@
+import React,{useState} from 'react';
+import {useSearchParams,Link,useNavigate} from 'react-router-dom';
+import {useQuery} from '@tanstack/react-query';
+import {Inbox,ClipboardList,CalendarDays,Factory,AlertTriangle,ClipboardCheck,Truck,Car,TrendingUp,FolderCheck,RefreshCw} from 'lucide-react';
+import {useAuth} from '../context/AuthContext';
+import api from '../services/api';
+import logo from '../assets/mmg-make-metal.webp';
+import BureauFile from '../components/BureauFile';
+import WorkshopImportDialog from '../components/WorkshopImportDialog';
+import {workshopQueues,deliveryRows,fleetRows} from '../utils/bureauQueues';
+import './bureau.css';
+
+const entries=[
+  ['import','Importer un chantier',Inbox,'PDF atelier'],
+  ['review','Dossiers à valider',ClipboardList,'Brouillons à contrôler'],
+  ['planning','Planning de fabrication',CalendarDays,'Dossiers par échéance'],
+  ['tracking','Suivi des ateliers',Factory,'Dossiers en cours'],
+  ['alerts','Alertes et blocages',AlertTriangle,'Dossiers à examiner'],
+  ['quality','Contrôles et visas',ClipboardCheck,'Visas et reprises'],
+  ['delivery','Livraisons et tournées',Truck,'Bons à suivre'],
+  ['fleet','Parc automobile',Car,'Véhicules enregistrés'],
+  ['performance','Productivité et rentabilité',TrendingUp,'Temps et rebuts'],
+  ['finished','Chantiers terminés',FolderCheck,'Fin de fabrication']
+];
+const rank={red:0,orange:1,'':2};
+const dispatch='/manager?view=workshop-dispatch';
+const links={delivery:'/manager?view=logistics&logisticsMenu=ship',fleet:'/parc'};
+function useSource(name,path,transform,enabled=true){
+  const {user}=useAuth();
+  return useQuery({queryKey:['bureau',user.username,name,path],enabled,gcTime:0,retry:false,
+    refetchInterval:60000,queryFn:async({signal})=>transform((await api.get(path,{signal})).data)});
+}
+function queues(rows){
+  const data=workshopQueues(rows);
+  const dates=new Map(rows.map(o=>[o.id,o.due_date||'9999']));
+  data.planning.sort((a,b)=>dates.get(a.id).localeCompare(dates.get(b.id)));
+  return data;
+}
+function state(q){return q.isError?'Indisponible':'Chargement…'}
+
+export default function BureauPage(){
+  const [params,setParams]=useSearchParams();
+  const navigate=useNavigate();
+  const [importing,setImporting]=useState(false);
+  const file=params.get('dossier');
+  const id=/^[1-9]\d*$/.test(file||'')?file:null;
+  const workshop=useSource('orders','/v2/workshop/orders?bureau=true',queues);
+  const delivery=useSource('delivery','/v2/logistics/queue',deliveryRows);
+  const fleet=useSource('fleet','/fleet/office',fleetRows);
+  const detail=useSource('file','/v2/workshop/orders/'+id+'?bureau=true',o=>o,!!id);
+  const sources=[workshop,delivery,fleet,...(id?[detail]:[])];
+  const tiles=entries.map(([key,title,Icon,label])=>{
+    const source=key==='delivery'?delivery:key==='fleet'?fleet:workshop;
+    const rows=source.isError?null:key==='delivery'?source.data?.filter(d=>d.active):key==='fleet'?source.data:source.data?.[key];
+    const sorted=rows && [...rows].sort((a,b)=>rank[a.tone]-rank[b.tone]);
+    const urgent=sorted?.filter(r=>r.tone).length;
+    return {key,title,Icon,label,rows:sorted,urgent,source};
+  });
+  const selected=tiles.find(t=>t.key===params.get('file')&&t.key!=='import');
+  const alert=tiles.find(t=>t.key==='alerts').rows?.[0];
+  const open=id=>setParams({...Object.fromEntries(params),dossier:String(id)});
+  const back=()=>setParams(id&&selected?{file:selected.key}:{});
+  const refresh=()=>sources.forEach(q=>q.refetch());
+  return <div className="office-mmg">
+    <header><img src={logo} alt="MMG"/><button onClick={()=>setParams({})}>Accueil Bureau</button>
+      <Link to="/manager">Menu général</Link><button className="refresh" onClick={refresh} disabled={sources.some(s=>s.isFetching)}><RefreshCw size={18}/>Actualiser</button>
+    </header>
+    <main>
+      <div className="bureau-row"><h1>{id?'Fiche chantier':selected?.title||'Piloter les chantiers'}</h1>
+        {id||selected?<button onClick={back}>{id&&selected?'Retour à la liste':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
+      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile key={id} order={detail.data} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
+      :selected?<section className="bureau-panel">
+        <div className="bureau-row"><h2>{selected.label} {selected.rows && '· '+selected.rows.length}</h2>
+          <Link className="bureau-primary" to={links[selected.key]||dispatch}>{selected.key==='fleet'?'Gérer le parc':selected.key==='delivery'?'Ouvrir la logistique':'Commandes atelier'}</Link></div>
+        {selected.key==='finished'&&<p>Fin en atelier uniquement. Livraison et réserves à vérifier séparément.</p>}
+        {selected.key==='performance'&&<p>Les temps incluent les lots partagés. La marge nécessite les coûts réels et une commande commerciale liée.</p>}
+        {!selected.rows?<p role="status">{state(selected.source)}</p>:!selected.rows.length?<p>Aucun élément dans cette liste.</p>:selected.rows.map(r=>
+          <div className="bureau-row" key={r.id}><strong>{r.title}</strong><span className={r.tone}>{r.detail}</span>
+            {!links[selected.key]&&<button onClick={()=>open(r.id)}>Voir la fiche</button>}</div>)}
+      </section>:<>
+        {workshop.isError?<p role="alert">Dossiers atelier indisponibles. Vérifiez la connexion et les droits Bureau.</p>:alert&&<div className="bureau-banner">
+          <strong>{alert.title}</strong><span>{alert.detail}</span><button onClick={()=>open(alert.id)}>Examiner le dossier</button>
+        </div>}
+        <div className="bureau-grid">{tiles.map(({key,title,Icon,label,rows,urgent,source})=>
+          <button key={key} className="bureau-tile" onClick={()=>key==='import'?setImporting(true):setParams({file:key})}>
+            <Icon/><strong>{key==='import'?'+':rows?.length??'—'}</strong><b>{title}</b>
+            <small className={rows?.[0]?.tone}>{key==='import'?label:!rows?state(source):urgent?urgent+(urgent>1?' alertes':' alerte'):label}</small>
+          </button>)}</div>
+        <p>Les files peuvent contenir le même dossier. Les chantiers terminés indiquent la fin de fabrication.</p>
+      </>}
+    </main>
+    {importing&&<WorkshopImportDialog open onClose={()=>setImporting(false)} onImported={order=>{
+      setImporting(false);workshop.refetch();if(order?.id)setParams({file:'review',dossier:String(order.id)});
+    }}/>}
+  </div>;
+}
