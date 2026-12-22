@@ -1,23 +1,124 @@
-.logistics-workspace { color: #172c35; }
-.logistics-workspace :is(button,a,input,select,textarea,summary):focus-visible { outline: 3px solid #1559ad; outline-offset: 3px; }
-.logistics-workspace :is(input,textarea) { caret-color: #1559ad; }
-.logistics-workspace ::selection { background: #dceaff; color: #172c35; }
-.logistics-workspace .font-black { font-weight: 650; }
-.logistics-workspace .rounded-3xl { border-radius: 12px; box-shadow: none; }
-.logistics-workspace .text-3xl { font-size: 1.5rem; line-height: 1.3; }
-.logistics-workspace .text-slate-400 { color: #536370; }
-.logistics-workspace .text-\[10px\] { font-size: .75rem; letter-spacing: .025em; }
-.logistics-workspace button:disabled { opacity: .5; cursor: not-allowed; }
-.logistics-workspace .logistics-counts > div { padding: .65rem .85rem; border-radius: 8px; }
-.logistics-workspace .logistics-counts p { margin: 0; }
-.logistics-workspace .logistics-counts p:last-child { display: none; }
-.logistics-workspace .logistics-counts .text-3xl { font-variant-numeric: tabular-nums; font-size: 1.3rem; }
-.logistics-help { color: #435662; font-size: .875rem; }
-.logistics-help summary { cursor: pointer; padding: .4rem 0; width: fit-content; }
-.logistics-help p { max-width: 75ch; margin: .5rem 0; }
-@media (max-width: 640px) {
- .logistics-workspace > div, .logistics-workspace > div > div { padding-left: 1rem; padding-right: 1rem; }
- .logistics-workspace :is(button,select,input) { min-height: 44px; }
- .logistics-workspace :is(select,input,textarea) { min-width: 0; max-width: 100%; }
- .logistics-workspace .logistics-counts { padding-left: 0; padding-right: 0; }
-}
+.logistics-workspace,.fleet-workspace{--lg-blue:#2e5a96;--lg-ink:#122f43;--lg-muted:#526574;--lg-line:#d8e2eb;color:var(--lg-ink);font-size:1rem;line-height:1.45;font-variant-numeric:tabular-nums;background:#eff4f8;padding:22px 26px;min-width:0;min-height:calc(100dvh - 80px)}
+.logistics-workspace *,.fleet-workspace *{box-sizing:border-box}
+.logistics-workspace :is(button,input,select,textarea),.fleet-workspace :is(button,input,select,textarea){font:inherit}
+.logistics-workspace :is(button,a,input,select,textarea,summary):focus-visible,.fleet-workspace :is(button,a,input,select,textarea,summary):focus-visible{outline:3px solid #0076c8;outline-offset:3px}
+.logistics-workspace ::selection,.fleet-workspace ::selection{background:#dceaff;color:#122f43}
+.logistics-workspace :is(input,textarea),.fleet-workspace :is(input,textarea){caret-color:#2e5a96}
+.lg-top,.fo-top{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:18px}
+.lg-top h2,.fo-top h1{font-size:1.5rem;font-weight:700;letter-spacing:-.025em;margin:0;color:#122f43;line-height:1.25}
+.lg-top p,.fo-top p{margin:5px 0 0;color:#526574;font-size:.9375rem}
+.lg-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.logistics-workspace .lg-button,.fleet-workspace .lg-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 14px;border:1px solid transparent;border-radius:8px;font-size:.9375rem;font-weight:600;line-height:1.3;text-decoration:none;cursor:pointer;max-width:100%;text-align:center;transition:background-color .15s}
+.logistics-workspace .lg-primary,.fleet-workspace .lg-primary{background:#2e5a96;color:#fff}
+.logistics-workspace .lg-primary:hover,.fleet-workspace .lg-primary:hover{background:#214572}
+.logistics-workspace .lg-secondary,.fleet-workspace .lg-secondary{background:#fff;border-color:#c5d3df;color:#254d79}
+.logistics-workspace .lg-secondary:hover,.fleet-workspace .lg-secondary:hover{background:#e8f1f8}
+.logistics-workspace .lg-soft,.fleet-workspace .lg-soft{background:#e7f0fa;color:#254d79}
+.logistics-workspace .lg-soft:hover,.fleet-workspace .lg-soft:hover{background:#d7e7f6}
+.logistics-workspace button:disabled,.fleet-workspace button:disabled{opacity:.5;cursor:not-allowed}
+.lg-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:4px;border-bottom:1px solid #cbd9e4;margin:0 0 18px;min-width:0}
+.lg-tabs :is(button,a){display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:10px 14px;color:#526574;font-size:.9375rem;font-weight:600;text-decoration:none;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;cursor:pointer}
+.lg-tabs :is(button,a):hover{color:#254d79;background:#e6eff7}
+.lg-tabs [aria-current=page]{color:#254d79;border-bottom-color:#2e5a96}
+.lg-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:#1b3043;border-radius:10px;padding:7px;margin-bottom:18px}
+.lg-summary button{display:flex;align-items:center;justify-content:center;gap:9px;min-height:56px;padding:9px 10px;color:#edf4fa;background:transparent;border:0;border-radius:6px;cursor:pointer;font-size:.875rem;line-height:1.2}
+.lg-summary button+button{border-left:1px solid #496071;border-radius:0}
+.lg-summary button[aria-pressed=true],.lg-summary button:hover{background:#2e5a96;border-color:transparent;border-radius:6px}
+.lg-summary strong{font-size:1.375rem;font-weight:700}
+.lg-summary button:focus-visible{outline-offset:-3px}
+.lg-content{background:#fff;border:1px solid #d8e2eb;border-radius:12px;min-width:0;overflow:hidden}
+.lg-toolbar{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid #d8e2eb;flex-wrap:wrap}
+.lg-search{display:flex;align-items:center;gap:10px;min-height:44px;background:#f1f5f9;border:1px solid #d8e2eb;border-radius:8px;padding:0 12px;color:#526574;flex:1;min-width:180px}
+.lg-search input{border:0;background:transparent;width:100%;min-width:0;padding:10px 0;color:#122f43;font-size:.9375rem;outline-offset:2px}
+.lg-search input::placeholder{color:#526574;opacity:1}
+.lg-toolbar select{border:1px solid #c5d3df;border-radius:8px;min-height:44px;padding:8px 30px 8px 12px;background:#fff;color:#254d79;max-width:100%;font-size:.9375rem}
+.lg-row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.35fr) minmax(0,1fr) minmax(142px,.65fr);align-items:center;gap:18px;padding:15px 20px;border-bottom:1px solid #e0e7ed;font-size:.9375rem;min-width:0}
+.lg-row>div,.fo-vehicle-row>div{min-width:0;overflow-wrap:anywhere}
+.lg-row h3{margin:0 0 3px;color:#122f43;font-size:1rem;font-weight:700;line-height:1.35}
+.lg-row strong{font-weight:600}
+.lg-row small,.fo-vehicle-row small,.lg-load-row small{display:block;color:#526574;font-size:.8125rem;line-height:1.5;margin-top:4px}
+.lg-row-actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.lg-table-head{background:#f7f9fc;color:#526574;font-weight:600;font-size:.8125rem;padding-top:9px;padding-bottom:9px;min-height:38px}
+.lg-status{display:inline-block;width:fit-content;padding:4px 9px;border-radius:5px;font-size:.8125rem;font-weight:600;background:#edf2f7;color:#465b6b;line-height:1.35}
+.lg-status-ready,.lg-status-review{background:#fff3d8;color:#82520c}
+.lg-status-assigned,.lg-status-planned{background:#e7effb;color:#254d79}
+.lg-status-in_transit,.lg-status-out{background:#e9eafa;color:#484c8d}
+.lg-status-delivered,.lg-status-completed,.lg-status-available{background:#e4f2ee;color:#246050}
+.lg-status-returned,.lg-status-issue,.lg-status-incident,.lg-status-blocked{background:#fceceb;color:#9c3236}
+.lg-status-maintenance{background:#fff3d8;color:#82520c}
+.lg-signals{margin-top:5px;font-size:.8125rem;color:#526574}
+.lg-signals summary{cursor:pointer;color:#254d79;padding:3px 0}
+.lg-signals p{margin:6px 0;white-space:pre-wrap}
+.logistics-workspace .lg-text-button,.fleet-workspace .lg-text-button{color:#254d79;font-weight:600;background:none;border:0;padding:5px 0;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-size:.8125rem;min-height:36px}
+.lg-route+.lg-route{border-top:1px solid #cbd9e4}
+.lg-route .lg-row{border-bottom:0}
+.lg-loading{margin:0 20px 14px;padding-top:9px;border-top:1px solid #e0e7ed;font-size:.875rem}
+.lg-loading>summary{cursor:pointer;color:#254d79;font-weight:600;min-height:36px;padding:7px 0}
+.lg-load-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid #e0e7ed}
+.lg-load-row>div{min-width:0;overflow-wrap:anywhere}
+.lg-load-row strong{font-size:.875rem;font-weight:600}
+.lg-list-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 18px;color:#526574;font-size:.8125rem}
+.lg-pager{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.lg-empty{padding:40px 24px;text-align:center;color:#526574}
+.lg-empty svg{margin:0 auto 10px;color:#526574}
+.lg-empty h3,.lg-empty h2{color:#122f43;font-size:1.0625rem;font-weight:600;margin:0 0 6px}
+.lg-empty p{margin:0 auto 14px;max-width:60ch;font-size:.9375rem}
+.logistics-help{font-size:.8125rem;color:#526574;margin:14px 0 0;max-width:80ch}
+.logistics-help summary{cursor:pointer;padding:7px 0;color:#254d79}
+.logistics-help p{margin:8px 0;line-height:1.6}
+.lg-error,.fleet-workspace [role=alert]{padding:12px 16px;background:#fff1f0;border:1px solid #e8bbb8;border-radius:8px;color:#912d2d;margin:12px 0}
+.logistics-workspace [role=dialog]{color:#122f43;font-size:.9375rem;box-shadow:0 16px 48px #102e4433}
+.logistics-workspace [role=dialog] label{color:#465f70;font-size:.8125rem;font-weight:600;letter-spacing:.025em}
+.logistics-workspace [role=dialog] :is(input,select,textarea){font-size:.9375rem;color:#122f43;min-height:44px;max-width:100%;min-width:0}
+.logistics-workspace [role=dialog] .font-black{font-weight:600}
+.logistics-workspace [role=dialog] button.bg-blue-600{background:#2e5a96}
+.logistics-workspace [role=dialog] button:focus-visible{outline-offset:2px}
+.fleet-workspace{align-content:start;max-width:none;margin:0;display:grid;gap:0;min-height:100dvh}
+.fleet-workspace .fo-top{margin:0 0 18px}
+.fleet-workspace .fo-back{display:inline-flex;align-items:center;gap:6px;color:#254d79;font-size:.875rem;text-decoration:none;margin-bottom:7px}
+.fleet-workspace .lg-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fo-apps{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;font-size:.875rem;margin:0 0 18px;color:#526574}
+.fo-apps a{display:inline-flex;align-items:center;gap:6px;color:#254d79;text-decoration:underline;text-underline-offset:3px}
+.fo-vehicle-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr) minmax(0,.8fr) minmax(0,1.2fr) minmax(150px,.8fr);align-items:center;gap:20px;padding:16px 20px;border-bottom:1px solid #e0e7ed;font-size:.9375rem}
+.fo-vehicle-row h2{margin:0 0 6px;font-size:1rem;font-weight:700;color:#122f43}
+.fo-plate{display:inline-block;font-size:.8125rem;letter-spacing:.04em;border:1px solid #d0dbe5;border-radius:4px;padding:3px 7px;background:#f4f7fa;color:#254d79;font-weight:600}
+.fo-vehicle-row strong{font-weight:600}
+.fo-vehicle-row p{margin:4px 0;font-size:.8125rem;color:#526574}
+.fo-vehicle-row .fo-warning,.fleet-workspace .fo-warning{color:#9c3236;font-weight:600}
+.fleet-workspace .fo-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+.fleet-workspace .fo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px}
+.fleet-workspace form,.fleet-workspace>section:not(.lg-content){padding:22px;background:#fff;border:1px solid #d8e2eb;border-radius:12px;margin-bottom:18px;min-width:0}
+.fleet-workspace :is(h2,h3){font-weight:700}
+.fleet-workspace form h2{font-size:1.25rem;margin:0}
+.fleet-workspace fieldset{display:grid;gap:18px;min-width:0;border:0;padding:0;margin:0}
+.fleet-workspace fieldset label{display:block;font-size:.9375rem;font-weight:500;min-width:0;color:#465f70}
+.fleet-workspace :is(input:not([type=checkbox]),select,textarea){display:block;width:100%;min-width:0;border:1px solid #b9c9d6;border-radius:7px;padding:10px 12px;background:white;color:#122f43;min-height:44px;margin-top:6px}
+.fleet-workspace .lg-toolbar select{width:auto;margin:0}
+.fleet-workspace .lg-search input{margin:0;padding:10px 0;border:0;border-radius:0;background:transparent}
+.fleet-workspace form button,.fleet-workspace .fo-alert button{background:#2e5a96;color:white;padding:11px 15px;border:1px solid transparent;border-radius:8px;font-weight:600;min-height:44px}
+.fleet-workspace form button.fo-secondary{background:#fff;border-color:#c5d3df;color:#254d79}
+.fleet-workspace .fo-alert{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 16px;padding:16px;border:1px solid #e8bbb8;border-radius:8px;background:#fff1f0;color:#912d2d}
+.fleet-workspace .fo-alert.fo-info{background:#fff5df;border-color:#e4c78d;color:#82520c}
+.fleet-workspace .fo-alert button{margin-left:auto;background:#9c3236}
+.fleet-workspace form button.fo-hold{background:#9c3236}
+.fleet-workspace fieldset label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px;border:1px solid #d8e2eb;padding:10px;border-radius:7px;color:#122f43;font-weight:400}
+.fleet-workspace input[type=checkbox]{width:20px;height:20px;flex-shrink:0;accent-color:#2e5a96}
+.fleet-workspace label:has(input:disabled){opacity:.6}
+.fleet-workspace img{max-width:100%;width:170px;max-height:140px;object-fit:contain}
+.fleet-workspace details{margin:10px 0;padding:12px;border:1px solid #d8e2eb;border-radius:8px;background:#fff}
+.fleet-workspace summary{cursor:pointer;font-weight:600;padding:5px;color:#254d79}
+.fleet-workspace section>article{padding:14px 0;border-top:1px solid #d8e2eb}
+@media(min-width:1900px){.logistics-workspace,.fleet-workspace{padding:26px 34px}.lg-row,.fo-vehicle-row{padding-top:18px;padding-bottom:18px}}
+@media(max-width:1100px){.lg-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.lg-summary button+button{border:0}.lg-summary button{justify-content:flex-start;padding-left:14px}.lg-row{grid-template-columns:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1fr) minmax(130px,.7fr);gap:12px;padding-left:16px;padding-right:16px}.fo-vehicle-row{gap:12px}.lg-top,.fo-top{align-items:flex-start}}
+@media(max-width:760px){.logistics-workspace,.fleet-workspace{padding:16px 12px;font-size:.9375rem}.lg-top,.fo-top{flex-direction:column;gap:14px}.lg-top h2,.fo-top h1{font-size:1.375rem}.lg-top p,.fo-top p{font-size:.875rem}.lg-actions{width:100%}.lg-actions .lg-button{flex:1}.lg-tabs{gap:0}.lg-tabs :is(button,a){padding:9px 10px;font-size:.8125rem}.lg-tabs svg{width:16px}.lg-summary{margin-bottom:14px;padding:5px}.lg-summary button{min-height:54px;font-size:.75rem;gap:6px;padding:8px}.lg-summary strong{font-size:1.2rem}.lg-toolbar{padding:12px;gap:10px}.lg-search{flex:1 0 100%;min-width:0}.lg-toolbar select{flex:1;min-width:0}.lg-row,.fo-vehicle-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px;padding:16px;font-size:.875rem}.lg-row>div:nth-child(2){grid-column:1/-1;grid-row:2}.lg-row>div:nth-child(3){grid-column:2;grid-row:1}.lg-row>div:first-child{grid-column:1;grid-row:1}.lg-row-actions{grid-column:1/-1;flex-direction:row;align-items:center;justify-content:flex-end;flex-wrap:wrap}.lg-row-actions .lg-button{min-width:130px}.lg-table-head{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.lg-row [data-label]::before,.fo-vehicle-row [data-label]::before{content:attr(data-label);display:block;font-size:.75rem;color:#526574;margin-bottom:4px}.lg-row>div:first-child::before{display:none}.lg-list-footer{padding:12px;gap:10px}.lg-pager{gap:8px}.fo-vehicle-row>div:last-child{grid-column:1/-1}.fleet-workspace .lg-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.fo-apps{gap:10px;font-size:.8125rem}.fo-apps>span{width:100%}.fleet-workspace form,.fleet-workspace>section:not(.lg-content){padding:16px}.lg-loading{margin-left:16px;margin-right:16px}}
+@media(prefers-reduced-motion:reduce){.logistics-workspace *,.fleet-workspace *{transition:none!important}}
+
+/* Same assistant placement as Mon bureau: reserve space in the header, never over a row action. */
+body:has(.logistics-workspace) main>header{padding-right:76px}
+body:has(.logistics-workspace) button[aria-label="Ouvrir Aya"],body:has(.fleet-workspace) button[aria-label="Ouvrir Aya"]{position:fixed;top:10px;right:16px;bottom:auto;width:44px;height:44px;box-shadow:none}
+.fleet-workspace .fo-top{padding-right:60px}
+@media(max-width:760px){.fleet-workspace .fo-top{padding-right:0}.fleet-workspace .fo-top>div:first-child{padding-right:56px}.lg-row-actions{justify-content:flex-start}}
+
+/* Mon bureau uses the same scoped override against the legacy global pressed-button palette. */
+body .fleet-workspace .lg-summary button[aria-pressed=true],body .logistics-workspace .lg-summary button[aria-pressed=true]{background:#2e5a96!important;color:#fff!important;border-color:transparent!important}
+body .fleet-workspace .lg-summary button[aria-pressed=true] :is(strong,span),body .logistics-workspace .lg-summary button[aria-pressed=true] :is(strong,span){color:inherit!important}

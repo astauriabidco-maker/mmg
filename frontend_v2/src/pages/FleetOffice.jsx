@@ -3,6 +3,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import {useAuth} from '../context/AuthContext';
 import {userHasPermission,userHasAnyRole} from '../utils/roleNavigation';
 import api from '../services/api';
+import { Truck, Plus, RefreshCw, ArrowLeft, ArrowRight, Search } from 'lucide-react';
+import './logistics-workspace.css';
 
 const states = {
   available: 'Disponible', maintenance: 'Entretien', blocked: 'Indisponible',
@@ -68,6 +70,14 @@ export default function FleetOffice() {
   const {user}=useAuth();
   const office=userHasAnyRole(user,['ADMIN','MANAGER','SUPER_ADMIN'])&&userHasPermission(user,'SALES_EDIT');
   const [v, edit] = useState(null);
+  const formHeading = React.useRef(null);
+  const lastVehicle = React.useRef(null);
+  useEffect(() => {
+    if (v) formHeading.current?.focus();
+    else if (lastVehicle.current) (document.querySelector(`[data-fleet-id="${lastVehicle.current}"]`) || document.querySelector('[data-fleet-id="new"]'))?.focus();
+  }, [Boolean(v), v?.id]);
+  const [fleetSearch, searchFleet] = useState('');
+  const [fleetStatus, filterFleet] = useState('');
   const query = useQuery({
     queryKey: ['fleet-office'], gcTime: 0,
     queryFn: async () => (await api.get('/fleet/office')).data,
@@ -88,7 +98,7 @@ export default function FleetOffice() {
   });
   const { vehicles = [], users = [], trips = [], changes = [], resources = [] } = query.data || {};
   const change = patch => edit({ ...v, ...patch, dirty: true });
-  const choose = item => { save.reset(); edit(item); };
+  const choose = item => { if (item) lastVehicle.current = String(item.id ?? 'new'); save.reset(); edit(item); };
   const current = vehicles.find(item => item.id === v?.id);
   const alerts = vehicles.filter(item => item.pending_review || item.office_hold);
   useEffect(() => {
@@ -103,37 +113,12 @@ export default function FleetOffice() {
   const history = trips.filter(t => t.vehicle_id === v?.id);
   const revisions = changes.filter(c => c.vehicle_id === v?.id);
   const detail = save.error?.response?.data?.detail;
-  return <div className="fo">
-    <style>{`
-.fo{color:#193755;padding:clamp(12px,2vw,28px);display:grid;gap:16px;overflow-wrap:anywhere;max-width:1440px;margin:auto}
-.fo .fo-alert{border-left:6px solid #aa261e;background:#fff2ec;color:#85251d;padding:16px;border-radius:10px}
-.fo .fo-alert button{margin-left:auto;background:#982923}
-.fo .fo-alert.fo-info{background:#fff5da;border-color:#bc6700;color:#7a4000}
-.fo .fo-info button{background:#935000}.fo button.fo-hold{background:#a32229;min-height:48px}
-.fo h1,.fo h2,.fo h3{font-weight:700}
-.fo h1{font-size:24px}.fo h2{font-size:19px;margin-bottom:12px}
-.fo-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.fo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
-.fo article,.fo details,.fo form{padding:18px;border:1px solid #d6e1ee;border-radius:12px;background:white}
-.fo input:not([type=checkbox]),.fo select,.fo textarea{display:block;width:100%;border:1px solid #aebfd2;border-radius:7px;padding:9px;background:white}
-.fo button{background:#1559ad;color:white;padding:10px 15px;border-radius:8px;font-weight:600}
-.fo a,.fo button.fo-secondary{color:#1559ad;background:white;text-decoration:underline;text-underline-offset:3px}
-.fo button:disabled,.fo label:has(input:disabled){opacity:.6}.fo summary{cursor:pointer;font-weight:600;padding:6px}
-.fo img{max-width:100%;width:170px;max-height:140px;object-fit:contain}
-.fo fieldset{display:grid;gap:14px;min-width:0}.fo [role=alert],.fo-warning{color:#b91c1c;font-weight:600}
-.fo article button{margin-top:14px}.fo article strong{color:#1559ad}
-.fo p{margin:5px 0}.fo input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
-`}</style>
-    <div className="fo-row">
-      <a href={office?'/bureau':'/manager'}>← {office?'Mon Bureau':'Menu général'}</a>
-      <a href="/manager?view=logistics&amp;logisticsMenu=ship">Logistique &amp; Expédition</a>
-      <h1 style={{ marginRight: 'auto' }}>Parc automobile</h1>
-      <a href="/parc-auto">Ouvrir la borne</a>
-      <a href="/parc-auto?installation=1">Installer MMG Auto</a>
-      <a href="/atelier?installation=1">Installer MMG Atelier</a>
-      {!v && <button disabled={save.isPending || !query.data} onClick={() => choose(blank)}>Ajouter un véhicule</button>}
-      <button className="fo-secondary" disabled={query.isFetching} onClick={() => query.refetch()}>Actualiser</button>
-    </div>
+  const shownVehicles = vehicles.filter(item => (!fleetStatus || (fleetStatus === 'unavailable' ? !['available', 'out'].includes(item.status) : item.status === fleetStatus)) && `${item.name} ${item.plate}`.toLowerCase().includes(fleetSearch.toLowerCase()));
+  return <div className="fo fleet-workspace">
+    <header className="fo-top"><div><a className="fo-back" href={office?'/bureau':'/manager'}><ArrowLeft size={17}/>{office?'Mon Bureau':'Menu général'}</a><h1>Parc automobile</h1><p>Véhicules, conducteurs autorisés et historique des trajets.</p></div><div className="lg-actions">{!v && <button data-fleet-id="new" className="lg-button lg-primary" disabled={save.isPending || !query.data} onClick={() => choose(blank)}><Plus size={18}/>Ajouter un véhicule</button>}<button className="lg-button lg-secondary" disabled={query.isFetching} onClick={() => query.refetch()}><RefreshCw size={17}/>Actualiser</button></div></header>
+    <nav className="lg-tabs" aria-label="Navigation du parc"><a href="/manager?view=logistics&amp;logisticsMenu=ship"><Truck size={18}/>Logistique &amp; Expédition</a><a href="/parc" aria-current="page">Parc automobile</a><a href="/parc-auto">Ouvrir la borne</a></nav>
+    {!v && <div className="lg-summary" aria-label="Synthèse du parc">{[['Tous les véhicules', '', vehicles.length], ['Disponibles', 'available', vehicles.filter(i => i.status==='available').length], ['En sortie', 'out', vehicles.filter(i => i.status==='out').length], ['Indisponibles', 'unavailable', vehicles.filter(i => !['available','out'].includes(i.status)).length]].map(([label, value, count]) => <button key={label} aria-pressed={fleetStatus===value} disabled={!query.data} onClick={() => filterFleet(value)}><strong>{query.data ? count : '—'}</strong><span>{label}</span></button>)}</div>}
+    <div className="fo-apps"><span>Applications à installer</span><a href="/parc-auto?installation=1">Installer MMG Auto<ArrowRight size={15}/></a><a href="/atelier?installation=1">Installer MMG Atelier<ArrowRight size={15}/></a></div>
     {revisionsQuery.isError && <p role="alert">Suivi automatique interrompu. Actualisez le parc.</p>}
     {alerts.filter(item => !v || item.id === v.id).map(item => <div role="alert" key={item.id} className={item.status === "available" ? "fo-alert fo-info fo-row" : "fo-alert fo-row"}>
       <div><strong>{item.name} · {item.plate} — {item.status === 'available' ? 'Anomalie signalée · Disponible' : item.status === 'out' ? (item.office_hold || item.unsafe ? 'Indisponible au retour' : 'Signalement en cours de trajet') : 'Départ suspendu'}</strong>
@@ -143,15 +128,18 @@ export default function FleetOffice() {
     {query.isLoading && <p>Chargement du parc…</p>}
     {query.isError && <p role="alert">Impossible de charger le parc.</p>}
     {save.isSuccess && <p role="status">Véhicule enregistré.</p>}
-    {!v && query.isSuccess && !vehicles.length && <p>Aucun véhicule enregistré.</p>}
-    {!v && <div className="fo-grid">{vehicles.map(item => <article key={item.id}>
-      <h2>{item.name} · {item.plate}</h2>
-      <strong>{states[item.status]}</strong>
-      <p>{item.km} km · Carburant {item.fuel} %</p>
-      <Deadline label="Assurance" value={item.insurance} />
-      <Deadline label="Entretien" value={item.service} />
-      <button disabled={save.isPending} onClick={() => choose(item)}>Fiche et trajets</button>
-    </article>)}</div>}
+    {!v && <section className="lg-content"><div className="lg-toolbar"><label className="lg-search"><Search size={18}/><input aria-label="Rechercher un véhicule" placeholder="Nom ou immatriculation…" value={fleetSearch} onChange={e => searchFleet(e.target.value)}/></label><select aria-label="Filtrer les véhicules" value={fleetStatus} onChange={e => filterFleet(e.target.value)}><option value="">Tous les véhicules</option>{Object.entries(states).map(([value,label]) => <option key={value} value={value}>{label}</option>)}<option value="unavailable">Tous les indisponibles</option></select></div>
+      <div role="table" aria-label="Véhicules du parc"><div role="row" className="fo-vehicle-row lg-table-head">{['Véhicule','État','Relevés','Échéances','Action'].map(label => <span role="columnheader" key={label}>{label}</span>)}</div>
+      {shownVehicles.map(item => <div role="row" className="fo-vehicle-row" key={item.id}>
+        <div role="cell" data-label="Véhicule"><h2>{item.name}</h2><span className="fo-plate">{item.plate}</span></div>
+        <div role="cell" data-label="État"><span className={`lg-status lg-status-${item.status}`}>{states[item.status]}</span>{item.pending_review && <small>Signalement à examiner</small>}</div>
+        <div role="cell" data-label="Relevés"><strong>{Number(item.km).toLocaleString('fr-FR')} km</strong><small>Carburant · {item.fuel} %</small></div>
+        <div role="cell" data-label="Échéances"><Deadline label="Assurance" value={item.insurance}/><Deadline label="Entretien" value={item.service}/></div>
+        <div role="cell" className="lg-row-actions"><button data-fleet-id={item.id} className="lg-button lg-soft" disabled={save.isPending} onClick={() => choose(item)}>Fiche et trajets<ArrowRight size={16}/></button></div>
+      </div>)}</div>
+      {query.isSuccess && !shownVehicles.length && <div className="lg-empty"><Truck size={28}/><h2>{vehicles.length ? 'Aucun véhicule pour ce filtre' : 'Aucun véhicule enregistré'}</h2><p>{vehicles.length ? 'Modifiez la recherche ou l’état sélectionné.' : 'Ajoutez le premier véhicule, puis ses conducteurs autorisés.'}</p></div>}
+      <footer className="lg-list-footer"><span>{shownVehicles.length} véhicule(s)</span>{Boolean(fleetSearch || fleetStatus) && <button className="lg-text-button" onClick={() => { searchFleet(''); filterFleet(''); }}>Réinitialiser les filtres</button>}</footer>
+    </section>}
     {v && <form onSubmit={e => {
       e.preventDefault();
       if (locked) return;
@@ -161,7 +149,7 @@ export default function FleetOffice() {
       save.mutate(body);
     }}>
       <div className="fo-row">
-        <h2 style={{ marginRight: 'auto' }}>{v.id ? current?.name || v.name : 'Nouveau véhicule'}</h2>
+        <h2 ref={formHeading} tabIndex={-1} style={{ marginRight: 'auto' }}>{v.id ? current?.name || v.name : 'Nouveau véhicule'}</h2>
         <button type="button" className="fo-secondary" disabled={save.isPending} onClick={() => choose(null)}>Retour au parc</button>
       </div>
       {current && ['available','out'].includes(current.status) && !current.office_hold && !current.unsafe &&
