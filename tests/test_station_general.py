@@ -46,6 +46,29 @@ def test_station_coverage_admin_only(db):
     db.add(models.Station(code="PVC_SAV", material="PVC", display_name="SAV", order_index=99))
     db.query(models.User).filter_by(username="bob").one().is_active=False
     db.commit()
-    assert station_coverage(db, ADMIN)["PVC"] == [{"username":"alice", "lead":False, "missing":["SAV"]}]
+    row, = station_coverage(db, ADMIN)["PVC"]
+    assert row["username"]=="alice" and not row["lead"] and row["missing"]==["SAV"]
     assert len(db.query(models.User).filter_by(username="alice").one().stations)==2
+
+    from backend.routers.v2_config import complete_stations
+    for actor, mat, ids in [(ALICE,"PVC",row["pending"]), (ADMIN,"ALU",row["pending"]),
+                            (ADMIN,"PVC",[1000]), ({**ADMIN,"kiosk":True},"PVC",row["pending"])]:
+        with pytest.raises(HTTPException):
+            complete_stations(mat,row["id"],ids,db,actor)
+    assert complete_stations("PVC",row["id"],row["pending"],db,ADMIN)["added"]==["PVC_SAV"]
+    assert station_coverage(db, ADMIN)["PVC"][0]["missing"]==[]
+    with pytest.raises(HTTPException):
+        complete_stations("PVC",row["id"],row["pending"],db,ADMIN)
+
+
+def test_archive_shutter_duplicate(db):
+    from backend.routers.v2_config import retire_shutter_duplicate
+    for code, name in [("VR__PREPARATION","Préparation"), ("VOLET_ROULANT_PREPARATION","Préparation volet roulant")]:
+        db.add(models.Station(code=code,material="VOLET_ROULANT",display_name=name,order_index=1))
+    db.commit()
+    with pytest.raises(HTTPException):
+        retire_shutter_duplicate(db, ALICE)
+    retire_shutter_duplicate(db, ADMIN)
+    assert db.query(models.Station).filter_by(code="VR__PREPARATION").one().archived_by=="bureau"
+    assert not db.query(models.Station).filter_by(code="VOLET_ROULANT_PREPARATION").one().archived_at
 

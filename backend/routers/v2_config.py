@@ -135,22 +135,71 @@ def get_station_ranges():
     ]
 
 
+def _station_admin(db, current_user):
+    if current_user.get("kiosk"):
+        raise HTTPException(403, "Accès Bureau requis.")
+    return _config_user(db, current_user, {"ADMIN", "SUPER_ADMIN"}, "Accès administrateur requis.")
+
+
+@router.post("/stations/retire-shutter-duplicate")
+def retire_shutter_duplicate(db: Session = Depends(get_db),
+                             current_user: dict = Depends(security.get_current_user)):
+    admin = _station_admin(db, current_user)
+    rows = db.query(models.Station).filter_by(
+        material=models.StationRange.VOLET_ROULANT, archived_at=None).order_by(
+        models.Station.id).with_for_update().all()
+    lookup = {s.code: s for s in rows}
+    old, keep = lookup.get("VR__PREPARATION"), lookup.get("VOLET_ROULANT_PREPARATION")
+    if not old or not keep or old.display_name != "Préparation" or keep.display_name != "Préparation volet roulant":
+        raise HTTPException(409, "Les postes ont changé. Vérifiez la gamme Volet roulant.")
+    old.archived_at = utcnow()
+    old.archived_by = admin.username
+    db.commit()
+    return {"archived": old.code}
+
+
+@router.post("/stations/complete/{material}/{user_id}")
+def complete_stations(material: str, user_id: int, expected: List[int],
+                      db: Session = Depends(get_db), current_user: dict = Depends(security.get_current_user)):
+    from ..services.workshop_materials import WORKSHOP_MATERIALS
+    _station_admin(db, current_user)
+    if material not in (*WORKSHOP_MATERIALS, "PLIAGE"):
+        raise HTTPException(422, "Atelier de fabrication requis.")
+    user = db.query(models.User).filter_by(id=user_id).populate_existing().with_for_update().one_or_none()
+    if not user or not user.is_active or not (user.role == "OPERATOR" or security.scoped_workshop_operator(user)):
+        raise HTTPException(409, "Compte atelier actif requis.")
+    active = db.query(models.Station).filter(models.Station.archived_at.is_(None)).order_by(
+        models.Station.id).with_for_update().all()
+    target = _station_group(active, material)
+    linked = {s.id for s in user.stations}
+    missing = [s for s in target if s.id not in linked]
+    if not missing or len(missing) == len(target) or sorted(expected) != sorted(s.id for s in missing):
+        raise HTTPException(409, "Rattachements modifiés ou atelier non autorisé. Vérifiez les postes.")
+    _validate_workshop_profile(user)
+    user.stations.extend(missing)
+    _validate_workshop_profile(user)
+    db.commit()
+    return {"added": [s.code for s in missing]}
+
+
+def _station_group(active, material):
+    return [s for s in active if (security.is_pliage_workshop_station(s)
+            if material == "PLIAGE" else s.material.value == material)]
+
+
 @router.get("/stations/coverage")
 def station_coverage(db: Session = Depends(get_db),
                      current_user: dict = Depends(security.get_current_user)):
     from ..services.workshop_materials import WORKSHOP_MATERIALS
     from sqlalchemy.orm import selectinload
-    if current_user.get("kiosk"):
-        raise HTTPException(403, "Accès Bureau requis.")
-    _config_user(db, current_user, {"ADMIN", "SUPER_ADMIN"}, "Accès administrateur requis.")
+    _station_admin(db, current_user)
     active = db.query(models.Station).filter(models.Station.archived_at.is_(None)).order_by(
         models.Station.order_index, models.Station.id).all()
     people = db.query(models.User).options(selectinload(models.User.stations)).filter(
         models.User.is_active.is_(True)).order_by(models.User.username).all()
     result = {}
     for material in (*WORKSHOP_MATERIALS, "PLIAGE"):
-        stations = [s for s in active if (security.is_pliage_workshop_station(s)
-                    if material == "PLIAGE" else s.material.value == material)]
+        stations = _station_group(active, material)
         coverage = []
         for u in people:
             lead = security.scoped_workshop_operator(u)
@@ -159,7 +208,8 @@ def station_coverage(db: Session = Depends(get_db),
             linked = {s.id for s in u.stations}
             missing = [s.display_name for s in stations if s.id not in linked]
             if len(missing) < len(stations):
-                coverage.append(dict(username=u.username, lead=lead, missing=missing))
+                coverage.append(dict(id=u.id, username=u.username, lead=lead, missing=missing,
+                                     pending=[s.id for s in stations if s.id not in linked]))
         result[material] = coverage
     return result
 

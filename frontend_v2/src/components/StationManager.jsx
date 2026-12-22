@@ -34,6 +34,26 @@ export default function StationManager() {
             setCoverageError(e.response?.status === 403 ? 'Accès administrateur requis.' : 'Vérification indisponible.');
         }
     }
+    async function updateStations(code, person) {
+        const description = person
+            ? 'Ajouter à ' + person.username + ' dans ' + code.replaceAll('_',' ') + ' les postes suivants ? ' + person.missing.join(' · ')
+            : 'Archiver « Préparation » et conserver « Préparation volet roulant » pour les nouvelles commandes ?';
+        if (retiring || !window.confirm(description)) return;
+        setRetiring(true);
+        setNotice('');
+        try {
+            if (person) {
+                await api.post('/v2/config/stations/complete/'+code+'/'+person.id,person.pending);
+                setNotice('Rattachements complétés · '+person.username+' · '+code.replaceAll('_',' '));
+            } else {
+                await api.post('/v2/config/stations/retire-shutter-duplicate');
+                setNotice('Préparation archivée · Préparation volet roulant conservée');
+                await fetchStations();
+            }
+            await checkCoverage();
+        } catch(e) {setNotice(String(e.response?.data?.detail || 'Modification impossible. Vérifiez les postes.'));}
+        finally {setRetiring(false);}
+    }
     const [stations, setStations] = useState([]);
     const [ranges, setRanges] = useState([]);
     const [loadError, setLoadError] = useState(false);
@@ -133,10 +153,13 @@ export default function StationManager() {
                     </span>
                 </h3>
                 {coverage?.[code] && <div className="mb-4 rounded-xl bg-white p-3">
+                    {code==='VOLET_ROULANT' && ['VR__PREPARATION','VOLET_ROULANT_PREPARATION'].every(k=>groupStations.some(s=>s.code===k)) &&
+                        <button type="button" className="block rounded-lg bg-[#066b9f] p-3 mb-2 text-white font-bold" disabled={retiring||loading} onClick={()=>updateStations(code)}>Archiver le doublon Préparation</button>}
                     <strong>Comptes actifs rattachés · {coverage[code].length}</strong>
                     {coverage[code].map(person => <p key={person.username} className="py-2 break-words">
                         <b>{person.username}{person.lead ? ' · Chef' : ''}</b><br/>
                         {person.missing.length ? 'Postes manquants · ' + person.missing.join(' · ') : 'Tous les postes'}
+                    {person.missing.length>0 && <button type="button" className="block rounded-lg bg-[#066b9f] p-3 mt-2 text-white font-bold" disabled={retiring||loading} onClick={()=>updateStations(code,person)}>Compléter les postes de {person.username}</button>}
                     </p>)}
                 </div>}
                 <div className="space-y-3">
