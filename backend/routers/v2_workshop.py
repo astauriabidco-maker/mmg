@@ -749,11 +749,12 @@ async def rework_action(order_id: int, payload: ReworkAction, db: Session = Depe
 class RouteUpdate(BaseModel):
     revision: StrictInt
     positions: dict[int, list[str]]
+    confirmations: dict[int, str] | None = None
 
 
 @router.post("/orders/{order_id}/apply-route")
 async def apply_route(order_id: int, payload: RouteUpdate, db: Session = Depends(get_db),
                       current_user: dict = Depends(get_current_user)):
     return await mutate(db, lambda: service.apply_current_route(
-        db, order_id, payload.revision, payload.positions, current_user))
+        db, order_id, payload.revision, payload.positions, current_user, payload.confirmations))
 

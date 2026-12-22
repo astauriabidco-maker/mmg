@@ -25,6 +25,7 @@ from ..core.time import utcnow
 from .workshop_bureau import assess_exceptions, bureau_blockers, completed_exception_review, technical_snapshot
 from . import workshop_supervision as supervision, workshop_quality as quality
 from .workshop_materials import WORKSHOP_MATERIALS
+from .workshop_route_plan import plan_route
 
 
 def fail(detail, status=409):
@@ -212,6 +213,8 @@ def _load_execution_snapshot(db, position_ids):
     lots, shared_sessions, lot_times = lot_snapshot(db, [task.id for task in tasks])
     return {
         "active_lots": lots, "shared_sessions": shared_sessions, "lot_times": lot_times,
+        "route_events": {key for key, in db.query(m.WorkshopEvent.task_id).filter(
+            m.WorkshopEvent.task_id.in_([t.id for t in tasks])).distinct()},
         "worked_ids": {e.task_id for e in reviews},
         "incidents": {key: {"by": usernames.get(row.user_id), "at": iso(row.created_at)}
                       for key, row in incidents.items()},
@@ -506,6 +509,13 @@ def configured_route(snapshot, position, tasks):
             "route_changed": [s.code for s in stations if not is_optional_sav(s.code)] != [t.station for t in tasks]}
 
 
+def bureau_route(batch, snapshot, position):
+    tasks = snapshot["operations"].get(position.id, [])
+    route = configured_route(snapshot, position, tasks)
+    return plan_route(batch, tasks, snapshot, route.get("configured_route", []),
+                      supervision.approval(batch).get("approved"), supervision.delivery, digest)
+
+
 def historical_station(code):
     label = (code or "").partition("_")[2]
     return {"CONTROLE": "Contrôle", "EMBALLAGE": "Emballage", "SOUDURE": "Soudure",
@@ -548,8 +558,7 @@ def serialize_workshop_order(db, batch, snapshot=None, position_rows=None):
             "color": p.color, "system_type": p.system_type, "visual_url": p.visual_url,
             "source_page": p.source_page, "notes": p.notes, "instructions": position_instructions(p),
             **({"technical_hold": hold} if (hold := position_technical_hold(p)) else {}),
-            "route_candidate": batch.status in ("DRAFT", "TO_ASSIGN", "ASSIGNED", "IN_PROGRESS") and
-                not supervision.approval(batch).get("approved") and route_candidate(snapshot, operations(db, p.id, snapshot)),
+            **bureau_route(batch, snapshot, p),
             **configured_route(snapshot, p, operations(db, p.id, snapshot)),
             "operations": [serialize_task(db, task, now, snapshot) for task in operations(db, p.id, snapshot)]})
         # Display only the people already assigned to visible operations. Eligibility stays separate.
@@ -680,8 +689,7 @@ def list_orders(db, current_user, bureau=False):
             office_positions = {position.id: position for position in batch.positions}
             for entry in order["positions"]:
                 position = office_positions[entry["id"]]
-                entry.update(route_candidate=batch.status in ("DRAFT", "TO_ASSIGN", "ASSIGNED", "IN_PROGRESS") and
-                                 not supervision.approval(batch).get("approved") and route_candidate(snapshot, operations(db, position.id, snapshot)),
+                entry.update(**bureau_route(batch, snapshot, position),
                              reference=position.position_reference, system_type=position.system_type,
                              color=position.color, bureau_spec=bureau_position_spec(batch, position.position_reference))
         elif not bureau:
@@ -1684,7 +1692,7 @@ def revise_transmitted_openings(db, batch_id, payload, current_user):
     db.flush()
     return serialize_workshop_order(db, batch)
 
-def apply_current_route(db, order_id, revision, positions, current_user):
+def apply_current_route(db, order_id, revision, positions, current_user, confirmations=None):
     user = actor(db, current_user)
     if current_user.get("kiosk") or production_scope(user):
         fail("Accès Bureau requis", 403)
@@ -1703,23 +1711,26 @@ def apply_current_route(db, order_id, revision, positions, current_user):
     for key, p in selected.items():
         tasks = operations(db, key, snap)
         route = configured_route(snap, p, tasks)
-        codes = [s["code"] for s in route.get("configured_route", []) if not s["optional"]]
+        plan = bureau_route(batch, snap, p)
+        codes = plan.get("route_target")
+        confirmed = ((confirmations or {}).get(key) == plan.get("route_confirmation")
+                     if confirmations is not None else route_candidate(snap, tasks))
         if (value(p.material) not in WORKSHOP_MATERIALS or not codes or not route["route_changed"]
-                or codes != positions[key] or not route_candidate(snap, tasks)
+                or codes != positions[key] or not confirmed
                 or not any(not supervision.delivery(code) for code in codes)):
             fail("Parcours ou état modifié. Actualisez le dossier.")
         obsolete = [t for t in tasks if t.station not in codes]
         if obsolete and db.query(m.WorkshopEvent.id).filter(m.WorkshopEvent.task_id.in_([t.id for t in obsolete])).first():
             fail("Une opération à remplacer possède un historique.")
-        plans.append((p, tasks, codes, obsolete))
+        plans.append((p, tasks, codes, obsolete, plan["route_frozen"]))
     touch(db, batch, revision, user.username)
-    for p, tasks, codes, obsolete in plans:
+    for p, tasks, codes, obsolete, frozen in plans:
         before = [{"id": t.id, "code": t.station, "priority": t.priority} for t in tasks]
         keep = {t.station:t for t in tasks if t.station in codes}
-        for t in tasks:
+        for t in tasks[frozen:]:
             t.workshop_sequence = None
         db.flush()
-        for i, code in enumerate(codes):
+        for i, code in enumerate(codes[frozen:], start=frozen):
             t = keep.get(code)
             if t is None:
                 t = m.Planning(order_id=p.id, station=code, priority=batch.priority, completed_quantity=0,
@@ -1730,7 +1741,7 @@ def apply_current_route(db, order_id, revision, positions, current_user):
         db.flush()
         for t in obsolete:
             db.delete(t)
-        db.add(m.WorkshopEvent(request_id="route-"+uuid4().hex, task_id=keep[codes[0]].id,
+        db.add(m.WorkshopEvent(request_id="route-"+uuid4().hex, task_id=keep[codes[frozen]].id,
               user_id=user.id, action="bureau-route", payload_hash=digest(codes),
               response={"before":before, "after":codes, "position":p.position_reference,
                         "revision":batch.revision, "by":user.username}))
