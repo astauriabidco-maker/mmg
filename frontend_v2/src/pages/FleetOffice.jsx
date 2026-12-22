@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import api from '../services/api';
 
 const states = {
-  available: 'Disponible', maintenance: 'Entretien', blocked: 'Bloqué',
+  available: 'Disponible', maintenance: 'Entretien', blocked: 'Indisponible',
   review: 'À vérifier', out: 'En sortie', incident: 'Incident',
 };
 const checks = ['Carrosserie', 'Pneus et roues', 'Vitres et rétroviseurs', 'Propreté de la cabine', 'Papiers et équipement'];
@@ -77,18 +77,22 @@ export default function FleetOffice() {
     if (revisionsQuery.data) refetch();
   }, [revisionsQuery.data, refetch]);
   const save = useMutation({
-    mutationFn: body => api.post('/fleet/vehicles', body),
+    mutationFn: body => body.holdId
+      ? api.post('/fleet/vehicles/' + body.holdId + '/hold', { revision: body.revision })
+      : api.post('/fleet/vehicles', body),
     onSuccess: async () => { edit(null); await query.refetch(); },
   });
   const { vehicles = [], users = [], trips = [], changes = [], resources = [] } = query.data || {};
   const change = patch => edit({ ...v, ...patch, dirty: true });
   const choose = item => { save.reset(); edit(item); };
   const current = vehicles.find(item => item.id === v?.id);
-  const alerts = vehicles.filter(item => item.pending_review);
+  const alerts = vehicles.filter(item => item.pending_review || item.office_hold);
   useEffect(() => {
     if (current && !v.dirty && v.revision !== current.revision) edit(current);
   }, [current, v]);
-  const release = current?.pending_review && v?.status === 'available';
+  const closing = current?.status === 'available' && v?.closing;
+  const release = v?.status === 'available' && (closing || (current?.status !== 'available' &&
+    (current?.pending_review || current?.status === 'blocked')));
   const out = v?.status === 'out' || current?.status === 'out';
   const stale = v?.id && current?.revision !== v.revision;
   const locked = out || stale || save.isPending;
@@ -100,6 +104,8 @@ export default function FleetOffice() {
 .fo{color:#193755;padding:clamp(12px,2vw,28px);display:grid;gap:16px;overflow-wrap:anywhere;max-width:1440px;margin:auto}
 .fo .fo-alert{border-left:6px solid #aa261e;background:#fff2ec;color:#85251d;padding:16px;border-radius:10px}
 .fo .fo-alert button{margin-left:auto;background:#982923}
+.fo .fo-alert.fo-info{background:#fff5da;border-color:#bc6700;color:#7a4000}
+.fo .fo-info button{background:#935000}.fo button.fo-hold{background:#a32229;min-height:48px}
 .fo h1,.fo h2,.fo h3{font-weight:700}
 .fo h1{font-size:24px}.fo h2{font-size:19px;margin-bottom:12px}
 .fo-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
@@ -122,9 +128,9 @@ export default function FleetOffice() {
       <button className="fo-secondary" disabled={query.isFetching} onClick={() => query.refetch()}>Actualiser</button>
     </div>
     {revisionsQuery.isError && <p role="alert">Suivi automatique interrompu. Actualisez le parc.</p>}
-    {alerts.filter(item => !v || item.id === v.id).map(item => <div role="alert" key={item.id} className="fo-alert fo-row">
-      <div><strong>{item.name} · {item.plate} — {item.status === 'out' ? 'Incident en cours de trajet' : 'Départ suspendu'}</strong>
-        <p>{item.damage || 'Contrôle du Bureau requis'}</p></div>
+    {alerts.filter(item => !v || item.id === v.id).map(item => <div role="alert" key={item.id} className={item.status === "available" ? "fo-alert fo-info fo-row" : "fo-alert fo-row"}>
+      <div><strong>{item.name} · {item.plate} — {item.status === 'available' ? 'Anomalie signalée · Disponible' : item.status === 'out' ? (item.office_hold || item.unsafe ? 'Indisponible au retour' : 'Signalement en cours de trajet') : 'Départ suspendu'}</strong>
+        <p>{item.damage || 'Décision du Bureau · contrôle requis'}</p></div>
       {!v && <button onClick={() => choose(item)}>Examiner le signalement</button>}
     </div>)}
     {query.isLoading && <p>Chargement du parc…</p>}
@@ -151,6 +157,14 @@ export default function FleetOffice() {
         <h2 style={{ marginRight: 'auto' }}>{v.id ? current?.name || v.name : 'Nouveau véhicule'}</h2>
         <button type="button" className="fo-secondary" disabled={save.isPending} onClick={() => choose(null)}>Retour au parc</button>
       </div>
+      {current && ['available','out'].includes(current.status) && !current.office_hold && !current.unsafe &&
+        <div className="fo-row">
+          <button type="button" className="fo-hold" disabled={Boolean(stale || save.isPending || v.dirty)}
+            onClick={() => save.mutate({holdId: current.id, revision: current.revision})}>
+            {out ? 'Rendre indisponible au retour' : 'Rendre indisponible'}
+          </button>
+          <span>{v.dirty ? 'Enregistrez vos modifications avant de suspendre les départs.' : out ? 'Le conducteur pourra terminer sa restitution.' : 'Bloque immédiatement les nouveaux départs.'}</span>
+        </div>}
       {out && <p>Véhicule en sortie. Modification possible après le retour.</p>}
       {Boolean(stale) && <p role="alert">La fiche a changé. Revenez au parc et rouvrez-la.</p>}
       <fieldset disabled={Boolean(locked)}>
@@ -175,10 +189,12 @@ export default function FleetOffice() {
             {Object.entries(states).map(([k,s]) => <option key={k} value={k} disabled={k === 'out'}>{s}</option>)}
           </select></label>
         </div>
-        {current?.pending_review && !out && <div>
-          {release ? <label>Contrôle effectué avant remise en service
+        {(current?.pending_review || current?.status === 'blocked') && !out && <div>
+          {release ? <label>{closing ? "Traitement du signalement" : "Contrôle effectué avant remise en service"}
             <textarea required maxLength={1000} value={v.review_note || ''} onChange={e => change({ review_note: e.target.value })} />
-          </label> : <button type="button" onClick={() => change({status: 'available'})}>Préparer la remise en service</button>}
+          </label> : current.status === 'available' ?
+            <button type="button" onClick={() => change({closing: true, status:'available'})}>Traiter sans immobiliser</button>
+            : <button type="button" onClick={() => change({status: 'available'})}>Préparer la remise en service</button>}
         </div>}
         <label>Notes<textarea value={v.note || ''} onChange={e => change({ note: e.target.value })} /></label>
         <h3>Conducteurs autorisés</h3>
@@ -187,7 +203,7 @@ export default function FleetOffice() {
             drivers: e.target.checked ? [...v.drivers,u.id] : v.drivers.filter(id => id !== u.id),
           })} /> {u.name}{!u.pin && ' · sans PIN'}
         </label>)}</div>
-        {!out && !stale && <div><button type="submit" disabled={release && !v.review_note?.trim()}>{save.isPending ? 'Enregistrement…' : release ? 'Confirmer la remise en service' : 'Enregistrer'}</button></div>}
+        {!out && !stale && <div><button type="submit" disabled={release && !v.review_note?.trim()}>{save.isPending ? 'Enregistrement…' : release ? (closing ? 'Clôturer le signalement' : 'Confirmer la remise en service') : 'Enregistrer'}</button></div>}
       </fieldset>
       {save.isError && <p role="alert">{typeof detail === 'string' ? detail : 'Enregistrement impossible. Vérifiez la fiche et les autorisations.'}</p>}
     </form>}
@@ -203,7 +219,8 @@ export default function FleetOffice() {
         {revisions.map((c,i) => <article key={i}>
           <strong>{date(c.at)} · {c.actor} · {states[c.status]}</strong>
           <p>Assurance · {day(c.insurance)} · Entretien · {day(c.service)}</p>
-          {c.review_note && <p><b>Remise en service</b> · {c.resolved_damage && <>{c.resolved_damage} — </>}{c.review_note}</p>}
+          {c.hold_action && <p>Départs suspendus par le Bureau{c.office_hold && ' au retour'}</p>}
+          {c.review_note && <p><b>{c.review_action === 'close' ? 'Signalement traité' : 'Remise en service'}</b> · {c.resolved_damage && <>{c.resolved_damage} — </>}{c.review_note}</p>}
           <p>{c.note}</p>
         </article>)}
       </section>

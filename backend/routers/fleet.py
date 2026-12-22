@@ -171,16 +171,20 @@ def edit(f:Form,actor=Depends(office),db=db_dep):
         v=Vehicle(resource_id=r.id)
         db.add(v)
     pending=f.id is not None and needs_review(v)
-    release=pending and f.status=="available"
+    release=pending and f.status=="available" and (
+        v.status!="available" or bool(f.review_note.strip()))
+    if f.id is not None and v.status=="blocked" and f.status=="available":
+        release=True
     if release:
         ensure(f.review_note.strip(),"Indiquez le contrôle effectué avant la remise en service.",422)
+    was_unavailable=v.status!="available"
     v.plate=plate
     v.status=f.status
     prior=v.data or {}
     v.data=f.model_dump(mode="json",exclude={"id","revision","plate","status","resource_id","review_note"})
-    if pending and not release:
+    if not release and (pending or f.status=="blocked"):
         v.data["pending_review"]=True
-    if prior.get("damage") and f.status!="available":
+    if prior.get("damage") and not release:
         v.data["damage"]=prior["damage"]
     try:
         db.flush()
@@ -189,10 +193,36 @@ def edit(f:Form,actor=Depends(office),db=db_dep):
         raise HTTPException(409,"Véhicule ou ressource déjà enregistré.")
     snapshot={**v.data,**public(v)}
     if release:
-        snapshot.update(review_note=f.review_note.strip(),resolved_damage=prior.get("damage",""))
+        snapshot.update(review_action="close" if prior.get("damage") and not was_unavailable else "release",review_note=f.review_note.strip(),resolved_damage=prior.get("damage",""))
     db.add(Change(vehicle_id=v.id,actor=actor,at=now(),snapshot=snapshot))
     save(db)
     return public(v)
+
+class Hold(BaseModel):
+    revision: StrictInt
+
+
+@router.post("/vehicles/{vehicle_id}/hold")
+def hold(vehicle_id:int, request:Hold, actor=Depends(office), db=db_dep):
+    # Lock in the same order as confirm. Preserve an ongoing return inspection.
+    returns=db.query(Control).filter_by(vehicle_id=vehicle_id,kind="return",
+        revision=request.revision,completed=None).with_for_update().all()
+    v=db.query(Vehicle).filter_by(id=vehicle_id).with_for_update().first()
+    ensure(v and v.revision==request.revision and v.status in ("out","available")
+           and not v.data.get("office_hold"),"Fiche modifiée. Actualisez le parc.")
+    if v.status=="out":
+        v.data={**v.data,"office_hold":True}
+        for c in returns:
+            c.revision=v.revision+1
+    else:
+        v.status="blocked"
+        v.data={**v.data,"pending_review":True}
+    v.revision+=1
+    db.add(Change(vehicle_id=v.id,actor=actor,at=now(),
+        snapshot={**v.data,**public(v),"hold_action":True}))
+    save(db)
+    return public(v)
+
 
 class Login(BaseModel):
     vehicle_id:int
@@ -311,6 +341,7 @@ class Report(Reading):
     note:str=Field(max_length=800)
     signature:str=Field(max_length=300000,repr=False)
     severe:StrictBool=False
+    confirm_departure:StrictBool=False
     photos:dict[str,int]
 
 @router.post("/confirm")
@@ -324,7 +355,9 @@ def confirm(x:Report,x_fleet_token:str=Header(),db=db_dep):
     ensure(not bad or x.note.strip(),"Décrivez le problème.")
     data=dict(v.data)
     kind=c.kind
-    if kind=="start" and bad:
+    if kind=="start" and bad and not x.severe:
+        ensure(x.confirm_departure,"Actualisez la borne pour confirmer le départ avec une anomalie.")
+    if kind=="start" and x.severe:
         kind=c.kind="incident"
     ensure(kind=="incident" or REQUIRED_VIEWS.issubset(shots),"Les cinq vues sont nécessaires.")
     signature="data:image/png;base64,"+base64.b64encode(clean(x.signature,"PNG")).decode()
@@ -340,17 +373,20 @@ def confirm(x:Report,x_fleet_token:str=Header(),db=db_dep):
         reason=data.pop("reason")
         c.departure_id=data.pop("trip")
         data.pop("owner")
-        v.status="blocked" if x.severe or data.pop("unsafe",False) else "review" if bad or data.get("flag") else "available"
+        hold=data.pop("office_hold",False)
+        v.status="blocked" if x.severe or data.get("unsafe") or hold else "available"
+        if hold:
+            data["pending_review"]=True
         data.pop("flag",None)
         data.pop("unsafe",None)
     else:
         reason="Incident"
         if v.status=="out":
             data.update(flag=True,unsafe=x.severe or data.get("unsafe",False))
-        elif v.status not in ("blocked","maintenance"):
-            v.status="blocked" if x.severe else "incident"
+        elif x.severe and v.status!="maintenance":
+            v.status="blocked"
     if bad:
-        data["damage"]=x.note
+        data["damage"]=x.note.strip()
     if kind!="incident":
         data.update(km=x.km,fuel=x.fuel)
     v.data=data

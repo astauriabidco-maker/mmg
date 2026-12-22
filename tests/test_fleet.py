@@ -41,7 +41,7 @@ def auth(role="ADMIN"):
 
 vehicle=dict(name="Fourgon test",plate="ZZ-999-XX",km=123,fuel=75,status="available",
     drivers=[1],insurance="2099-01-01",note="Essai")
-report=dict(km=124,fuel=65,signature=bitmap("PNG"),checks=[True]*5,note="",reason="Garage",photos={})
+report=dict(confirm_departure=True,km=124,fuel=65,signature=bitmap("PNG"),checks=[True]*5,note="",reason="Garage",photos={})
 
 @pytest.fixture()
 def pair():
@@ -80,7 +80,7 @@ def test_cycle(pair):
     a,p=login(c,pin,"return")
     s=photos(c,p)
     assert c.post("/fleet/confirm",headers=a,json=dict(report,km=10,photos=s)).status_code==409
-    assert c.post("/fleet/confirm",headers=a,json=dict(report,km=250,photos=s,checks=[False]+[True]*4,note="Rayure")).json()["status"]=="review"
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,km=250,photos=s,checks=[False]+[True]*4,note="Rayure")).json()["status"]=="available"
     history=c.get("/fleet/office",headers=auth()).json()["trips"]
     assert len(history)==1 and history[0]["arrival"]["km"]==250
 
@@ -200,7 +200,7 @@ def test_optional_photo(pair,kind,slot):
         assert c.post("/fleet/confirm",headers=a,json=data).status_code==409
         data["note"]="Rayure"
     result=c.post("/fleet/confirm",headers=a,json=data).json()
-    expected={"start":"incident","return":"review"} if slot=="dommage" else {"start":"out","return":"available"}
+    expected={"start":"out","return":"available"}
     assert result["status"]==expected[kind]
 
 
@@ -215,7 +215,10 @@ def test_extra_never_replaces_required_or_cancels_anomaly(pair):
     assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=before,note="Rayure")).status_code==409
     assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=after)).status_code==409
     data=dict(report,photos=after,checks=[False]+[True]*4,note="Choc")
-    assert c.post("/fleet/confirm",headers=a,json=data).json()["status"]=="incident"
+    assert c.post("/fleet/confirm",headers=a,json=data).status_code==409
+    data["photos"]=optional(c,p,"compteur")
+    assert c.post("/fleet/confirm",headers=a,json=dict(data,confirm_departure=False)).status_code==409
+    assert c.post("/fleet/confirm",headers=a,json=data).json()["status"]=="out"
 
 
 @pytest.mark.parametrize("severe",[False,True])
@@ -226,13 +229,18 @@ def test_review_before_release(pair,severe):
     a,p=login(c,pin,"return")
     arrival=dict(report,photos=photos(c,p),checks=[False]+[True]*4,note="Rayure",severe=severe)
     result=c.post("/fleet/confirm",headers=a,json=arrival)
-    assert result.json()["status"]==("blocked" if severe else "review")
+    assert result.json()["status"]==("blocked" if severe else "available")
     assert c.get("/fleet/office/revisions",headers=auth("OPERATOR")).status_code==403
     def office():
         return c.get("/fleet/office",headers=auth()).json()
     def update(**kw):
         return c.post("/fleet/vehicles",json={**office()["vehicles"][0],**kw},headers=auth())
     assert office()["vehicles"][0]["pending_review"]
+    if not severe:
+        assert c.get("/fleet/drivers?vehicle_id=1&kind=start").json()
+        assert update(note="modification").is_success
+        assert office()["vehicles"][0]["damage"]=="Rayure"
+        assert update(status="blocked").is_success
     assert update(status="available",review_note="  ").status_code==422
     assert update(status="maintenance").is_success
     assert update(status="available").status_code==422
@@ -258,3 +266,45 @@ def test_severe_incident_during_trip(pair):
     assert c.post("/fleet/vehicles",json=dict(item,status="available",review_note="Test"),headers=auth()).status_code==409
     a,p=login(c,pin,"return")
     assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=photos(c,p))).json()["status"]=="blocked"
+
+
+def test_office_hold_and_alert(pair):
+    c,pin=pair
+    a,p=login(c,pin,"incident")
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,note="Rayure")).json()["status"]=="available"
+    a,p=login(c,pin)
+    def item():
+        return c.get("/fleet/office",headers=auth()).json()["vehicles"][0]
+    assert item()["pending_review"]
+    rev=dict(revision=item()["revision"])
+    path="/fleet/vehicles/1/hold"
+    assert c.post(path,headers=auth("OPERATOR"),json=rev).status_code==403
+    assert c.post(path,headers=auth(),json=rev).is_success
+    assert c.post(path,headers=auth(),json=rev).status_code==409
+    assert c.post("/fleet/confirm",headers=a,json=report).status_code==403
+    assert not c.get("/fleet/drivers?vehicle_id=1&kind=start").json()
+    assert c.post("/fleet/vehicles",headers=auth(),json=dict(item(),status="available",review_note="Vérifié")).is_success
+    assert not item()["pending_review"]
+
+
+def test_hold_does_not_interrupt_return(pair):
+    c,pin=pair
+    a,p=login(c,pin)
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=photos(c,p))).is_success
+    a,p=login(c,pin,"return")
+    shots=photos(c,p)
+    rev=c.get("/fleet/office",headers=auth()).json()["vehicles"][0]["revision"]
+    assert c.post("/fleet/vehicles/1/hold",headers=auth(),json=dict(revision=rev)).is_success
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=shots)).json()["status"]=="blocked"
+
+
+def test_close_without_hold(pair):
+    c,pin=pair
+    a,p=login(c,pin,"incident")
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,note="Rayure")).is_success
+    v=c.get("/fleet/office",headers=auth()).json()["vehicles"][0]
+    assert c.post("/fleet/vehicles",headers=auth(),json=dict(v,review_note="Constat")).is_success
+    dashboard=c.get("/fleet/office",headers=auth()).json()
+    assert not dashboard["vehicles"][0]["pending_review"]
+    assert dashboard["changes"][0]["review_action"]=="close"
+    login(c,pin)

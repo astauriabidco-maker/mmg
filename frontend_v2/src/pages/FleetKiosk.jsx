@@ -4,7 +4,7 @@ import logo from '../assets/mmg-make-metal.webp'
 import {FleetPhotos} from './FleetPhotos'
 import './fleet.css'
 
-const states={available:['Disponible',CheckCircle],out:['En déplacement',Truck],review:['Retour à contrôler',Clock],maintenance:['En entretien',Wrench],incident:['Incident signalé',AlertTriangle],blocked:['Immobilisé',Ban]}
+const states={available:['Disponible',CheckCircle],out:['En déplacement',Truck],review:['Retour à contrôler',Clock],maintenance:['En entretien',Wrench],incident:['Incident signalé',AlertTriangle],blocked:['Indisponible',Ban]}
 const checks=['Carrosserie','Pneus et roues','Vitres et rétroviseurs','Propreté de la cabine','Papiers et équipement']
 const motives=['Livraison','Approvisionnement','Intervention chantier','Garage','Déplacement professionnel','Autre']
 const names={start:'Prendre un véhicule',return:'Restituer un véhicule',incident:'Signaler un incident'}
@@ -106,13 +106,13 @@ export default function FleetKiosk(){
   const shots=await reloadPhotos()
   if(shots.dommage!==form.photos.dommage || shots.complement!==form.photos.complement)throw Error('Photo facultative modifiée. Vérifiez le choix avant de signer.')
   if(bad&&!form.note.trim())throw Error('Précisez le dommage ou le problème.')
-  if(kind!=='incident'&&!(kind==='start'&&bad)&&!['avant','arriere','gauche','droite','compteur'].every(key=>shots[key]))throw Error('Les cinq photos sont nécessaires.')
+  if(kind!=='incident'&&!(kind==='start'&&form.severe)&&!['avant','arriere','gauche','droite','compteur'].every(key=>shots[key]))throw Error('Les cinq photos sont nécessaires.')
   go('sign')
  })}
  function confirm(signature){run(async()=>{
   if(!signature)throw Error('Veuillez signer avant de valider.')
-  const result=await api('confirm',{...form,km:+form.km,signature},{'X-Fleet-Token':session.secret})
-  reset(v.plate+' · '+({start:'Départ enregistré',return:'Retour enregistré',incident:'Incident enregistré · Aucun départ autorisé'})[result.kind]+' · '+states[result.status][0])
+  const result=await api('confirm',{...form,confirm_departure:kind==="start"&&!form.severe,km:+form.km,signature},{'X-Fleet-Token':session.secret})
+  reset(v.plate+' · '+({start:'Départ enregistré',return:'Retour enregistré',incident:'Signalement enregistré'})[result.kind]+' · '+states[result.status][0])
  })}
  const visible=cars.filter(c=>!filter||filter==='incident'||c.status===(filter==='start'?'available':'out'))
  const qty=Object.keys(form.photos||{}).length
@@ -155,12 +155,12 @@ export default function FleetKiosk(){
  {kind!=='incident'&&notes}</div>
  <div className="panel"><div className="line"><h2>{kind==='incident'?'Signalement':'Vérifiez les 5 points'}</h2>{photoButton}</div>
  {kind==='incident'?notes:checks.map((t,i)=><div className="line test" key={t}><b>{t}</b>{[true,false].map(ok=><button key={String(ok)} className={form.checks[i]===ok?ok?'available':'review':''} onClick={()=>change({checks:form.checks.map((x,j)=>j===i?ok:x)})}>{ok?'Conforme':'Anomalie'}</button>)}</div>)}
- <p>{extra&&<strong className={form.photos.dommage?'incident':'selected'}>{extra}</strong>}{kind==='start'&&bad?'Anomalie · Seul un signalement sera enregistré. Départ suspendu.':kind==='incident'?'Le Bureau pourra consulter votre signalement.':form.photos.dommage?'Décrivez le dommage. Le Bureau contrôlera le véhicule.':qty>=5&&!form.photos.dommage?'Vérifiez les cinq vues avant la signature.':'Prenez les cinq photos avant la signature.'}</p>
+ <p>{extra&&<strong className={form.photos.dommage?'incident':'selected'}>{extra}</strong>}{kind==='start'&&form.severe?'Immobilisation demandée · Départ suspendu.':form.severe?'Immobilisation demandée au Bureau.':bad?'Décrivez le problème. Le Bureau sera averti sans blocage automatique.':qty>=5&&!form.photos.dommage?'Vérifiez les cinq vues avant la signature.':'Prenez les cinq photos avant la signature.'}</p>
  <button className="primary" disabled={busy} onClick={review}>Relire et signer →</button></div></div></>}
- {step==='sign'&&<div className="duo"><div className="panel"><h2>{bad&&kind==='start'?'Incident · Départ suspendu':kind==='start'?'Décharge de prise en charge':kind==='return'?'Décharge de restitution':'Signalement'}</h2>
+ {step==='sign'&&<div className="duo"><div className="panel"><h2>{form.severe&&kind==='start'?'Incident · Départ suspendu':kind==='start'?'Décharge de prise en charge':kind==='return'?'Décharge de restitution':'Signalement'}</h2>
  <p>{new Date().toLocaleString('fr-FR')} · {form.reason}</p><b>{number(form.km)} km · {form.fuel} % · {qty} photo(s) {extra&&'· '+extra}</b>
  {kind!=='incident'&&checks.map((t,i)=><div key={t} className="line">{t}<b>{form.checks[i]?'Conforme':'Anomalie'}</b></div>)}
- <p>{form.note}</p>{form.severe&&<b>Immobilisation demandée</b>}<button onClick={()=>{warn('');go(kind==='incident'?'issue':'check')}}>Modifier le contrôle</button></div>
+ <p>{form.note}</p>{bad&&!form.severe&&kind==='start'&&<b>Vous confirmez le départ avec signalement au Bureau.</b>}{form.severe&&<b>Immobilisation demandée</b>}<button onClick={()=>{warn('');go(kind==='incident'?'issue':'check')}}>Modifier le contrôle</button></div>
  <Signature send={confirm} busy={busy}/></div>}
  </>}</main>
 }

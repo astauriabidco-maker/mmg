@@ -194,7 +194,7 @@ export function FleetPhone() {
             <p>Que montre cette photo ?</p>
             <button style={button} disabled={busy} onClick={() => load({ slot:'complement', image })}>Photo complémentaire</button>
             <button style={{...button, background:'#aa252c'}} disabled={busy} onClick={() => load({ slot:'dommage', image })}>Signaler un dommage</button>
-            <p>Un dommage suspend le départ et nécessite une description sur la borne.</p>
+            <p>Décrivez le dommage sur la borne. Le signalement seul ne bloque pas le départ.</p>
           </div> : <button style={button} disabled={busy} onClick={() => load({ slot, image })}>Valider</button>)}
           {(image || slot !== missing(data.photos)) && <button style={secondary} disabled={busy} onClick={() => { preview(null); select(missing(data.photos)); warn('') }}>Annuler</button>}
         </> : <p>Les cinq vues sont enregistrées. {data.photos.dommage ? 'Dommage signalé. Décrivez-le sur la borne.' : data.photos.complement ? 'Photo complémentaire reçue. Revenez à la borne.' : 'Ajoutez une photo facultative ou revenez à la borne.'}</p>}
