@@ -43,9 +43,25 @@ export default function FleetKiosk(){
  useEffect(()=>{
   if(step!=='home')return
   let alive=true
+  // A shared kiosk can stay open across deployments. Never interrupt a PIN,
+  // photo transfer or signature. Only refresh an idle home screen.
+  const entry=document.querySelector('script[type="module"][src]')?.getAttribute('src')
+  async function checkVersion(){
+   if(!entry || document.hidden || !alive)return
+   try{
+    const response=await fetch(location.pathname,{cache:'no-store',headers:{Accept:'text/html'}})
+    if(!response.ok || response.redirected)return
+    const html=await response.text()
+    const next=html.match(/<script[^>]+src=["'](\/assets\/index-[\w-]+\.js)["']/)?.[1]
+    if(alive && next && next!==entry && !document.hidden)location.reload()
+   }catch{ /* Keep the last working shell if the network is unavailable. */ }
+  }
+  checkVersion()
+  const versionTimer=setInterval(checkVersion,60000)
+  document.addEventListener('visibilitychange',checkVersion)
   const refresh=()=>api('vehicles').then(rows=>{if(alive)list(rows)}).catch(()=>{if(alive)warn('Impossible de charger le parc.')})
   refresh();const t=setInterval(refresh,20000)
-  return ()=>{alive=false;clearInterval(t)}
+  return ()=>{alive=false;clearInterval(t);clearInterval(versionTimer);document.removeEventListener("visibilitychange",checkVersion)}
  },[step])
  function reset(msg=''){
   if(session&&!msg)api('cancel',{}, {'X-Fleet-Token':session.secret}).catch(()=>{})

@@ -23,28 +23,51 @@ async function api(token, body, id) {
   return id ? response.blob() : response.json()
 }
 
-function Thumb({ token, id }) {
+function Thumb({ token, id, label }) {
   const [src, set] = useState()
+  const [failed, fail] = useState(false)
   useEffect(() => {
-    let live = true, url
-    api(token, null, id).then(blob => {
-      if (live) set(url = URL.createObjectURL(blob))
-    }).catch(() => {})
-    return () => { live = false; if (url) URL.revokeObjectURL(url) }
+    let live = true, url, timer, attempts = 0
+    async function fetchPreview() {
+      try {
+        const blob = await api(token, null, id)
+        if (!live) return
+        const thumb = new Image()
+        url = URL.createObjectURL(blob)
+        thumb.src = url
+        await thumb.decode()
+        if (live) { fail(false); set(url) }
+      } catch {
+        if (url) URL.revokeObjectURL(url)
+        if (!live) return
+        fail(true)
+        if (++attempts < 5) timer = setTimeout(fetchPreview, 1000 * attempts)
+      }
+    }
+    fetchPreview()
+    return () => { live = false; clearTimeout(timer); if (url) URL.revokeObjectURL(url) }
   }, [token, id])
-  return src ? <img src={src} alt="" style={{ width: '100%', height: 66, objectFit: 'cover', borderRadius: 6 }} /> : null
+  return src ? <img src={src} alt={label} style={{width:'100%',height:66,objectFit:'cover',borderRadius:6}} />
+    : <small>{failed ? 'Aperçu indisponible' : 'Chargement…'}</small>
+}
+
+function Summary({ photos }) {
+  const count = required.filter(key => photos?.[key]).length
+  const extra = Boolean(photos?.complement || photos?.dommage)
+  return <>
+    <div role="status" style={{color:'#075379',fontWeight:700}}>
+      {count} / 5 vues obligatoires{extra && ' · +1 facultative'}
+    </div>
+    <progress aria-label="Vues obligatoires reçues" value={count} max={5} style={{width:'100%',accentColor:'#008266'}} />
+  </>
 }
 
 function Header({ plate, name, photos }) {
-  const count = required.filter(key => photos?.[key]).length
   return <>
     <img src={logo} alt="MMG" style={{ width: 106, margin: '0 auto', display: 'block' }} />
     <h2 style={{ margin: '10px 0 0' }}>{plate}</h2>
     <div>{name}</div>
-    <div role="status" style={{ color: '#075db3', fontWeight: 700, marginTop: 12 }}>
-      {count} / 5 vues reçues
-    </div>
-    <progress aria-label="Vues obligatoires reçues" value={count} max={5} style={{ width: '100%', accentColor: '#075db3' }} />
+    <Summary photos={photos} />
   </>
 }
 
@@ -52,10 +75,12 @@ function Photos({ token, photos, choose }) {
   return <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 6, margin: '16px 0' }}>
     {slots.map(slot => {
       const key = slot === "extra" ? (photos?.dommage ? "dommage" : photos?.complement ? "complement" : slot) : slot
+      const label = key === 'complement' ? 'Photo complémentaire' : key === 'dommage' ? 'Dommage signalé' : labels[key]
+      const warning = key === 'dommage'
       return <button type="button" key={key} disabled={!choose} onClick={() => choose(slot)}
-      style={{ border: 0, borderRadius: 10, padding: 6, background: '#edf5ff', color: '#123b68', minHeight: 52, fontSize: 14, overflowWrap: 'anywhere' }}>
-      {photos?.[key] && <Thumb key={photos[key]} token={token} id={photos[key]} />}
-      <div>{photos?.[key] && '✓ '}{key === 'complement' ? 'Photo complémentaire' : key === 'dommage' ? 'Dommage signalé' : labels[key]}</div>
+      style={{ border: 0, borderRadius: 10, padding: 6, background: warning ? '#ffebeb' : '#edf5ff', color: warning ? '#982029' : '#123b68', minHeight: 52, fontSize: 14, overflowWrap: 'anywhere' }}>
+      {photos?.[key] && <Thumb key={photos[key]} token={token} id={photos[key]} label={label} />}
+      <div>{photos?.[key] && '✓ '}{label}</div>
       {key === 'dommage' && <small style={{color:'#a6232c'}}>À préciser sur la borne</small>}
     </button>})}
   </div>
@@ -97,8 +122,7 @@ export function FleetPhotos({ session, onClose }) {
     </section>
     <section className="panel">
       <h2>Photos reçues</h2>
-      <b role="status">{required.filter(k=>data?.photos[k]).length} / 5 vues reçues</b>
-      <progress max={5} value={required.filter(k=>data?.photos[k]).length}/>
+      <Summary photos={data?.photos} />
       {error && <p role="alert">{error}</p>}
       <Photos token={token} photos={data?.photos} />
       <p>Pour refaire une vue, touchez-la sur le téléphone.</p>
