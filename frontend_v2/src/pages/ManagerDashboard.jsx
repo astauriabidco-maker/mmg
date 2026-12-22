@@ -24,7 +24,7 @@ import ScheduleDashboard from './ScheduleDashboard';
 import WorkshopDispatchPage from './WorkshopDispatchPage';
 import WorkshopSignalBadges, { WorkshopSignalLegend } from '../components/WorkshopSignalBadges';
 import { isBlocked, operationSignals, stationSignals } from '../utils/workshopSignals';
-import { canAccessManagerView, getDefaultManagerView } from '../utils/roleNavigation';
+import { canAccessManagerView, getDefaultManagerView, userHasPermission, userHasAnyRole } from '../utils/roleNavigation';
 
 const brandedManagementViews = new Set([
     'atelier-production', 'workshop-dispatch', 'dashboard', 'live', 'workshop_supervisor',
@@ -261,6 +261,8 @@ export default function ManagerDashboard() {
                     </div>
 
                     <div className="flex items-center gap-4">
+                        {userHasAnyRole(user,['ADMIN','MANAGER','SUPER_ADMIN']) && userHasPermission(user,'SALES_EDIT') &&
+                            <Link className="inline-flex items-center min-h-11 px-4 rounded-lg bg-[#066b9f] text-white font-bold hover:bg-[#004d76]" to="/bureau">← Mon Bureau</Link>}
                         <div className="flex items-center gap-3">
                             <span className="relative flex h-3 w-3">
                                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>

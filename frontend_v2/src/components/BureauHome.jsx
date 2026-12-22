@@ -1,5 +1,7 @@
 import React,{useState} from 'react';
-import {Menu,Search,ArrowRight,Plus,ChevronRight,ChevronDown,RefreshCw,AlertOctagon,CalendarClock,ClipboardCheck,Truck,FolderOpen} from 'lucide-react';
+import {Factory,Package,Briefcase,ShoppingCart,Landmark,Menu,Search,ArrowRight,Plus,ChevronRight,ChevronDown,RefreshCw,AlertOctagon,CalendarClock,ClipboardCheck,Truck,FolderOpen} from 'lucide-react';
+import {userHasPermission} from '../utils/roleNavigation';
+import {dueInDays} from '../utils/workshopSignals';
 import {planRows} from '../utils/bureauPlanning';
 import './bureau-home.css';
 
@@ -49,8 +51,22 @@ export default function BureauHome({user,workshop,production,tiles,drafts,refres
   const plans=material=>data?planRows(data.tracking,data.orders,material,''):[];
   const rows=plans('');
   const delivery=tiles.find(t=>t.key==='delivery');
+  const [more,setMore]=useState(false);
+  const allow=p=>userHasPermission(user,p);
+  const shortcuts=[
+    ['stock','Stocks et inventaires',Package,'STOCK_VIEW','stock&stockMenu=management-home'],
+    ['crm','Commerce et CRM',Briefcase,'SALES_VIEW','crm'],
+    ['purchases','Achats et réceptions',ShoppingCart,'PURCHASES_VIEW','purchases'],
+    ['finance','Finance et comptabilité',Landmark,'ACC_VIEW','accounting']
+  ].map(([key,title,Icon,permission,view])=>({key,title,Icon,view,enabled:allow(permission)}));
+  const modules=['import','review','workshop','alerts','stock','crm','purchases','delivery','fleet','finance']
+    .map(key=>key==='workshop'?{key,title:'Atelier & Production',Icon:Factory}:
+      shortcuts.find(s=>s.key===key)||tiles.find(t=>t.key===key));
+
+  const upcoming=(delivery.rows||[]).filter(r=>r.planned&&(dueInDays(r.planned)??-1)>=0&&
+    !['DELIVERED','RETURNED'].includes(r.status)).sort((a,b)=>a.planned.localeCompare(b.planned));
   const actions=[
-    ...rows.filter(r=>r.blocked).map(r=>[1,r,AlertOctagon,r.held?'Validation technique':'Blocage atelier','Examiner',{dossier:String(r.id)}]),
+    ...rows.filter(r=>r.blocked).map(r=>[1,r,AlertOctagon,r.held?'Validation technique':'Blocage atelier','Examiner',{dossier:String(r.id),tab:r.held?'3':'1'}]),
     ...rows.filter(r=>r.late).map(r=>[2,r,CalendarClock,'Retard de '+(-r.days)+' j',
       data.planning.some(p=>p.id===r.id)?'Planifier':'Examiner',
       data.planning.some(p=>p.id===r.id)?{file:'planning',q:'AT-'+r.id}:{dossier:String(r.id)}]),
@@ -62,22 +78,32 @@ export default function BureauHome({user,workshop,production,tiles,drafts,refres
   const pages=Math.max(1,Math.ceil(filtered.length/4));
   const index=Math.min(page,pages-1);
   return <div className="bh">
-    <header><button className="menu" onClick={()=>navigate('/manager')} aria-label="Menu général"><Menu/></button>
+    <header><button className="menu" onClick={()=>setMore(!more)} aria-expanded={more} aria-label="Menu général"><Menu/></button>
       <img alt="MMG Make Metal" src={logo}/><strong>Bureau</strong>
       <label><Search/><input type="search" placeholder="Rechercher dans les priorités…" aria-label="Rechercher dans les priorités"
         value={term} onChange={e=>{search(e.target.value);go(0);select(0);if(!visible)toggle(true)}}/></label>
       <button onClick={refresh} aria-label="Actualiser" disabled={busy}><RefreshCw/></button>
-      <button className="user" onClick={()=>navigate('/manager')} title="Menu général"><b>{name.slice(0,2).toUpperCase()}</b>{name}<ChevronRight/></button>
+      <button className="user" onClick={()=>setMore(!more)} title="Menu général"><b>{name.slice(0,2).toUpperCase()}</b>{name}<ChevronRight/></button>
     </header>
+    {more&&<div className="bh-menu">
+      {tiles.filter(t=>['planning','tracking','quality','performance','finished'].includes(t.key)).map(t=>
+        <button key={t.key} onClick={()=>setParams({file:t.key})}>{t.title}</button>)}
+      <button onClick={()=>navigate(dispatch)}>Commandes atelier</button>
+      <button onClick={()=>navigate('/manager?view=config')}>Paramètres et accès</button>
+      <button onClick={()=>navigate('/manager')}>Menu complet</button>
+      <button onClick={()=>setMore(false)}>Fermer</button>
+    </div>}
     <main>
       <div className="top"><div><h1>Mon bureau</h1><p>{dateFormat.format(new Date())}</p></div>
-        <button className="all" onClick={()=>navigate(dispatch)}><FolderOpen/> Tous les dossiers <ArrowRight/></button></div>
-      <nav aria-label="Modules du Bureau">{tiles.map(({key,title,Icon,label,rows,urgent,source})=>
+        <button className="all" onClick={()=>setParams({file:"all"})}><FolderOpen/> Tous les dossiers <ArrowRight/></button></div>
+      <nav aria-label="Modules du Bureau">{modules.map(({key,title,Icon,label,rows,urgent,source,view,enabled})=>
         <button key={key} className={'bureau-tile '+(key==='import'?'primary':key==='alerts'?'danger':'')}
-          title={label+(urgent?' · '+urgent+' en alerte':'')} onClick={()=>key==='import'?onImport():setParams({file:key})}>
-          <Icon/><span>{title}</span><i>{key==='import'?<Plus/>:source.isError?<small>Indisponible</small>:<strong>{rows?.length??'—'}</strong>}</i>
+          disabled={enabled===false} title={enabled===false?'Accès non autorisé':(label||title)+(urgent?' · '+urgent+' en alerte':'')} onClick={()=>view?navigate('/manager?view='+view):key==='import'?onImport():setParams({file:key})}>
+          <Icon/><span>{title}</span><i>{key==='import'?<Plus/>:enabled===false?<small>Accès limité</small>:!source?<ArrowRight/>:source.isError?<small>Indisponible</small>:<strong>{rows?.length??'—'}</strong>}</i>
         </button>)}</nav>
-      <div className="dash"><h2>Vue d’ensemble</h2><button className="all" id="toggle" aria-expanded={visible}
+      <div className="dash"><h2>Vue d’ensemble</h2><button className="all more-links" aria-expanded={more} onClick={()=>setMore(!more)}>Autres modules <ChevronDown/></button>{upcoming.length>0&&<button className="all next-delivery" onClick={()=>setParams({file:'delivery',tri:'date'})}>
+        <Truck/>Prochaine livraison · {upcoming[0].planned.slice(0,10).split('-').reverse().join('/')}</button>}
+      <button className="all" id="toggle" aria-expanded={visible}
         onClick={()=>toggle(!visible)}><ChevronDown/>{visible?'Masquer':'Afficher'} le tableau de bord</button></div>
       {visible&&<div id="summary">
         <div className="kpis">{labels.map((label,i)=><button key={label} data-filter={i} aria-pressed={i===filter}
@@ -90,18 +116,18 @@ export default function BureauHome({user,workshop,production,tiles,drafts,refres
               filtered.slice(index*4,index*4+4).map(([type,r,Icon,title,cta,params])=>
                 <div className="item" key={type+'-'+r.id}>
                   <span className={'icon '+['','red','amber','purple','teal'][type]}><Icon/></span>
-                  <div><strong>{title}</strong><small>{r.title}</small></div>
+                  <div><strong>{title}</strong><button className="job-link" onClick={()=>setParams({dossier:params.dossier||String(r.id)})}>{r.title}</button></div>
                   <button onClick={()=>setParams(params)}>{cta}<ChevronRight/></button>
                 </div>)}
             {data&&!filtered.length&&<p>{delivery.source.isError&&(!filter||filter===4)?'Livraisons indisponibles':'Aucune priorité à afficher.'}</p>}
           </section>
           <Production source={production}/>
-          <section className="work"><div className="bar"><h2>Ateliers</h2><button className="all" onClick={()=>setParams({file:'tracking'})}>Suivi <ArrowRight/></button></div>
+          <section className="work"><div className="bar"><h2>Ateliers</h2><button className="all" onClick={()=>setParams({file:'workshop'})}>Suivi <ArrowRight/></button></div>
             <div className="meters"><small>Opérations terminées</small>{shops.map(([code,label])=>{
               const folding=code==='PLIAGE';
               const stats=folding?(production.isError?null:production.data?.folding):data&&plans(code).reduce(
                 (a,r)=>({done:a.done+r.done,total:a.total+r.total}),{done:0,total:0});
-              return <button key={code} onClick={()=>folding?navigate(dispatch+'&activite=PLIAGE'):setParams({file:'tracking',atelier:code})}>
+              return <button key={code} disabled={folding&&!allow("planning:assign")} onClick={()=>folding?navigate(dispatch+'&activite=PLIAGE'):setParams({file:'workshop',atelier:code})}>
                 {label}<progress value={stats?.done||0} max={stats?.total||1}/><b>{stats?.total?stats.done+' / '+stats.total:'—'}</b>
               </button>;
             })}</div>

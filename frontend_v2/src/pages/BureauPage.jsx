@@ -8,9 +8,11 @@ import logo from '../assets/mmg-make-metal.webp';
 import WorkshopBureauDialog from '../components/WorkshopBureauDialog';
 import BureauFile from '../components/BureauFile';
 import WorkshopImportDialog from '../components/WorkshopImportDialog';
+import {dueInDays} from '../utils/workshopSignals';
 import {hasRemainder,workshopQueues,deliveryRows,fleetRows} from '../utils/bureauQueues';
 import BureauPlanning from '../components/BureauPlanning';
 import './bureau.css';
+import BureauWorkshop from '../components/BureauWorkshop';
 import BureauHome from '../components/BureauHome';
 
 const entries=[
@@ -68,7 +70,8 @@ export default function BureauPage(){
   const fleet=useSource('fleet','/fleet/office',fleetRows);
   const detail=useSource('file','/v2/workshop/orders/'+id+'?bureau=true',o=>o,!!id);
   const {user}=useAuth();
-  const home=!id&&!entries.some(([key])=>key!=='import'&&key===params.get('file'));
+  const board=['workshop','all'].includes(params.get('file'));
+  const home=!board&&!id&&!entries.some(([key])=>key!=='import'&&key===params.get('file'));
   const production=useSource('production','/v2/workshop/bureau-production',o=>o,home);
   const sources=[workshop,delivery,fleet,...(home?[production]:[]),...(id?[detail]:[])];
   const drafts=[];
@@ -83,34 +86,40 @@ export default function BureauPage(){
     const source=key==='delivery'?delivery:key==='fleet'?fleet:workshop;
     const rows=source.isError?null:key==='delivery'?source.data?.filter(d=>d.active).concat(drafts):key==='fleet'?source.data:source.data?.[key];
     const sorted=rows && [...rows].sort((a,b)=>rank[a.tone]-rank[b.tone]);
+    if(key==='delivery'&&params.get('tri')==='date'&&sorted){
+      const upcoming=sorted.filter(r=>(dueInDays(r.planned)??-1)>=0&&!['DELIVERED','RETURNED'].includes(r.status));
+      sorted.splice(0,sorted.length,...upcoming.sort((a,b)=>a.planned.localeCompare(b.planned)));
+    }
     const urgent=sorted?.filter(r=>r.tone).length;
     return {key,title,Icon,label,rows:sorted,urgent,source};
   });
   const selected=tiles.find(t=>t.key===params.get('file')&&t.key!=='import');
   const open=id=>setParams({...Object.fromEntries(params),dossier:String(id)});
-  const back=()=>{const next=new URLSearchParams(params);next.delete('dossier');setParams(id&&selected?next:{});};
+  const back=()=>{const next=new URLSearchParams(params);next.delete('dossier');next.delete('tab');
+    setParams(id&&(selected||board)?next:params.get('from')==='workshop'?
+      {file:'workshop',vue:params.get('originView')||'live',atelier:params.get('atelier')||'',q:params.get('originQuery')||'',page:params.get('originPage')||'1'}:{});};
   const refresh=()=>sources.forEach(q=>q.refetch());
-  return <>{home?<BureauHome user={user} workshop={workshop} production={production} tiles={tiles}
+  return <>{board&&!id?<BureauWorkshop {...{user,workshop,params,setParams,navigate,dispatch,logo}}/>:home?<BureauHome user={user} workshop={workshop} production={production} tiles={tiles}
     drafts={drafts} refresh={refresh} busy={sources.some(s=>s.isFetching)} navigate={navigate}
     dispatch={dispatch} setParams={setParams} onImport={()=>setImporting(true)} logo={logo}/>
     :<div className="office-mmg">
-    <header><img src={logo} alt="MMG"/><button onClick={()=>setParams({})}>Accueil Bureau</button>
+    <header><img src={logo} alt="MMG"/><button onClick={()=>setParams({})}>Mon Bureau</button><button onClick={()=>setParams({file:"all"})}>Tous les dossiers</button>
       <Link to="/manager">Menu général</Link><button className="refresh" onClick={refresh} disabled={sources.some(s=>s.isFetching)}><RefreshCw size={18}/>Actualiser</button>
     </header>
     <main>
       <div className="bureau-row"><h1>{id?'Fiche chantier':selected?.title||'Piloter les chantiers'}</h1>
-        {id||selected?<button onClick={back}>{id&&selected?'Retour à la liste':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
-      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile refresh={()=>Promise.all([delivery.refetch(),detail.refetch(),workshop.refetch()])} initialTab={selected?.key==='quality'?3:selected?.key==='delivery'?5:0} onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>Number.isInteger(d.positionId)&&p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
+        {id||selected?<button onClick={back}>{id&&(selected||board)?'Retour à la liste':params.get('from')==='workshop'?'Atelier & Production':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
+      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile refresh={()=>Promise.all([delivery.refetch(),detail.refetch(),workshop.refetch()])} initialTab={['1','3','5'].includes(params.get('tab'))?Number(params.get('tab')):selected?.key==='quality'?3:selected?.key==='delivery'?5:0} onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>Number.isInteger(d.positionId)&&p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
       :selected && ['planning','tracking'].includes(selected.key) && selected.rows ?
         <BureauPlanning key={selected.key} rows={selected.rows} orders={workshop.data.orders}
           tracking={selected.key==='tracking'} open={open} refresh={()=>workshop.refetch()}/>
       :selected?<section className="bureau-panel">
-        <div className="bureau-row"><h2>{selected.label} {selected.rows && '· '+selected.rows.length}</h2>
+        <div className="bureau-row"><h2>{selected.key==='delivery'&&params.get('tri')==='date'?'Livraisons à venir':selected.label} {selected.rows && '· '+selected.rows.length}</h2>
           <Link className="bureau-primary" to={links[selected.key]||dispatch}>{selected.key==='fleet'?'Gérer le parc':selected.key==='delivery'?'Ouvrir la logistique':'Commandes atelier'}</Link></div>
         {selected.key==='finished'&&<p>Fin en atelier uniquement. Livraison et réserves à vérifier séparément.</p>}
         {selected.key==='performance'&&<p>Les temps incluent les lots partagés. La marge nécessite les coûts réels et une commande commerciale liée.</p>}
         {!selected.rows?<p role="status">{state(selected.source)}</p>:!selected.rows.length?<p>Aucun élément dans cette liste.</p>:selected.rows.map(r=>
-          <div className="bureau-row" key={r.id}><strong>{r.title}</strong><span className={r.tone}>{r.detail}</span>
+          <div className="bureau-row" key={r.id}>{!links[selected.key]?<button onClick={()=>open(r.id)}>{r.title}</button>:<strong>{r.title}</strong>}<span className={r.tone}>{r.planned&&r.planned.slice(0,10).split('-').reverse().join('/')+' · '}{r.detail}</span>
             {selected.key==='delivery'&&!workshop.isError&&workshop.data?.byPosition.has(r.positionId)&&<button onClick={()=>open(workshop.data.byPosition.get(r.positionId))}>Voir le chantier</button>}
             {!links[selected.key]&&<button onClick={()=>open(r.id)}>Voir la fiche</button>}</div>)}
       </section>:null}

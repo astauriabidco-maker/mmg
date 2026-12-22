@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import {useAuth} from '../context/AuthContext';
+import {userHasPermission,userHasAnyRole} from '../utils/roleNavigation';
 import api from '../services/api';
 
 const states = {
@@ -63,6 +65,8 @@ function Trip({ trip }) {
 }
 
 export default function FleetOffice() {
+  const {user}=useAuth();
+  const office=userHasAnyRole(user,['ADMIN','MANAGER','SUPER_ADMIN'])&&userHasPermission(user,'SALES_EDIT');
   const [v, edit] = useState(null);
   const query = useQuery({
     queryKey: ['fleet-office'], gcTime: 0,
@@ -121,7 +125,7 @@ export default function FleetOffice() {
 .fo p{margin:5px 0}.fo input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
 `}</style>
     <div className="fo-row">
-      <a href="/manager">← Bureau</a>
+      <a href={office?'/bureau':'/manager'}>← {office?'Mon Bureau':'Menu général'}</a>
       <a href="/manager?view=logistics&amp;logisticsMenu=ship">Logistique &amp; Expédition</a>
       <h1 style={{ marginRight: 'auto' }}>Parc automobile</h1>
       <a href="/parc-auto">Ouvrir la borne</a>
