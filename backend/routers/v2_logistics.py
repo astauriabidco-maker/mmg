@@ -1,4 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from sqlalchemy.exc import IntegrityError
+from ..services import workshop_execution as workshop, workshop_supervision as supervision
+from ..services.document_issuer import current_issuer
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from datetime import datetime
@@ -10,10 +14,17 @@ from ..core import security, uploads
 from ..core.time import utcnow
 from ..services.delivery_details import populate_delivery_details
 
+def logistics_access(current=Depends(security.get_current_user), db: Session = Depends(get_db)):
+    user = workshop.actor(db, current)
+    if current.get("kiosk") or user.role in {"OPERATOR", "DEBIT_OPERATOR", "QUALITY_CONTROLLER", "WORKSHOP_LEAD"}:
+        raise HTTPException(403, "Accès logistique interdit depuis l’atelier")
+    return user
+
+
 router = APIRouter(
     prefix="/v2/logistics",
     tags=["logistics"],
-    dependencies=[Depends(security.get_current_user)],
+    dependencies=[Depends(logistics_access)],
 )
 
 FINAL_NOTE_STATUSES = {"DELIVERED", "RETURNED", "CANCELLED"}
@@ -148,6 +159,8 @@ def create_route(route: schemas.DeliveryRouteCreate, db: Session = Depends(get_d
     notes = db.query(models.DeliveryNote).filter(models.DeliveryNote.id.in_(route.note_ids)).with_for_update().all()
     if len(notes) != len(set(route.note_ids)):
         raise HTTPException(404, "Un BL sélectionné est introuvable.")
+    for note in sorted(notes, key=lambda n: n.order_id or 0):
+        check_workshop_note(db, note)
     if any(note.status != "READY" or note.route_id for note in notes):
         raise HTTPException(409, "Un BL sélectionné est déjà affecté ou n'est plus prêt.")
     if any(not (note.delivery_address or "").strip() for note in notes):
@@ -203,6 +216,7 @@ def mark_delivered(note_id: int, payload: Optional[schemas.DeliveryConfirmReques
     if not note:
         raise HTTPException(404, "BL non trouvé")
         
+    check_workshop_note(db, note)
     populate_delivery_details(db, note)
     note.status = "DELIVERED"
     note.signed_at = utcnow()
@@ -250,9 +264,89 @@ def start_route(route_id: int, db: Session = Depends(get_db)):
     route = db.query(models.DeliveryRoute).filter(models.DeliveryRoute.id == route_id).first()
     if not route:
         raise HTTPException(404, "Tournée non trouvée")
+    for note in sorted(route.notes, key=lambda n: n.order_id or 0):
+        check_workshop_note(db, note)
     route.status = "IN_TRANSIT"
     for note in route.notes:
         if note.status == "ASSIGNED":
             note.status = "IN_TRANSIT"
     db.commit()
     return {"status": "success"}
+
+
+class WorkshopNote(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    expected_revision: StrictInt = Field(ge=1)
+    client_name: str = Field(min_length=1, max_length=180)
+    delivery_address: str = Field(min_length=1, max_length=450)
+    contact_phone: str = Field(default="", max_length=50)
+
+
+def check_release(db, batch):
+    visa = supervision.approval(batch)
+    if (batch.status in {"DRAFT", "CANCELLED"} or not visa.get("approved") or visa.get("rework")
+            or any(workshop.position_technical_hold(p) for p in batch.positions)):
+        raise HTTPException(409, "Visa atelier valide requis, sans reprise ni retenue technique.")
+
+
+def check_workshop_note(db, note):
+    if note.reference.startswith("BL-AT-") and note.order and note.order.batch_id:
+        check_release(db, workshop.batch_by_id(db, note.order.batch_id, lock=True))
+
+
+def prepare_note(db, user, batch_id, position_id, lock=False):
+    if user.role not in {"ADMIN", "MANAGER"}:
+        raise HTTPException(403, "Réservé au Bureau")
+    workshop.require(db, user, "SALES_EDIT")
+    batch = workshop.batch_by_id(db, batch_id, lock=lock)
+    check_release(db, batch)
+    position = next((p for p in batch.positions if p.id == position_id), None)
+    if not position or position.quantity is None or position.quantity <= 0:
+        raise HTTPException(422, "Position absente du chantier ou quantité invalide.")
+    exists = db.query(models.DeliveryNote).filter(
+        models.DeliveryNote.order_id == position.id,
+        models.DeliveryNote.status != "CANCELLED").first()
+    if exists:
+        raise HTTPException(409, "Un bon existe déjà pour cette position. Actualisez la fiche.")
+    note = models.DeliveryNote(order_id=position.id, sale_order_id=position.sale_order_id,
+                               client_name=batch.client_name or position.client_name, status="READY")
+    populate_delivery_details(db, note)
+    if note.sale_order_id:
+        sale = db.get(models.SaleOrder, note.sale_order_id)
+        if sale and sale.status == "CANCELLED":
+            raise HTTPException(409, "Commande commerciale annulée.")
+        if sale:
+            note.client_name = note.client_name or sale.client_name
+        if db.query(models.DeliveryNote).filter_by(sale_order_id=note.sale_order_id, order_id=None).filter(
+                models.DeliveryNote.status != "CANCELLED").first():
+            raise HTTPException(409, "Un bon global existe pour cette commande. Vérifiez la logistique.")
+    return batch, note
+
+
+@router.get("/workshop/{batch_id}/{position_id}")
+def preview_workshop_note(batch_id: int, position_id: int, db: Session = Depends(get_db),
+                          user=Depends(logistics_access)):
+    batch, note = prepare_note(db, user, batch_id, position_id)
+    return dict(expected_revision=batch.revision, client_name=note.client_name or "",
+                delivery_address=note.delivery_address or "", contact_phone=note.contact_phone or "")
+
+
+@router.post("/workshop/{batch_id}/{position_id}", status_code=201)
+def create_workshop_note(batch_id: int, position_id: int, payload: WorkshopNote,
+                         db: Session = Depends(get_db), user=Depends(logistics_access)):
+    batch, note = prepare_note(db, user, batch_id, position_id, lock=True)
+    workshop.touch(db, batch, payload.expected_revision, username=user.username)
+    note.reference = f"BL-AT-{batch.id}-{position_id}-{batch.revision}"
+    note.issuer_snapshot = current_issuer(db)
+    note.client_name = payload.client_name
+    note.delivery_address = payload.delivery_address
+    note.contact_phone = payload.contact_phone or None
+    db.add(note)
+    try:
+        db.flush()
+        result = dict(note_id=note.id, reference=note.reference)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Création en conflit. Actualisez les bons de livraison.")
+    return result

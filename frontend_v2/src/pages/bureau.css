@@ -61,3 +61,15 @@
 .office-mmg .bf-detail li{background:#eef5fa;border-radius:8px;padding:10px}
 .office-mmg .bf-detail li b{display:block;color:#164966}
 .office-mmg .bf-detail .bureau-row>span{flex:1 1 190px}
+.office-mmg .bl-prepare form{padding:16px;background:#edf6fb;border:1px solid #aacddf;border-radius:12px;margin:12px 0}
+.office-mmg .bl-fields{display:grid;grid-template-columns:1fr 1.8fr 1fr;gap:14px;margin:14px 0}
+.office-mmg .bl-fields label{font-weight:bold;min-width:0}
+.office-mmg .bl-fields input{display:block;width:100%;margin-top:5px;border:1px solid #7899aa;border-radius:8px;min-height:48px;padding:8px;background:white;font:inherit;font-weight:400}
+.office-mmg .bl-prepare button:disabled{opacity:.55;cursor:not-allowed}
+.office-mmg .bl-prepare [role=alert]{color:#9e2626;font-weight:bold}
+.office-mmg .bl-prepare [role=status]{color:#075e8b;font-weight:bold}
+@media(max-width:780px){.office-mmg .bl-fields{grid-template-columns:1fr}}
+@media(min-width:961px) and (max-height:900px){
+.office-mmg .bl-prepare form{padding:8px 12px;margin:6px 0}
+.office-mmg .bl-fields{margin:7px 0}
+}

@@ -86,7 +86,7 @@ export default function BureauPage(){
     <main>
       <div className="bureau-row"><h1>{id?'Fiche chantier':selected?.title||'Piloter les chantiers'}</h1>
         {id||selected?<button onClick={back}>{id&&selected?'Retour à la liste':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
-      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile initialTab={selected?.key==='quality'?3:selected?.key==='delivery'?5:0} onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>Number.isInteger(d.positionId)&&p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
+      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile refresh={()=>Promise.all([delivery.refetch(),detail.refetch(),workshop.refetch()])} initialTab={selected?.key==='quality'?3:selected?.key==='delivery'?5:0} onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>Number.isInteger(d.positionId)&&p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
       :selected && ['planning','tracking'].includes(selected.key) && selected.rows ?
         <BureauPlanning key={selected.key} rows={selected.rows} orders={workshop.data.orders}
           tracking={selected.key==='tracking'} open={open} refresh={()=>workshop.refetch()}/>
