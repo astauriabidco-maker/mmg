@@ -71,7 +71,7 @@ test('compte devenu indisponible et limitation : aucune connexion de substitutio
 
 test('l’accueil présente le logo MMG puis les six ateliers', async ({ page }, info) => {
     for (const viewport of [
-        { width: 2560, height: 1440 }, { width: 1024, height: 768 },
+        { width: 2560, height: 1440 }, { width: 1366, height: 768 }, { width: 1024, height: 768 },
         { width: 390, height: 844 }, { width: 844, height: 390 },
     ]) {
         await page.setViewportSize(viewport);
@@ -90,10 +90,14 @@ test('l’accueil présente le logo MMG puis les six ateliers', async ({ page },
         await expect(choices.getByRole('button')).toHaveText(['ALU','PVC','ACIER','VOLET ROULANT','PLIAGE','AUTRES']);
         const lastChoice = await choices.getByRole('button', { name: 'AUTRES', exact: true }).boundingBox();
         expect(lastChoice.y + lastChoice.height).toBeLessThanOrEqual(viewport.height);
-        if (viewport.width === 844) {
+        if (viewport.width >= 844) {
             const aluminium = await choices.getByRole('button', { name: 'ALU', exact: true }).boundingBox();
             const shutters = await choices.getByRole('button', { name: 'VOLET ROULANT', exact: true }).boundingBox();
             const folding = await choices.getByRole('button', { name: 'PLIAGE', exact: true }).boundingBox();
+            if (viewport.height >= 768) {
+                expect(aluminium.height).toBeGreaterThanOrEqual(140);
+                expect(aluminium.width).toBeGreaterThanOrEqual(300);
+            }
             expect(shutters.y).toBeGreaterThan(aluminium.y);
             expect(folding.y).toBe(shutters.y);
             expect(lastChoice.y).toBe(shutters.y);
