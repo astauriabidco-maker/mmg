@@ -1,0 +1,333 @@
+"""Fleet office, dedicated PIN terminal and short-lived photo capabilities."""
+import base64
+import hashlib
+import io
+import re
+import secrets
+from datetime import datetime, timezone, timedelta, date
+from typing import Literal
+from zoneinfo import ZoneInfo
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from PIL import Image, ImageOps
+from pydantic import BaseModel, Field, StrictBool, StrictInt
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
+from .. import models as m
+from ..database import get_db
+from ..core import security
+from ..core.rate_limit import LoginRateLimiter
+from ..fleet_schema import Vehicle, Control, Change, Photo
+
+def no_cache(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+
+router = APIRouter(prefix="/fleet", tags=["Parc automobile"], dependencies=[Depends(no_cache)])
+limiter = LoginRateLimiter()
+db_dep = Depends(get_db)
+
+def now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+def digest(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+def ensure(ok, text, code=409):
+    if not ok:
+        raise HTTPException(code, text)
+
+def save(db):
+    try:
+        db.commit()
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        raise HTTPException(409, "Doublon ou modification simultanée. Actualisez le parc.")
+
+def office_user(user,db):
+    current=db.query(m.User).filter_by(username=user["sub"],is_active=True).first()
+    ensure(current and current.role==user.get("role"),"Session Bureau expirée.",403)
+    ensure(user.get("role") in ("ADMIN","MANAGER","SUPER_ADMIN") and not user.get("kiosk"), "Accès Bureau requis", 403)
+    return user["sub"]
+
+def office(current=Depends(security.get_current_user),db=db_dep):
+    return office_user(current,db)
+
+def label(u):
+    return " ".join(filter(None,[u.first_name,u.last_name])) or u.username
+
+def eligible(u):
+    return bool(u and u.is_active and u.invitation_status=="ACTIVE" and not u.pin_must_change
+                and (security.scoped_workshop_operator(u) if u.role in security.SCOPED_WORKSHOP_ROLES
+                     else u.access_mode in ("PIN","HYBRID") and u.pin_hash))
+
+def public(v):
+    return dict(id=v.id, name=v.data["name"], plate=v.plate, status=v.status,
+                km=v.data["km"], fuel=v.data["fuel"])
+
+def ready(db,v):
+    r=db.get(m.PlanningResource,v.resource_id)
+    day=datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
+    unavailable=m.PlanningResourceUnavailability
+    t=now()
+    return (r and r.resource_type=="VEHICLE" and r.is_active and r.status=="ACTIVE"
+            and v.data["insurance"]>=day and not db.query(unavailable).filter(
+                unavailable.resource_id==r.id, unavailable.start_at<=t, unavailable.end_at>t).first())
+
+def allowed(db,v,kind):
+    if kind=="return":
+        return [v.data.get("owner")] if v.status=="out" else []
+    if kind=="start" and (v.status!="available" or not ready(db,v)):
+        return []
+    return v.data["drivers"]
+
+@router.get("/vehicles")
+def vehicles(db=db_dep):
+    result=[]
+    for v in db.query(Vehicle).order_by(Vehicle.id):
+        d=public(v)
+        if v.status=="available" and not ready(db,v):
+            d["status"]="blocked"
+        result.append(d)
+    return result
+
+Kind=Literal["start","return","incident"]
+
+@router.get("/drivers")
+def drivers(vehicle_id:int,kind:Kind,db=db_dep):
+    v=db.get(Vehicle,vehicle_id)
+    ensure(v,"Véhicule inconnu",404)
+    return [dict(id=u.id,name=label(u)) for u in db.query(m.User).filter(
+        m.User.id.in_(allowed(db,v,kind))).order_by(m.User.username) if eligible(u)]
+
+@router.get("/office")
+def dashboard(db=db_dep,actor=Depends(office)):
+    fleet=db.query(Vehicle).order_by(Vehicle.id).all()
+    trips={}
+    for c in db.query(Control).filter(Control.completed.isnot(None)).order_by(Control.id):
+        if c.kind=="return":
+            trips[c.departure_id].update(end=c.completed.isoformat()+"Z",arrival=c.payload)
+        else:
+            trips[c.id]=dict(id=c.id,vehicle_id=c.vehicle_id,driver=c.payload["driver"],
+                reason=c.payload["reason"],start=c.completed.isoformat()+"Z",
+                end=c.completed.isoformat()+"Z" if c.kind=="incident" else None,
+                departure=c.payload,arrival=None)
+    return dict(vehicles=[{**public(v),**v.data,"revision":v.revision} for v in fleet],
+        users=[dict(id=u.id,name=label(u),pin=eligible(u)) for u in db.query(m.User).filter_by(is_active=True)],
+        resources=[dict(id=r.id,name=r.name) for r in db.query(m.PlanningResource).filter_by(
+            resource_type="VEHICLE",is_active=True) if r.id not in {v.resource_id for v in fleet}],
+        changes=[dict(vehicle_id=c.vehicle_id,actor=c.actor,at=c.at.isoformat()+"Z",**c.snapshot)
+            for c in db.query(Change).order_by(Change.id.desc())],
+        trips=list(reversed(trips.values())))
+
+class Reading(BaseModel):
+    km: StrictInt=Field(ge=0,le=9999999)
+    fuel: StrictInt=Field(ge=0,le=100)
+
+class Form(Reading):
+    id:int|None=None
+    revision:int|None=None
+    resource_id:int|None=None
+    name:str=Field(max_length=90)
+    plate:str=Field(max_length=24)
+    status:Literal["available","maintenance","blocked","review","incident"]
+    insurance:date
+    service:date|Literal[""]=""
+    note:str=Field(max_length=1000)
+    drivers:list[StrictInt]
+
+@router.post("/vehicles")
+def edit(f:Form,actor=Depends(office),db=db_dep):
+    plate=re.sub(r"[ -]","",f.plate.upper())
+    ensure(re.fullmatch("[A-Z0-9]{3,24}",plate) and f.name.strip(),"Nom ou immatriculation invalide",422)
+    ensure(all(eligible(db.get(m.User,i)) for i in f.drivers),"Un conducteur n’a pas de PIN actif.",422)
+    if f.id is not None:
+        v=db.query(Vehicle).filter_by(id=f.id).with_for_update().first()
+        ensure(v and v.status!="out" and v.revision==f.revision,"Fiche modifiée ou véhicule en déplacement.")
+        ensure(f.km>=v.data["km"],"Le relevé ne peut pas diminuer.")
+        r=db.get(m.PlanningResource,v.resource_id)
+    else:
+        if f.resource_id:
+            r=db.get(m.PlanningResource,f.resource_id)
+            ensure(r and r.resource_type=="VEHICLE" and r.is_active,"Ressource invalide")
+        else:
+            r=m.PlanningResource(name=f.name,code="PARC-"+secrets.token_hex(6),resource_type="VEHICLE")
+            db.add(r)
+            db.flush()
+        v=Vehicle(resource_id=r.id)
+        db.add(v)
+    v.plate=plate
+    v.status=f.status
+    prior=v.data or {}
+    v.data=f.model_dump(mode="json",exclude={"id","revision","plate","status","resource_id"})
+    if prior.get("damage") and f.status!="available":
+        v.data["damage"]=prior["damage"]
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,"Véhicule ou ressource déjà enregistré.")
+    db.add(Change(vehicle_id=v.id,actor=actor,at=now(),snapshot={**v.data,**public(v)}))
+    save(db)
+    return public(v)
+
+class Login(BaseModel):
+    vehicle_id:int
+    user_id:int
+    kind:Kind
+    pin:str=Field(pattern=r"^[0-9]{4}$",repr=False)
+
+@router.post("/login")
+def login(x:Login,request:Request,db=db_dep):
+    keys=[("fleet",str(x.user_id)),("fleet-ip",request.client.host if request.client else "-")]
+    ensure(not any(limiter.check_blocked(k) for k in keys),"Réessayez plus tard.",429)
+    u=db.get(m.User,x.user_id)
+    v=db.get(Vehicle,x.vehicle_id)
+    if not (v and eligible(u) and u.id in allowed(db,v,x.kind)
+            and security.verify_password(x.pin,security.kiosk_pin_hash(u))):
+        for k in keys:
+            limiter.record_failure(k)
+        raise HTTPException(403,"PIN ou accès refusé.")
+    limiter.reset(keys[0])
+    expired=db.query(Control.id).filter(Control.completed.is_(None),Control.expires<now())
+    db.query(Photo).filter(Photo.control_id.in_(expired)).delete(synchronize_session=False)
+    db.query(Control).filter(Control.completed.is_(None),Control.expires<now()).delete(synchronize_session=False)
+    secret,token=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
+    c=Control(vehicle_id=v.id,user_id=u.id,revision=v.revision,kind=x.kind,
+        auth=digest(secret),camera=digest(token),expires=now()+timedelta(minutes=15))
+    db.add(c)
+    save(db)
+    return dict(**public(v),secret=secret,token=token,driver=label(u),expires=c.expires.isoformat()+"Z",
+        prior=v.data.get("damage",""),reason=v.data.get("reason","") if x.kind=="return" else "")
+
+def active(db,key,phone=False):
+    col=Control.camera if phone else Control.auth
+    c=db.query(Control).filter(col==digest(key)).with_for_update().first()
+    ensure(c and not c.completed and c.expires>now(),"Session expirée. Reconnectez-vous.",410)
+    v=db.query(Vehicle).filter_by(id=c.vehicle_id).with_for_update().one()
+    ensure(v.revision==c.revision and eligible(db.get(m.User,c.user_id))
+           and c.user_id in allowed(db,v,c.kind),"Accès ou disponibilité modifiés.",403)
+    return c,v
+
+def pictures(db,c):
+    return dict(db.query(Photo.slot,Photo.id).filter_by(control_id=c.id).all())
+
+def clean(data,fmt):
+    try:
+        prefix,encoded=data.split(",",1)
+        if prefix!="data:image/"+fmt.lower()+";base64":
+            raise ValueError()
+        with Image.open(io.BytesIO(base64.b64decode(encoded,validate=True))) as im:
+            if im.format!=fmt or im.width*im.height>3600000:
+                raise ValueError()
+            im=ImageOps.exif_transpose(im)
+            if fmt=="PNG":
+                if im.width>1600 or im.height>650:
+                    raise ValueError()
+                bg=Image.new("RGBA",im.size,"white")
+                bg.alpha_composite(im.convert("RGBA"))
+                im=bg.convert("L")
+                if im.getextrema()[0]>170 or im.getextrema()[1]<230:
+                    raise ValueError()
+            im=im.convert("RGB")
+            im.info.clear()
+            out=io.BytesIO()
+            im.save(out,fmt,quality=85)
+            return out.getvalue()
+    except (OSError,ValueError,Image.DecompressionBombError):
+        raise HTTPException(422,"Image invalide ou signature vide.")
+
+class Shot(BaseModel):
+    slot:Literal["avant","arriere","gauche","droite","compteur","dommage"]
+    image:str=Field(max_length=880000)
+
+@router.get("/photo-session")
+def session(x_photo_token:str=Header(),db=db_dep):
+    c,v=active(db,x_photo_token,True)
+    return dict(name=v.data["name"],plate=v.plate,photos=pictures(db,c))
+
+@router.post("/photo-session")
+def upload(x:Shot,x_photo_token:str=Header(),db=db_dep):
+    c,v=active(db,x_photo_token,True)
+    db.query(Photo).filter_by(control_id=c.id,slot=x.slot).delete()
+    db.add(Photo(control_id=c.id,slot=x.slot,content=clean(x.image,"JPEG")))
+    db.flush()
+    result=dict(name=v.data["name"],plate=v.plate,photos=pictures(db,c))
+    save(db)
+    return result
+
+@router.get("/photos/{pid}")
+def image(pid:int,x_photo_token:str=Header(""),authorization:str=Header(""),db=db_dep):
+    if x_photo_token:
+        c,_=active(db,x_photo_token,True)
+        p=db.query(Photo).filter_by(id=pid,control_id=c.id).first()
+    else:
+        office_user(security.authenticate_token(authorization.removeprefix("Bearer "),db),db)
+        p=db.query(Photo).join(Control,Photo.control_id==Control.id).filter(
+            Photo.id==pid,Control.completed.isnot(None)).first()
+    ensure(p,"Photo indisponible",404)
+    return Response(p.content,media_type="image/jpeg",headers={"Cache-Control":"no-store"})
+
+@router.post("/cancel")
+def cancel(x_fleet_token:str=Header(),db=db_dep):
+    c=db.query(Control).filter_by(auth=digest(x_fleet_token)).with_for_update().first()
+    if c and not c.completed:
+        db.query(Photo).filter_by(control_id=c.id).delete()
+        db.delete(c)
+        save(db)
+    return {"ok":True}
+
+class Report(Reading):
+    reason:str=Field(max_length=150)
+    checks:list[StrictBool]=Field(min_length=5,max_length=5)
+    note:str=Field(max_length=800)
+    signature:str=Field(max_length=300000,repr=False)
+    severe:StrictBool=False
+    photos:dict[str,int]
+
+@router.post("/confirm")
+def confirm(x:Report,x_fleet_token:str=Header(),db=db_dep):
+    c,v=active(db,x_fleet_token)
+    u=db.get(m.User,c.user_id)
+    shots=pictures(db,c)
+    ensure(x.photos==shots,"Photos modifiées. Vérifiez les photos puis signez à nouveau.")
+    ensure(x.km>=v.data["km"],"Kilométrage inférieur au dernier relevé.")
+    bad=not all(x.checks) or x.severe or c.kind=="incident" or "dommage" in shots
+    ensure(not bad or x.note.strip(),"Décrivez le problème.")
+    data=dict(v.data)
+    kind=c.kind
+    if kind=="start" and bad:
+        kind=c.kind="incident"
+    ensure(kind=="incident" or len(shots.keys()-{"dommage"})==5,"Les cinq vues sont nécessaires.")
+    signature="data:image/png;base64,"+base64.b64encode(clean(x.signature,"PNG")).decode()
+    reason=x.reason.strip()
+    if kind=="start":
+        ensure(reason,"Précisez le motif.")
+        db.query(m.User).filter_by(id=u.id).with_for_update().one()
+        ensure(not any(w.data.get("owner")==u.id for w in db.query(Vehicle).filter_by(status="out")),
+               "Restituez d’abord votre véhicule en cours.")
+        v.status="out"
+        data.update(owner=u.id,trip=c.id,reason=reason)
+    elif kind=="return":
+        reason=data.pop("reason")
+        c.departure_id=data.pop("trip")
+        data.pop("owner")
+        v.status="blocked" if x.severe or data.pop("unsafe",False) else "review" if bad or data.get("flag") else "available"
+        data.pop("flag",None)
+        data.pop("unsafe",None)
+    else:
+        reason="Incident"
+        if v.status=="out":
+            data.update(flag=True,unsafe=x.severe or data.get("unsafe",False))
+        elif v.status not in ("blocked","maintenance"):
+            v.status="blocked" if x.severe else "incident"
+    if bad:
+        data["damage"]=x.note
+    if kind!="incident":
+        data.update(km=x.km,fuel=x.fuel)
+    v.data=data
+    v.revision+=1
+    c.completed=now()
+    c.camera=c.auth=None
+    c.payload=dict(km=x.km,fuel=x.fuel,checks=x.checks,note=x.note,reason=reason,driver=label(u),
+        plate=v.plate,severe=x.severe,photos=list(shots.values()),views=shots,signature=signature)
+    save(db)
+    return dict(status=v.status,kind=kind)

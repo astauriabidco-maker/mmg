@@ -233,6 +233,8 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 app.include_router(api.router)
 app.include_router(v2_planning.router)
 from .routers import password_recovery, workshop_internal_activities, workshop_kiosk
+from .routers import fleet
+app.include_router(fleet.router)
 app.include_router(workshop_kiosk.router)
 app.include_router(password_recovery.router)
 app.include_router(v2_workshop.router)

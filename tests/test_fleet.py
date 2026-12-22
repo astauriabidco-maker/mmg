@@ -1,0 +1,141 @@
+import io, base64, secrets
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image,ImageDraw
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from backend import models as m
+from backend.routers import fleet as f
+from backend.core import security
+from backend.database import get_db
+import pytest
+
+def bitmap(fmt):
+    im=Image.new("RGB",(150,80),"white")
+    ImageDraw.Draw(im).line((20,20,90,75),fill="black",width=4)
+    buf=io.BytesIO()
+    im.save(buf,fmt)
+    return "data:image/"+fmt.lower()+";base64,"+base64.b64encode(buf.getvalue()).decode()
+
+def setup():
+    engine=create_engine("sqlite://",poolclass=StaticPool,connect_args={"check_same_thread":False})
+    m.Base.metadata.create_all(engine)
+    session=sessionmaker(bind=engine,autoflush=False)
+    pin=str(secrets.randbelow(9000)+1000)
+    with session() as db:
+        db.add_all([m.User(username="Test",pin_hash=security.get_password_hash(pin),role="OPERATOR"),
+                    m.User(username="Bureau",role="ADMIN")])
+        db.commit()
+    app=FastAPI()
+    app.include_router(f.router)
+    def database():
+        with session() as db:
+            yield db
+    app.dependency_overrides[get_db]=database
+    return app,pin
+
+def auth(role="ADMIN"):
+    token=security.create_access_token({"role":role,"sub":"Bureau" if role=="ADMIN" else "Test"})
+    return {"Authorization":"Bearer "+token}
+
+vehicle=dict(name="Fourgon test",plate="ZZ-999-XX",km=123,fuel=75,status="available",
+    drivers=[1],insurance="2099-01-01",note="Essai")
+report=dict(km=124,fuel=65,signature=bitmap("PNG"),checks=[True]*5,note="",reason="Garage",photos={})
+
+@pytest.fixture()
+def pair():
+    app,pin=setup()
+    with TestClient(app) as c:
+        assert c.post("/fleet/vehicles",json=vehicle,headers=auth()).is_success
+        yield c,pin
+
+def login(c,pin,kind="start"):
+    r=c.post("/fleet/login",json=dict(vehicle_id=1,user_id=1,kind=kind,pin=pin))
+    assert r.is_success,r.text[:130]
+    return {"X-Fleet-Token":r.json()["secret"]},{"X-Photo-Token":r.json()["token"]}
+
+def photos(c,h):
+    for slot in ("avant","arriere","gauche","droite","compteur"):
+        r=c.post("/fleet/photo-session",headers=h,json=dict(slot=slot,image=bitmap("JPEG")))
+        assert r.is_success
+    return r.json()["photos"]
+
+def test_cycle(pair):
+    c,pin=pair
+    a,p=login(c,pin)
+    b,q=login(c,pin)
+    assert c.post("/fleet/confirm",headers=a,json=report).status_code==409
+    s=photos(c,p)
+    assert c.get("/fleet/photos/1",headers=q).status_code==404
+    assert c.get("/fleet/photos/1",headers=p).is_success
+    assert c.post("/fleet/confirm",headers=p,json=report).status_code>=400
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=s,signature="")).status_code==422
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=s)).json()["status"]=="out"
+    assert c.get("/fleet/photo-session",headers=p).status_code==410
+    assert c.get("/fleet/photo-session",headers=q).status_code==403
+    assert c.post("/fleet/confirm",headers=a,json=report).status_code==410
+    assert c.get("/fleet/photos/1",headers=auth()).is_success
+    assert c.get("/fleet/photos/1",headers=auth("OPERATOR")).status_code==403
+    a,p=login(c,pin,"return")
+    s=photos(c,p)
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,km=10,photos=s)).status_code==409
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,km=250,photos=s,checks=[False]+[True]*4,note="Rayure")).json()["status"]=="review"
+    history=c.get("/fleet/office",headers=auth()).json()["trips"]
+    assert len(history)==1 and history[0]["arrival"]["km"]==250
+
+def test_rights(pair):
+    c,pin=pair
+    assert c.get("/fleet/office").status_code==401
+    assert c.get("/fleet/office",headers=auth("OPERATOR")).status_code==403
+    assert c.post("/fleet/vehicles",json=vehicle,headers=auth()).status_code==409
+    a,p=login(c,pin)
+    assert c.post("/fleet/cancel",headers=a).is_success
+    assert c.get("/fleet/photo-session",headers=p).status_code==410
+    assert c.post("/fleet/vehicles",json=dict(vehicle,id=1,revision=1,insurance="2001-01-01"),headers=auth()).is_success
+    assert c.get("/fleet/vehicles").json()[0]["status"]=="blocked"
+    assert not c.get("/fleet/drivers?vehicle_id=1&kind=start").json()
+
+def test_migration():
+    import importlib.util
+    from pathlib import Path
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    path=Path(__file__).resolve().parents[1]/"backend/alembic/versions/v1a9f4b81230_fleet.py"
+    spec=importlib.util.spec_from_file_location("fleet_v1",path)
+    mod=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    from sqlalchemy import inspect
+    with create_engine("sqlite://").begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            mod.upgrade()
+            assert len(inspect(conn).get_table_names())==4
+            mod.downgrade()
+            assert not inspect(conn).get_table_names()
+
+def test_incident(pair):
+    c,pin=pair
+    a,p=login(c,pin)
+    data=dict(report,checks=[True]*4+[False],note="Équipement absent",severe=True)
+    assert c.post("/fleet/confirm",headers=a,json=data).json()=={"kind":"incident","status":"blocked"}
+    assert not c.get("/fleet/drivers?vehicle_id=1&kind=start").json()
+
+def test_retake_and_clean_return(pair):
+    c,pin=pair
+    a,p=login(c,pin)
+    s=photos(c,p)
+    new=c.post("/fleet/photo-session",headers=p,json=dict(slot="compteur",image=bitmap("JPEG"))).json()["photos"]
+    assert s["compteur"]!=new["compteur"]
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=s)).status_code==409
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=new)).is_success
+    a,p=login(c,pin,"return")
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=photos(c,p))).json()["status"]=="available"
+
+def test_no_office_from_driver_and_revoke(pair):
+    c,pin=pair
+    assert c.post("/fleet/vehicles",json=vehicle,headers=auth("OPERATOR")).status_code==403
+    a,p=login(c,pin)
+    assert c.post("/fleet/vehicles",json=dict(vehicle,id=1,revision=1,drivers=[]),headers=auth()).is_success
+    assert c.get("/fleet/photo-session",headers=p).status_code==403
+    assert c.get("/fleet/drivers?vehicle_id=1&kind=start").json()==[]
+    assert c.post("/fleet/confirm",headers=a,json=report).status_code==403
