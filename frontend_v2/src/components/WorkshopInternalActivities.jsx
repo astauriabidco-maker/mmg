@@ -250,15 +250,19 @@ function ReasonAction({ label, confirm, writer, blocked, onSubmit, onEdit }) {
     </form>;
 }
 
-function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initialFocus }) {
+function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initialFocus, teamView }) {
     const [post, setPost] = useState('');
     const [focus, setFocus] = useState(initialFocus);
+    const [search, setSearch] = useState('');
+    const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').trim().toLocaleLowerCase('fr');
+    const term = normalize(search);
     const [creating, setCreating] = useState(false);
     const [dirty, setDirty] = useState(false);
     useEffect(() => { onDraftChange?.({ dirty, busy: writer.locked }); }, [dirty, writer.locked, onDraftChange]);
     const jobs = (query.data || []).filter(item => item.category === 'folding');
     const posts = new Map(jobs.map(item => [item.station_code, item.station_label || item.type_label]));
-    const matching = jobs.filter(item => !post || item.station_code === post);
+    const matching = jobs.filter(item => (!post || item.station_code === post) &&
+        (!term || normalize([item.title, item.assignee, item.station_label, item.type_label].join(' ')).includes(term)));
     const inScope = (item, id) => {
         if (id === 'assign') return item.status === 'PENDING' && !item.assignee_id;
         if (id === 'running') return item.status === 'IN_PROGRESS';
@@ -266,6 +270,10 @@ function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initia
         return id === 'history' ? item.status === 'COMPLETED' : item.status !== 'COMPLETED';
     };
     const filtered = matching.filter(item => inScope(item, focus));
+    if (teamView && focus === 'ALL') {
+        const rank = item => ({ BLOCKED:0, IN_PROGRESS:1, PAUSED:2 }[item.status] ?? 3);
+        filtered.sort((a,b) => rank(a) - rank(b));
+    }
     const filters = [['assign','À affecter'],['running','En cours'],['blocked','Bloquées'],['history','Terminées']];
     const failed = query.isError || catalog.isError;
     const categories = catalog.data?.categories || [];
@@ -274,7 +282,8 @@ function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initia
         setDirty(false);
         return true;
     }
-    const elapsed = item => clock(item, now, query.dataUpdatedAt);
+    const elapsed = item => Number.isFinite(item.elapsed_seconds)
+        ? clock(item, now, query.dataUpdatedAt) : 'Durée indisponible';
     const single = categories.find(item => item.code === 'folding')?.types.length === 1;
     return <section className="ws-fold" aria-label="Activités internes">
         {failed && <Alert tone="error">La synchronisation des activités internes a échoué. Les actions reprendront après actualisation.</Alert>}
@@ -289,9 +298,12 @@ function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initia
         </div>
         {catalog.data && !categories.length && <p>Configurez les postes de l’atelier PLIAGE pour créer une activité.</p>}
         {creating ? <CreateActivity categories={categories} writer={writer} pliageOnly blocked={failed}
-            onEdit={() => setDirty(true)} onCreated={() => { setDirty(false); setCreating(false); setPost(''); setFocus('ALL'); }} />
+            onEdit={() => setDirty(true)} onCreated={() => { setDirty(false); setCreating(false); setPost(''); setSearch(''); setFocus('ALL'); }} />
         : <>
-            <div className="ws-line ws-list-title">
+            <div className="ws-line ws-list-title" data-team={teamView || undefined}>
+                {teamView && <input type="search" aria-label="Rechercher un opérateur ou une tâche"
+                    placeholder="Nom, tâche ou poste" value={search} disabled={writer.locked}
+                    onChange={event => { if (canChange()) setSearch(event.target.value); }} />}
                 <h3>{focus === 'ALL' ? 'Tâches à suivre' : filters.find(([id]) => id === focus)[1]} ({filtered.length})</h3>
                 {focus !== 'ALL' && <button className="ws-return" type="button" onClick={() => { if (canChange()) setFocus('ALL'); }}>À suivre</button>}
                 <select aria-label="Filtrer par poste" value={post} onChange={event => { if (canChange()) setPost(event.target.value); }}>
@@ -305,7 +317,7 @@ function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initia
                 user={user} writer={writer} failed={failed || catalog.isPending} onEdit={setDirty}
                 onAssigned={()=>{setFocus('ALL');setDirty(false);}} /> :
             <WorkList key={focus + post} items={filtered} disabled={writer.locked} beforeChange={canChange}
-                empty={<p role="status">Aucune activité dans cette liste.</p>} renderRow={(item, active, pick) => {
+                empty={<p role="status">{term ? 'Aucune tâche pour cette recherche.' : 'Aucune activité dans cette liste.'}</p>} renderRow={(item, active, pick) => {
                     const Icon = item.station_code === 'PLIAGE_COUPE' ? Scissors : Layers;
                     const state = { BLOCKED:'blocked', PAUSED:'warning', COMPLETED:'history' }[item.status];
                     return <button type="button" key={item.id} className="ws-job" data-state={state} aria-pressed={active}
@@ -335,7 +347,7 @@ function FoldingBoard({ query, catalog, writer, user, now, onDraftChange, initia
     </section>;
 }
 
-export function InternalActivitiesManager({ user, workshop, onDraftChange, supervisorBoard = false, initialFocus = 'ALL' }) {
+export function InternalActivitiesManager({ user, workshop, onDraftChange, supervisorBoard = false, teamView = false, initialFocus = 'ALL' }) {
     const pliageOnly = workshop === 'PLIAGE';
     const query = useActivityList(user, false, workshop);
     const catalog = useQuery({ queryKey: ['workshop', 'internal-activities-catalog', user?.username, workshop],
@@ -351,7 +363,7 @@ export function InternalActivitiesManager({ user, workshop, onDraftChange, super
         ['Activités terminées', displayed.filter(activity => activity.status === 'COMPLETED')],
     ];
 
-    if (supervisorBoard && pliageOnly) return <FoldingBoard initialFocus={initialFocus} query={query} catalog={catalog} user={user}
+    if (supervisorBoard && pliageOnly) return <FoldingBoard teamView={teamView} initialFocus={initialFocus} query={query} catalog={catalog} user={user}
         writer={writer} now={now} onDraftChange={onDraftChange} />;
     return <section aria-label="Activités internes" className="space-y-4">
         {!pliageOnly && <div><h2 className="text-xl font-bold">Activités internes</h2><p className="text-slate-700">Suivi des tâches d’exploitation et du temps passé dans l’atelier.</p></div>}
