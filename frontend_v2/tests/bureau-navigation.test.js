@@ -43,3 +43,32 @@ test('higher priority roles retain their destinations', () => {
     assert.equal(getDefaultPathForUser({role:'OPERATOR',roles:['WORKSHOP_LEAD'],permissions:['PROD_VIEW']}),'/manager?view=workshop-dispatch');
     assert.equal(getDefaultPathForUser({role:'MAGASINIER',roles:['OPERATOR'],permissions:['PROD_VIEW','STOCK_VIEW']}),'/stock/dashboard');
 });
+
+for (const role of ['ADMIN', 'SUPER_ADMIN', 'MANAGER']) {
+    test(role + ' defaults to Mon Bureau only with the required permission', () => {
+        for (const permission of ['SALES_EDIT', '*']) {
+            const user = {role, permissions: [permission]};
+            assert.equal(getDefaultPathForUser(user), '/bureau');
+            assert.equal(getDefaultManagerView(user), 'atelier-production');
+        }
+        assert.equal(getDefaultPathForUser({role, permissions: ['SALES_VIEW']}), '/manager');
+        assert.equal(getDefaultPathForUser({role}), '/manager');
+    });
+}
+
+test('scoped workshop routes still take precedence over office permissions', () => {
+    for (const [role, home] of [
+        ['WORKSHOP_ALU_LEAD', '/atelier/alu'],
+        ['WORKSHOP_ACIER_LEAD', '/atelier/acier'],
+        ['WORKSHOP_PVC_PLIAGE_LEAD', '/atelier/pvc'],
+        ['WORKSHOP_PLIAGE_LEAD', '/atelier/pliage'],
+    ]) {
+        assert.equal(getDefaultPathForUser({role, roles:['MANAGER'], permissions:['*']}), home);
+    }
+});
+
+test('sales, finance and stock keep their own landing pages', () => {
+    assert.equal(getDefaultPathForUser({role:'SALES',permissions:['SALES_EDIT']}), '/crm');
+    assert.equal(getDefaultPathForUser({role:'FINANCE',permissions:['ACC_VIEW']}), '/manager?view=accounting');
+    assert.equal(getDefaultPathForUser({role:'CHEF_STOCK',permissions:['STOCK_VIEW']}), '/stock/dashboard');
+});
