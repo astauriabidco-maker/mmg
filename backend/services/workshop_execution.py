@@ -498,7 +498,7 @@ def route_candidate(snapshot, tasks):
 
 def configured_route(snapshot, position, tasks):
     material = value(position.material)
-    if position.position_type == "ACCESSORY" or material not in ("ALU", "PVC", "ACIER", "VOLET_ROULANT"):
+    if position.position_type == "ACCESSORY" or material not in WORKSHOP_MATERIALS:
         return {}
     stations = [s for s in snapshot["stations"].values() if value(s.material) == material and not getattr(s, "archived_at", None)]
     configured = [{"code": s.code, "name": s.display_name, "optional": is_optional_sav(s.code)} for s in stations]
@@ -1694,7 +1694,7 @@ def apply_current_route(db, order_id, revision, positions, current_user):
     if batch.status not in ("DRAFT", "TO_ASSIGN", "ASSIGNED", "IN_PROGRESS") or supervision.approval(batch).get("approved"):
         fail("Dossier clôturé ou en attente de visa.")
     selected = {p.id: p for p in batch.positions if p.id in positions}
-    if not selected or len(selected) != len(positions):
+    if not selected or len(selected) != len(positions) or len({value(p.material) for p in selected.values()}) != 1:
         fail("Positions non reconnues.")
     db.query(m.Station).order_by(m.Station.id).with_for_update().all()
     db.query(m.Planning).filter(m.Planning.order_id.in_(list(selected))).with_for_update().all()
@@ -1704,7 +1704,7 @@ def apply_current_route(db, order_id, revision, positions, current_user):
         tasks = operations(db, key, snap)
         route = configured_route(snap, p, tasks)
         codes = [s["code"] for s in route.get("configured_route", []) if not s["optional"]]
-        if (value(p.material) not in ("ALU", "PVC") or not codes or not route["route_changed"]
+        if (value(p.material) not in WORKSHOP_MATERIALS or not codes or not route["route_changed"]
                 or codes != positions[key] or not route_candidate(snap, tasks)
                 or not any(not supervision.delivery(code) for code in codes)):
             fail("Parcours ou état modifié. Actualisez le dossier.")

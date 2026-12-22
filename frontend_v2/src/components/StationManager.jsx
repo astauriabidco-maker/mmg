@@ -22,6 +22,18 @@ export default function StationManager() {
         } catch(e) {setNotice(String(e.response?.data?.detail || 'Archivage impossible. Actualisez la gamme.'));}
         finally {setRetiring(false);}
     }
+    const [coverage, setCoverage] = useState(null);
+    const [coverageError, setCoverageError] = useState('');
+    async function checkCoverage() {
+        setCoverageError('');
+        setCoverage(null);
+        try {
+            const response = await api.get('/v2/config/stations/coverage');
+            setCoverage(response.data);
+        } catch (e) {
+            setCoverageError(e.response?.status === 403 ? 'Accès administrateur requis.' : 'Vérification indisponible.');
+        }
+    }
     const [stations, setStations] = useState([]);
     const [ranges, setRanges] = useState([]);
     const [loadError, setLoadError] = useState(false);
@@ -31,6 +43,7 @@ export default function StationManager() {
 
     const fetchStations = async () => {
         setLoading(true);
+        setCoverage(null);
         setLoadError(false);
         try {
             const [stationResponse, rangesResponse] = await Promise.all([
@@ -119,6 +132,13 @@ export default function StationManager() {
                         {groupStations.length} {groupStations.length === 1 ? 'poste' : 'postes'}
                     </span>
                 </h3>
+                {coverage?.[code] && <div className="mb-4 rounded-xl bg-white p-3">
+                    <strong>Comptes actifs rattachés · {coverage[code].length}</strong>
+                    {coverage[code].map(person => <p key={person.username} className="py-2 break-words">
+                        <b>{person.username}{person.lead ? ' · Chef' : ''}</b><br/>
+                        {person.missing.length ? 'Postes manquants · ' + person.missing.join(' · ') : 'Tous les postes'}
+                    </p>)}
+                </div>}
                 <div className="space-y-3">
                     {!groupStations.length && <p className="text-sm text-slate-600">Aucun poste configuré</p>}
                     {groupStations.map((s, i, arr) => (
@@ -163,6 +183,8 @@ export default function StationManager() {
                 </button>
             </div>
 
+            <button type="button" className="mb-4 rounded-xl bg-[#066b9f] p-3 font-bold text-white" onClick={checkCoverage} disabled={loading}>Vérifier les rattachements par atelier</button>
+            {coverageError && <p role="alert">{coverageError}</p>}
             {notice && <p role="status">{notice}</p>}
             {!editingStation && [...obsolete,'ALU_CONTROLES_EMBALLAGES','PVC_SOUDURE_BAVURE','PVC_VITRAGE_CONTROLE','PVC_COLIS_ACCESSOIRES'].every(code=>stations.some(s=>s.code===code)) &&
             <section className="mb-4 rounded-xl border bg-white p-4">

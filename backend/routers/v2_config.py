@@ -135,6 +135,35 @@ def get_station_ranges():
     ]
 
 
+@router.get("/stations/coverage")
+def station_coverage(db: Session = Depends(get_db),
+                     current_user: dict = Depends(security.get_current_user)):
+    from ..services.workshop_materials import WORKSHOP_MATERIALS
+    from sqlalchemy.orm import selectinload
+    if current_user.get("kiosk"):
+        raise HTTPException(403, "Accès Bureau requis.")
+    _config_user(db, current_user, {"ADMIN", "SUPER_ADMIN"}, "Accès administrateur requis.")
+    active = db.query(models.Station).filter(models.Station.archived_at.is_(None)).order_by(
+        models.Station.order_index, models.Station.id).all()
+    people = db.query(models.User).options(selectinload(models.User.stations)).filter(
+        models.User.is_active.is_(True)).order_by(models.User.username).all()
+    result = {}
+    for material in (*WORKSHOP_MATERIALS, "PLIAGE"):
+        stations = [s for s in active if (security.is_pliage_workshop_station(s)
+                    if material == "PLIAGE" else s.material.value == material)]
+        coverage = []
+        for u in people:
+            lead = security.scoped_workshop_operator(u)
+            if u.role != "OPERATOR" and not lead:
+                continue
+            linked = {s.id for s in u.stations}
+            missing = [s.display_name for s in stations if s.id not in linked]
+            if len(missing) < len(stations):
+                coverage.append(dict(username=u.username, lead=lead, missing=missing))
+        result[material] = coverage
+    return result
+
+
 @router.post("/stations/retire-defaults")
 def retire_defaults(codes: List[str], db: Session = Depends(get_db),
                     role: str = Depends(security.require_roles("ADMIN", "MANAGER")),
