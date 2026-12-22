@@ -37,6 +37,7 @@ function Photo({ id }) {
   return <a href={url} target="_blank" rel="noreferrer"><img src={url} alt="État du véhicule" /></a>;
 }
 
+const views = {avant:'Avant',arriere:'Arrière',gauche:'Côté gauche',droite:'Côté droit',compteur:'Compteur',complement:'Photo complémentaire',dommage:'Dommage signalé'};
 function Inspection({ title, data }) {
   if (!data) return <p>{title} en attente</p>;
   return <section>
@@ -45,7 +46,7 @@ function Inspection({ title, data }) {
       {ok ? '✓' : '✗'} {checks[i]}
     </div>)}
     <p>{data.note}</p>{data.severe && <strong>Immobilisation demandée</strong>}
-    <div className="fo-row">{data.photos?.map(id => <figure key={id}><figcaption>{Object.keys(data.views || {}).find(k => data.views[k]===id)}</figcaption><Photo id={id} /></figure>)}</div>
+    <div className="fo-row">{data.photos?.map(id => <figure key={id}><figcaption>{views[Object.keys(data.views || {}).find(k => data.views[k]===id)] || 'Photo'}</figcaption><Photo id={id} /></figure>)}</div>
     {data.signature && <figure><figcaption>Signature</figcaption><img src={data.signature} alt="Signature du conducteur" /></figure>}
   </section>;
 }

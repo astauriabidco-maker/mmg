@@ -80,14 +80,17 @@ export default function FleetKiosk(){
   change({photos:data.photos})
   return data.photos
  }
- const bad=kind==='incident'||form.checks?.includes(false)||form.severe||form.photos?.dommage
+ const anomaly=kind==='incident'||form.checks?.includes(false)||form.severe
+ const bad=anomaly||Boolean(form.photos?.dommage)
+ const extra=form.photos?.dommage?'Dommage signalé':form.photos?.complement?'Photo complémentaire':''
  function review(){run(async()=>{
   if(kind==='start'&&!form.reason)throw Error('Choisissez le motif du déplacement.')
   if(form.km===''||!Number.isInteger(+form.km)||+form.km<v.km||form.fuel===null)throw Error('Vérifiez le compteur et le carburant.')
   if(form.checks.includes(null))throw Error('Contrôlez les cinq points.')
   const shots=await reloadPhotos()
-  if((bad||shots.dommage)&&!form.note.trim())throw Error('Précisez le dommage ou le problème.')
-  if(kind!=='incident'&&!(kind==='start'&&(bad||shots.dommage))&&Object.keys(shots).filter(k=>k!=='dommage').length<5)throw Error('Les cinq photos sont nécessaires.')
+  if(shots.dommage!==form.photos.dommage || shots.complement!==form.photos.complement)throw Error('Photo facultative modifiée. Vérifiez le choix avant de signer.')
+  if(bad&&!form.note.trim())throw Error('Précisez le dommage ou le problème.')
+  if(kind!=='incident'&&!(kind==='start'&&bad)&&!['avant','arriere','gauche','droite','compteur'].every(key=>shots[key]))throw Error('Les cinq photos sont nécessaires.')
   go('sign')
  })}
  function confirm(signature){run(async()=>{
@@ -136,10 +139,10 @@ export default function FleetKiosk(){
  {kind!=='incident'&&notes}</div>
  <div className="panel"><div className="line"><h2>{kind==='incident'?'Signalement':'Vérifiez les 5 points'}</h2>{photoButton}</div>
  {kind==='incident'?notes:checks.map((t,i)=><div className="line test" key={t}><b>{t}</b>{[true,false].map(ok=><button key={String(ok)} className={form.checks[i]===ok?ok?'available':'review':''} onClick={()=>change({checks:form.checks.map((x,j)=>j===i?ok:x)})}>{ok?'Conforme':'Anomalie'}</button>)}</div>)}
- <p>{kind==='start'&&bad?'Anomalie · Seul un signalement sera enregistré. Départ suspendu.':kind==='incident'?'Le Bureau pourra consulter votre signalement.':'Prenez les cinq photos avant la signature.'}</p>
+ <p>{extra&&<strong className={form.photos.dommage?'incident':'selected'}>{extra}</strong>}{kind==='start'&&bad?'Anomalie · Seul un signalement sera enregistré. Départ suspendu.':kind==='incident'?'Le Bureau pourra consulter votre signalement.':form.photos.dommage?'Décrivez le dommage. Le Bureau contrôlera le véhicule.':qty>=5&&!form.photos.dommage?'Vérifiez les cinq vues avant la signature.':'Prenez les cinq photos avant la signature.'}</p>
  <button className="primary" disabled={busy} onClick={review}>Relire et signer →</button></div></div></>}
  {step==='sign'&&<div className="duo"><div className="panel"><h2>{bad&&kind==='start'?'Incident · Départ suspendu':kind==='start'?'Décharge de prise en charge':kind==='return'?'Décharge de restitution':'Signalement'}</h2>
- <p>{new Date().toLocaleString('fr-FR')} · {form.reason}</p><b>{number(form.km)} km · {form.fuel} % · {qty} photo(s)</b>
+ <p>{new Date().toLocaleString('fr-FR')} · {form.reason}</p><b>{number(form.km)} km · {form.fuel} % · {qty} photo(s) {extra&&'· '+extra}</b>
  {kind!=='incident'&&checks.map((t,i)=><div key={t} className="line">{t}<b>{form.checks[i]?'Conforme':'Anomalie'}</b></div>)}
  <p>{form.note}</p>{form.severe&&<b>Immobilisation demandée</b>}<button onClick={()=>{warn('');go(kind==='incident'?'issue':'check')}}>Modifier le contrôle</button></div>
  <Signature send={confirm} busy={busy}/></div>}

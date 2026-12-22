@@ -240,8 +240,11 @@ def clean(data,fmt):
     except (OSError,ValueError,Image.DecompressionBombError):
         raise HTTPException(422,"Image invalide ou signature vide.")
 
+REQUIRED_VIEWS = {"avant", "arriere", "gauche", "droite", "compteur"}
+OPTIONAL_VIEWS = {"complement", "dommage"}
+
 class Shot(BaseModel):
-    slot:Literal["avant","arriere","gauche","droite","compteur","dommage"]
+    slot:Literal["avant","arriere","gauche","droite","compteur","dommage","complement"]
     image:str=Field(max_length=880000)
 
 @router.get("/photo-session")
@@ -252,7 +255,9 @@ def session(x_photo_token:str=Header(),db=db_dep):
 @router.post("/photo-session")
 def upload(x:Shot,x_photo_token:str=Header(),db=db_dep):
     c,v=active(db,x_photo_token,True)
-    db.query(Photo).filter_by(control_id=c.id,slot=x.slot).delete()
+    # One optional view. A retake replaces the old classification as well.
+    slots = OPTIONAL_VIEWS if x.slot in OPTIONAL_VIEWS else {x.slot}
+    db.query(Photo).filter(Photo.control_id == c.id, Photo.slot.in_(slots)).delete()
     db.add(Photo(control_id=c.id,slot=x.slot,content=clean(x.image,"JPEG")))
     db.flush()
     result=dict(name=v.data["name"],plate=v.plate,photos=pictures(db,c))
@@ -301,7 +306,7 @@ def confirm(x:Report,x_fleet_token:str=Header(),db=db_dep):
     kind=c.kind
     if kind=="start" and bad:
         kind=c.kind="incident"
-    ensure(kind=="incident" or len(shots.keys()-{"dommage"})==5,"Les cinq vues sont nécessaires.")
+    ensure(kind=="incident" or REQUIRED_VIEWS.issubset(shots),"Les cinq vues sont nécessaires.")
     signature="data:image/png;base64,"+base64.b64encode(clean(x.signature,"PNG")).decode()
     reason=x.reason.strip()
     if kind=="start":

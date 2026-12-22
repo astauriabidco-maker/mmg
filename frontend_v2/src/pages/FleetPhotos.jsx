@@ -2,7 +2,7 @@ import React, { useEffect, useState, memo } from 'react'
 import { BarcodeFormat, QRCodeWriter } from '@zxing/library'
 import logo from '../assets/mmg-make-metal.webp'
 
-const labels = { avant: 'Avant', arriere: 'Arrière', gauche: 'Côté gauche', droite: 'Côté droit', compteur: 'Compteur', dommage: 'Dommage' }
+const labels = { avant: 'Avant', arriere: 'Arrière', gauche: 'Côté gauche', droite: 'Côté droit', compteur: 'Compteur', extra: 'Photo facultative' }
 const slots = Object.keys(labels)
 const required = slots.slice(0, 5)
 const missing = photos => required.find(key => !photos?.[key])
@@ -50,12 +50,14 @@ function Header({ plate, name, photos }) {
 
 function Photos({ token, photos, choose }) {
   return <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 6, margin: '16px 0' }}>
-    {slots.map(key => <button type="button" key={key} disabled={!choose} onClick={() => choose(key)}
+    {slots.map(slot => {
+      const key = slot === "extra" ? (photos?.dommage ? "dommage" : photos?.complement ? "complement" : slot) : slot
+      return <button type="button" key={key} disabled={!choose} onClick={() => choose(slot)}
       style={{ border: 0, borderRadius: 10, padding: 6, background: '#edf5ff', color: '#123b68', minHeight: 52, fontSize: 14, overflowWrap: 'anywhere' }}>
       {photos?.[key] && <Thumb key={photos[key]} token={token} id={photos[key]} />}
-      <div>{photos?.[key] && '✓ '}{labels[key]}</div>
-      {key === 'dommage' && <small>Facultatif</small>}
-    </button>)}
+      <div>{photos?.[key] && '✓ '}{key === 'complement' ? 'Photo complémentaire' : key === 'dommage' ? 'Dommage signalé' : labels[key]}</div>
+      {key === 'dommage' && <small style={{color:'#a6232c'}}>À préciser sur la borne</small>}
+    </button>})}
   </div>
 }
 
@@ -155,19 +157,24 @@ export function FleetPhone() {
       {data && <>
         <Header {...data} />
         {slot ? <>
-          <h3>{slot !== 'dommage' && (slots.indexOf(slot) + 1) + '/5 · '}{labels[slot]}</h3>
+          <h3>{slot !== 'extra' && (slots.indexOf(slot) + 1) + '/5 · '}{labels[slot]}</h3>
           <p>{slot === 'compteur' ? 'Cadrez le kilométrage total et vérifiez sa lisibilité.' :
-            slot === 'dommage' ? 'Cadrez le dommage et une partie de la carrosserie autour.' :
+            slot === 'extra' ? 'Une seule photo facultative. Une nouvelle photo remplace la précédente.' :
             'Cadrez le véhicule en entier, sans couper les roues ni le toit.'}</p>
-          {image && <img src={image} alt={labels[slot]} style={{ display: 'block', margin: 'auto', maxWidth: '100%', maxHeight: '40dvh' }} />}
+          {image && <img src={image} alt={labels[slot]} style={{ display: 'block', margin: 'auto', maxWidth: '100%', maxHeight: slot === "extra" ? "21dvh" : "34dvh" }} />}
           <input id="fleet-camera" hidden type="file" accept="image/*" capture="environment" disabled={busy} onChange={take} />
           <button style={image ? secondary : button} disabled={busy} onClick={() => document.getElementById('fleet-camera').click()}>
             {image ? 'Refaire' : 'Prendre la photo'}
           </button>
-          {image && <button style={button} disabled={busy} onClick={() => load({ slot, image })}>Valider</button>}
+          {image && (slot === 'extra' ? <div>
+            <p>Que montre cette photo ?</p>
+            <button style={button} disabled={busy} onClick={() => load({ slot:'complement', image })}>Photo complémentaire</button>
+            <button style={{...button, background:'#aa252c'}} disabled={busy} onClick={() => load({ slot:'dommage', image })}>Signaler un dommage</button>
+            <p>Un dommage suspend le départ et nécessite une description sur la borne.</p>
+          </div> : <button style={button} disabled={busy} onClick={() => load({ slot, image })}>Valider</button>)}
           {(image || slot !== missing(data.photos)) && <button style={secondary} disabled={busy} onClick={() => { preview(null); select(missing(data.photos)); warn('') }}>Annuler</button>}
-        </> : <p>Les cinq vues sont enregistrées. Vous pouvez ajouter un dommage ou revenir à la borne.</p>}
-        <Photos token={token} photos={data.photos} choose={busy || image ? null : select} />
+        </> : <p>Les cinq vues sont enregistrées. {data.photos.dommage ? 'Dommage signalé. Décrivez-le sur la borne.' : data.photos.complement ? 'Photo complémentaire reçue. Revenez à la borne.' : 'Ajoutez une photo facultative ou revenez à la borne.'}</p>}
+        {!image && <Photos token={token} photos={data.photos} choose={busy ? null : select} />}
       </>}
     </section>
   </main>

@@ -177,3 +177,42 @@ def test_no_pin_fallback_for_office_credentials(role,mode,invited):
             db.add(u)
             db.flush()
             assert not f.eligible(u)
+
+
+def optional(c,p,slot):
+    r=c.post("/fleet/photo-session",headers=p,json=dict(slot=slot,image=bitmap("JPEG")))
+    assert r.is_success
+    return r.json()["photos"]
+
+
+@pytest.mark.parametrize("kind",["start","return"])
+@pytest.mark.parametrize("slot",["dommage","complement"])
+def test_optional_photo(pair,kind,slot):
+    c,pin=pair
+    a,p=login(c,pin)
+    if kind=="return":
+        assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=photos(c,p))).is_success
+        a,p=login(c,pin,"return")
+    photos(c,p)
+    shots=optional(c,p,slot)
+    data=dict(report,photos=shots)
+    if slot=="dommage":
+        assert c.post("/fleet/confirm",headers=a,json=data).status_code==409
+        data["note"]="Rayure"
+    result=c.post("/fleet/confirm",headers=a,json=data).json()
+    expected={"start":"incident","return":"review"} if slot=="dommage" else {"start":"out","return":"available"}
+    assert result["status"]==expected[kind]
+
+
+def test_extra_never_replaces_required_or_cancels_anomaly(pair):
+    c,pin=pair
+    a,p=login(c,pin)
+    for slot in ("avant","arriere","gauche","droite"):
+        optional(c,p,slot)
+    before=optional(c,p,"dommage")
+    after=optional(c,p,"complement")
+    assert len(after)==5 and "dommage" not in after
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=before,note="Rayure")).status_code==409
+    assert c.post("/fleet/confirm",headers=a,json=dict(report,photos=after)).status_code==409
+    data=dict(report,photos=after,checks=[False]+[True]*4,note="Choc")
+    assert c.post("/fleet/confirm",headers=a,json=data).json()["status"]=="incident"
