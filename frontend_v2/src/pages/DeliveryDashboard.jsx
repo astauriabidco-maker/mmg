@@ -1,3 +1,4 @@
+import DeliveryWeek, {hhmm, slotText, today} from '../components/DeliveryWeek';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -18,7 +19,9 @@ import {
     User,
 } from 'lucide-react';
 import api, { API_BASE_URL } from '../services/api';
-import { logisticsError, routePayload } from '../utils/logistics';
+import { useAuth } from '../context/AuthContext';
+import './logistics-workspace.css';
+import { logisticsError, routePayload, mergeLogisticsNotes } from '../utils/logistics';
 
 const LOGISTICS_VIEWS = {
     ship: { label: 'À expédier', eyebrow: 'File opérationnelle', icon: Package },
@@ -44,33 +47,48 @@ const ROUTE_STATUS_META = {
     COMPLETED: { label: 'Terminée', className: 'bg-emerald-50 text-emerald-700 border-emerald-100' },
 };
 
-const WORKFLOW_STAGES = [
-    { id: 'ready', title: 'Préparer', helper: 'BL prêt, adresse et contact exploitables.', icon: Package },
-    { id: 'route', title: 'Planifier', helper: 'Affecter chauffeur, véhicule et date.', icon: Route },
-    { id: 'transit', title: 'Livrer', helper: 'Démarrer la tournée puis suivre le terrain.', icon: Truck },
-    { id: 'proof', title: 'Prouver', helper: 'Signature ou preuve attachée au BL.', icon: ShieldCheck },
-    { id: 'issue', title: 'Contrôler', helper: 'Retour, litige ou livraison bloquée traité.', icon: AlertTriangle },
-];
-
 const normalizeText = value => String(value || '').toLowerCase();
 
 export default function DeliveryDashboard() {
+    const { user } = useAuth();
+    const canPlan = ['ADMIN', 'MANAGER'].includes(user?.role);
+    const canManageFleet = ['ADMIN', 'MANAGER', 'SUPER_ADMIN'].includes(user?.role);
     const [searchParams, setSearchParams] = useSearchParams();
+    const [readError, setReadError] = useState('');
+    const [dispatch, setDispatch] = useState(null);
+    const [dispatchRevision, refreshDispatch] = useState(0);
+    const [dispatchError, setDispatchError] = useState('');
+    const [dispatchLoading, setDispatchLoading] = useState(false);
+    const [inspectingNote, setInspectingNote] = useState(null);
     const activeView = searchParams.get('logisticsMenu') || 'ship';
+    const [filter, setFilter] = useState({ view: activeView, value: '' });
+    const statusFilter = filter.view === activeView ? filter.value : '';
+    const [page, setPage] = useState(0);
     const [routes, setRoutes] = useState([]);
     const [readyNotes, setReadyNotes] = useState([]);
     const [queue, setQueue] = useState({ summary: {}, items: [] });
     const [isLoading, setIsLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
+    useEffect(() => setPage(0), [activeView, statusFilter, searchTerm]);
+    const [week, setWeek] = useState(today);
+    const [detailRoute, setDetailRoute] = useState(null);
+    const [editRoute, setEditRoute] = useState(null);
+    const [startTime, setStartTime] = useState('08:00');
+    const [endTime, setEndTime] = useState('12:00');
+    const minutes = value => value ? Number(value.slice(0,2))*60 + Number(value.slice(3)) : null;
+    const slot = {start_minute:minutes(startTime), end_minute:minutes(endTime)};
+    const validSlot = slot.start_minute!=null && slot.end_minute>slot.start_minute;
     const [showNewRouteModal, setShowNewRouteModal] = useState(false);
     const [routeError, setRouteError] = useState('');
     const [savingRoute, setSavingRoute] = useState(false);
     const [editingNote, setEditingNote] = useState(null);
     const [noteError, setNoteError] = useState('');
     const [savingNote, setSavingNote] = useState(false);
+    const modalBusy = React.useRef(false);
+    modalBusy.current = savingRoute || savingNote;
     const [newRouteData, setNewRouteData] = useState({
         driver_name: '',
-        vehicle: 'Camion 1 (Iveco)',
+        vehicle: '', fleet_vehicle_id: '', driver_user_id: '',
         planned_date: '',
         note_ids: [],
     });
@@ -79,8 +97,34 @@ export default function DeliveryDashboard() {
         fetchData();
     }, []);
 
+    function closePlan(){
+        setShowNewRouteModal(false); setEditRoute(null); setDispatch(null); setDispatchLoading(false);
+        setRouteError(''); setDispatchError(''); setStartTime('08:00'); setEndTime('12:00');
+        setNewRouteData({ driver_name:'', vehicle:'', fleet_vehicle_id:'', driver_user_id:'', planned_date:'', note_ids:[] });
+    }
+    function planDay(day,van,driver,route=null){
+        setDispatch(null); setRouteError(''); setEditRoute(route);setDetailRoute(null);
+        setStartTime(hhmm(route?.start_minute)||'08:00');setEndTime(hhmm(route?.end_minute)||'12:00');
+        setNewRouteData({planned_date:day,vehicle:route?.vehicle||(van?van.name+' · '+van.plate:''),
+            fleet_vehicle_id:route?.fleet_vehicle_id||van?.id||'',driver_name:route?.driver_name||'',
+            driver_user_id:route?.driver_user_id||'', preferred:typeof driver==='number'?driver:null,
+            note_ids:route?.notes?.map(n=>n.id)||[]});
+        setShowNewRouteModal(true);
+    }
+    const requestedNote = searchParams.get('bon');
+    const openedNote = React.useRef(null);
+    useEffect(() => {
+        if (!requestedNote || openedNote.current === requestedNote) return;
+        const note = readyNotes.find(n => String(n.id) === requestedNote);
+        if (!note) return;
+        openedNote.current = requestedNote;
+        setNewRouteData(prev => ({ ...prev, note_ids: [note.id] }));
+        setShowNewRouteModal(true);
+    }, [requestedNote, readyNotes]);
+
     const fetchData = async () => {
         setIsLoading(true);
+        setReadError('');
         try {
             const [resRoutes, resNotes, resQueue] = await Promise.all([
                 api.get('/v2/logistics/routes'),
@@ -91,18 +135,55 @@ export default function DeliveryDashboard() {
             setReadyNotes(resNotes.data || []);
             setQueue(resQueue.data || { summary: {}, items: [] });
         } catch (error) {
-            console.error('Error fetching logistics data', error);
+            setReadError('Impossible de charger la logistique. Les listes affichées peuvent être anciennes. Réessayez avec Actualiser.');
         } finally {
             setIsLoading(false);
         }
     };
 
-    const allNotes = useMemo(() => {
-        const byId = new Map();
-        readyNotes.forEach(note => byId.set(note.id, note));
-        routes.forEach(route => (route.notes || []).forEach(note => byId.set(note.id, { ...note, route })));
-        return Array.from(byId.values()).sort((a, b) => String(a.reference || '').localeCompare(String(b.reference || '')));
-    }, [readyNotes, routes]);
+    useEffect(() => {
+        if (!showNewRouteModal || !newRouteData.planned_date || !canPlan || !validSlot) {setDispatchLoading(false);return;}
+        const controller = new AbortController();
+        setDispatch(null); setDispatchError(''); setDispatchLoading(true);
+        api.get('/v2/logistics/dispatch-options', { params: { planned_date: newRouteData.planned_date, ...slot, exclude_route_id:editRoute?.id }, signal: controller.signal })
+            .then(({ data }) => { if (!controller.signal.aborted) setDispatch(data); })
+            .catch(error => { if (!controller.signal.aborted) setDispatchError(logisticsError(error)); })
+            .finally(() => { if (!controller.signal.aborted) setDispatchLoading(false); });
+        return () => controller.abort();
+    }, [showNewRouteModal, newRouteData.planned_date, canPlan, dispatchRevision,startTime,endTime,editRoute]);
+    const selectedVehicle = dispatch?.vehicles.find(v => String(v.id) === String(newRouteData.fleet_vehicle_id));
+    const selectedDriver = selectedVehicle?.drivers.find(d => String(d.id) === String(newRouteData.driver_user_id));
+    const canCreate = canPlan && validSlot && !isLoading && !readError && !dispatchLoading && selectedVehicle?.available && selectedDriver?.available && newRouteData.note_ids.length > 0;
+    const filteredRoutes = routes.filter(route => {
+        if (statusFilter && route.status !== statusFilter) return false;
+        const text = [route.reference, route.driver_name, route.vehicle, ...(route.notes || []).flatMap(n => [n.reference, n.client_name, n.delivery_address])].join(' ').toLowerCase();
+        return text.includes(searchTerm.toLowerCase());
+    });
+
+    useEffect(() => {
+        if (!showNewRouteModal && !editingNote && !inspectingNote) return;
+        const opener = document.activeElement;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        const dialog = document.querySelector('.logistics-workspace [role="dialog"]');
+        if (!dialog) return;
+        const controls = () => [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]')].filter(el => el.getClientRects().length);
+        controls()[0]?.focus();
+        const handleKey = event => {
+            if (event.key === 'Escape' && !modalBusy.current) {
+                event.preventDefault(); closePlan(); setEditingNote(null); setInspectingNote(null);
+            }
+            if (event.key === 'Tab') {
+                const items = controls(); const first = items[0], last = items[items.length - 1];
+                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+                else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+            }
+        };
+        dialog.addEventListener('keydown', handleKey);
+        return () => { document.body.style.overflow = previousOverflow; dialog.removeEventListener('keydown', handleKey); if (opener?.isConnected) opener.focus(); };
+    }, [showNewRouteModal, Boolean(editingNote), Boolean(inspectingNote)]);
+
+    const allNotes = useMemo(() => mergeLogisticsNotes(readyNotes, routes, queue.items || []), [readyNotes, routes, queue]);
 
     const queueItems = queue.items || [];
     const queueSummary = queue.summary || {};
@@ -114,6 +195,7 @@ export default function DeliveryDashboard() {
 
     const searchMatches = value => normalizeText(value).includes(normalizeText(searchTerm));
     const filteredQueueItems = activeQueueItems.filter(item => {
+        if (statusFilter === 'proof' ? item.next_action !== 'ARCHIVE_PROOF' : statusFilter && item.status !== statusFilter) return false;
         if (!searchTerm) return true;
         return searchMatches(item.reference)
             || searchMatches(item.client_name)
@@ -122,6 +204,7 @@ export default function DeliveryDashboard() {
             || searchMatches(item.next_action);
     });
     const filteredNotes = allNotes.filter(note => {
+        if (statusFilter && note.status !== statusFilter) return false;
         if (!searchTerm) return true;
         return searchMatches(note.reference)
             || searchMatches(note.client_name)
@@ -140,17 +223,18 @@ export default function DeliveryDashboard() {
     const currentViewMeta = LOGISTICS_VIEWS[activeView] || LOGISTICS_VIEWS.ship;
     const CurrentIcon = currentViewMeta.icon;
 
-    const changeView = view => setSearchParams({ view: 'logistics', logisticsMenu: view });
+    const changeView = view => { setFilter({ view, value: '' }); setSearchParams({ view: 'logistics', logisticsMenu: view }); };
 
     const handleCreateRoute = async () => {
-        if (savingRoute) return;
+        if (savingRoute || !canCreate) return;
         setRouteError('');
         try {
-            const payload = routePayload(newRouteData);
+            const {preferred,...draft}=newRouteData;
+            const payload = routePayload({...draft, ...slot,revision:editRoute?.revision||0});
             setSavingRoute(true);
-            await api.post('/v2/logistics/routes', payload);
-            setShowNewRouteModal(false);
-            setNewRouteData({ driver_name: '', vehicle: 'Camion 1 (Iveco)', planned_date: '', note_ids: [] });
+            await api.post(editRoute?'/v2/logistics/routes/'+editRoute.id+'/reschedule':'/v2/logistics/routes', payload);
+            setWeek(newRouteData.planned_date); closePlan();
+            setNewRouteData({ driver_name: '', vehicle: '', fleet_vehicle_id: '', driver_user_id: '', planned_date: '', note_ids: [] });
             fetchData();
         } catch (error) {
             setRouteError(logisticsError(error));
@@ -190,322 +274,113 @@ export default function DeliveryDashboard() {
         }
     };
 
-    const statusBadge = status => {
-        const meta = STATUS_META[status] || STATUS_META.READY;
-        return <span className={`rounded-lg border px-2.5 py-1 text-[10px] font-black uppercase tracking-widest ${meta.className}`}>{meta.label}</span>;
-    };
-
-    const routeStatusBadge = status => {
-        const meta = ROUTE_STATUS_META[status] || ROUTE_STATUS_META.PLANNED;
-        return <span className={`rounded-lg border px-2.5 py-1 text-[10px] font-black uppercase tracking-widest ${meta.className}`}>{meta.label}</span>;
-    };
+    const statusBadge = status => <span className={`lg-status lg-status-${String(status || 'READY').toLowerCase()}`}>{STATUS_META[status]?.label || status || 'Prêt quai'}</span>;
+    const routeStatusBadge = status => <span className={`lg-status lg-status-${String(status || 'PLANNED').toLowerCase()}`}>{ROUTE_STATUS_META[status]?.label || status || 'Planifiée'}</span>;
+    const signalLabel = code => ({ ADDRESS_MISSING: 'Adresse manquante', CONTACT_MISSING: 'Contact à compléter', LATE_DELIVERY: 'Livraison en retard', NEEDS_ROUTE: 'Sans tournée', SIGNED: 'Signature reçue', ROUTE_PLANNED: 'Tournée planifiée', ROUTE_IN_TRANSIT: 'En tournée', ROUTE_COMPLETED: 'Tournée terminée' }[code] || code.replaceAll('_', ' '));
+    const rowsForView = activeView === 'routes' ? filteredRoutes : activeView === 'driver' ? filteredRoutes.filter(r => ['PLANNED', 'IN_TRANSIT'].includes(r.status)) : activeView === 'notes' ? filteredNotes : activeView === 'returns' ? filteredNotes.filter(n => ['ISSUE', 'RETURNED', 'CANCELLED'].includes(n.status)) : filteredQueueItems;
+    const pages = Math.max(1, Math.ceil(rowsForView.length / 12));
+    const currentPage = Math.min(page, pages - 1);
+    const visibleRows = rowsForView.slice(currentPage * 12, (currentPage + 1) * 12);
+    const clearFilters = () => { setSearchTerm(''); setFilter({ view: activeView, value: '' }); };
+    const openPlan = note => { setNewRouteData(prev => ({ ...prev, note_ids: [note.note_id || note.id] })); setShowNewRouteModal(true); };
 
     const renderQueueItem = item => {
-        const actionLabels = {
-            COMPLETE_DELIVERY_INFO: 'Compléter',
-            ASSIGN_ROUTE: 'Planifier',
-            START_ROUTE: 'Démarrer',
-            COLLECT_SIGNATURE: 'Signature',
-            ARCHIVE_PROOF: 'Preuve',
-            HANDLE_ISSUE: 'Traiter',
+        const actions = { COMPLETE_DELIVERY_INFO: 'Compléter', ASSIGN_ROUTE: 'Planifier', START_ROUTE: 'Voir la tournée', COLLECT_SIGNATURE: 'Suivre la livraison', ARCHIVE_PROOF: 'Voir la tournée', HANDLE_ISSUE: 'Consulter' };
+        const act = () => {
+            if (item.next_action === 'ASSIGN_ROUTE') return openPlan(item);
+            if (item.next_action === 'COMPLETE_DELIVERY_INFO') return editNote(item);
+            if (item.next_action === 'HANDLE_ISSUE') return setInspectingNote({ ...item, id: item.note_id });
+            changeView(item.next_action === 'COLLECT_SIGNATURE' ? 'driver' : 'routes');
         };
-        const priorityClass = item.priority === 'CRITICAL'
-            ? 'border-red-100 bg-red-50'
-            : item.priority === 'URGENT'
-                ? 'border-amber-100 bg-amber-50'
-                : 'border-slate-200 bg-white';
-        const handleQueueAction = () => {
-            if (item.next_action === 'ASSIGN_ROUTE') {
-                setNewRouteData(prev => ({
-                    ...prev,
-                    note_ids: item.note_id ? Array.from(new Set([...prev.note_ids, item.note_id])) : prev.note_ids,
-                }));
-                setShowNewRouteModal(true);
-                return;
-            }
-            if (item.next_action === 'COMPLETE_DELIVERY_INFO') {
-                editNote(item);
-                return;
-            }
-            if (item.next_action === 'HANDLE_ISSUE') {
-                changeView('returns');
-                return;
-            }
-            if (item.next_action === 'COLLECT_SIGNATURE') {
-                changeView('driver');
-                return;
-            }
-            changeView('routes');
-        };
-
-        return (
-            <div key={item.note_id} className={`rounded-2xl border p-4 shadow-sm ${priorityClass}`}>
-                <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-mono text-xs font-black text-blue-600">{item.reference}</p>
-                            {statusBadge(item.status)}
-                        </div>
-                        <h3 className="mt-2 truncate text-lg font-black text-slate-950">{item.client_name}</h3>
-                        <p className="mt-1 flex items-start gap-2 text-sm font-bold text-slate-500">
-                            <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-                            {item.delivery_address || 'Adresse à compléter'}
-                        </p>
-                    </div>
-                    <div className="rounded-xl border border-white/70 bg-white px-3 py-2 text-right shadow-sm">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Action</p>
-                        <p className="text-sm font-black text-slate-900">{actionLabels[item.next_action] || 'Suivre'}</p>
-                    </div>
-                </div>
-                {(item.blockers?.length > 0 || item.signals?.length > 0) && (
-                    <div className="mt-4 flex flex-wrap gap-2">
-                        {(item.blockers || []).map(blocker => (
-                            <span key={blocker} className="rounded-lg border border-red-100 bg-white px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-red-600">{blocker.replaceAll('_', ' ')}</span>
-                        ))}
-                        {(item.signals || []).slice(0, 3).map(signal => (
-                            <span key={signal} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-slate-500">{signal.replaceAll('_', ' ')}</span>
-                        ))}
-                    </div>
-                )}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/70 pt-4">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                        {item.route_reference ? `${item.route_reference} · ${item.driver_name || 'Chauffeur à préciser'}` : 'Non assigné'}
-                    </p>
-                    <button onClick={handleQueueAction} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-black text-white hover:bg-slate-800">
-                        {actionLabels[item.next_action] || 'Ouvrir'} <ArrowRight className="ml-1 inline h-3.5 w-3.5" />
-                    </button>
-                </div>
+        return <div key={item.note_id} role="row" className="lg-row">
+            <div role="cell" data-label="Bon / destinataire"><h3>{item.reference}</h3><span>{item.client_name}</span></div>
+            <div role="cell" data-label="Destination"><span>{item.delivery_address || 'Adresse à compléter'}</span>{item.contact_phone && <small>{item.contact_phone}</small>}</div>
+            <div role="cell" data-label="Suivi">{statusBadge(item.status)}<small>{item.route_reference || 'Sans tournée'}{item.driver_name ? ` · ${item.driver_name}` : ''}</small>
+                {Boolean(item.blockers?.length || item.signals?.length) && <details className="lg-signals"><summary>{item.blockers?.length ? 'Informations à compléter' : 'Détails du suivi'}</summary>{[...(item.blockers || []), ...(item.signals || [])].map(code => <small key={code}>{signalLabel(code)}</small>)}</details>}
             </div>
-        );
+            <div role="cell" className="lg-row-actions"><button onClick={act} className="lg-button lg-soft">{actions[item.next_action] || 'Ouvrir'}<ArrowRight size={16}/></button></div>
+        </div>;
     };
-
-    const renderNoteCard = (note, actionLabel = 'Planifier') => (
-        <div key={note.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                    <p className="font-mono text-xs font-black text-blue-600">{note.reference}</p>
-                    <h3 className="mt-1 truncate text-lg font-black text-slate-950">{note.client_name}</h3>
-                    <p className="mt-1 flex items-start gap-2 text-sm font-bold text-slate-500">
-                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-                        {note.delivery_address || 'Adresse non renseignée'}
-                    </p>
-                </div>
-                {statusBadge(note.status)}
-            </div>
-            {note.delivery_notes && (
-                <p className="mt-3 rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs font-bold text-slate-600">{note.delivery_notes}</p>
-            )}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                {['READY', 'ASSIGNED'].includes(note.status) && (
-                    <button onClick={() => editNote(note)} className="text-sm font-bold text-blue-600">Coordonnées de livraison</button>
-                )}
-                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                    {note.route?.reference ? `Tournée ${note.route.reference}` : 'Non assigné'}
-                </p>
-                {note.status === 'DELIVERED' && note.signature_path ? (
-                    <a href={`${API_BASE_URL}/${note.signature_path}`} target="_blank" rel="noreferrer" className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-2 text-xs font-black text-emerald-700 hover:bg-emerald-100">
-                        Voir signature
-                    </a>
-                ) : (
-                    <button onClick={() => setShowNewRouteModal(true)} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-black text-white hover:bg-slate-800">
-                        {actionLabel} <ArrowRight className="ml-1 inline h-3.5 w-3.5" />
-                    </button>
-                )}
-            </div>
+    const renderNote = note => <div key={note.id} role="row" className="lg-row">
+        <div role="cell" data-label="Bon / destinataire"><h3>{note.reference}</h3><span>{note.client_name}</span>{note.delivery_notes && <details className="lg-signals"><summary>Consignes de livraison</summary><p>{note.delivery_notes}</p></details>}</div>
+        <div role="cell" data-label="Destination"><span>{note.delivery_address || 'Adresse non renseignée'}</span>{note.contact_phone && <small>{note.contact_phone}</small>}</div>
+        <div role="cell" data-label="Suivi">{statusBadge(note.status)}<small>{note.route?.reference || 'Sans tournée'}</small></div>
+        <div role="cell" className="lg-row-actions">
+            {['READY', 'ASSIGNED'].includes(note.status) && <button className="lg-text-button" onClick={() => editNote(note)}>Coordonnées de livraison</button>}
+            {note.status === 'DELIVERED' && note.signature_path ? <a href={`${API_BASE_URL}/${note.signature_path}`} target="_blank" rel="noreferrer" className="lg-button lg-soft">Voir signature<ArrowRight size={16}/></a> : <button className="lg-button lg-soft" onClick={() => note.status === 'READY' && canPlan ? openPlan(note) : setInspectingNote(note)}>{note.status === 'READY' && canPlan ? 'Planifier' : 'Consulter'}<ArrowRight size={16}/></button>}
         </div>
-    );
-
-    const renderRouteCard = route => {
-        const notes = route.notes || [];
-        const delivered = notes.filter(note => note.status === 'DELIVERED').length;
-        const progress = notes.length ? Math.round((delivered / notes.length) * 100) : 0;
-        return (
-            <div key={route.id} className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-                <div className="flex flex-col gap-4 border-b border-slate-100 bg-slate-50 px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
-                    <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-xl font-black text-slate-950">{route.reference}</h3>
-                            {routeStatusBadge(route.status)}
-                        </div>
-                        <p className="mt-2 flex flex-wrap gap-4 text-sm font-bold text-slate-500">
-                            <span className="inline-flex items-center gap-1"><Calendar className="h-4 w-4" /> {route.planned_date ? new Date(route.planned_date).toLocaleDateString('fr-FR') : 'Date non renseignée'}</span>
-                            <span className="inline-flex items-center gap-1"><User className="h-4 w-4" /> {route.driver_name}</span>
-                            <span className="inline-flex items-center gap-1"><Truck className="h-4 w-4" /> {route.vehicle}</span>
-                        </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                        <div className="rounded-xl border border-slate-200 bg-white px-4 py-2">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Livré</p>
-                            <p className="text-lg font-black text-slate-950">{delivered}/{notes.length}</p>
-                        </div>
-                        {route.status === 'PLANNED' && (
-                            <button onClick={() => handleStartRoute(route.id)} className="rounded-xl bg-indigo-600 px-4 py-3 text-sm font-black text-white hover:bg-indigo-500">
-                                Démarrer
-                            </button>
-                        )}
-                        {route.status === 'IN_TRANSIT' && <a href="/driver" className="rounded-lg bg-indigo-600 px-4 py-3 text-sm font-bold text-white">Ouvrir la livraison chauffeur</a>}
-                    </div>
-                </div>
-                <div className="p-5">
-                    <div className="mb-4 h-2 overflow-hidden rounded-full bg-slate-100">
-                        <div className="h-full rounded-full bg-indigo-500" style={{ width: `${progress}%` }} />
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                        {notes.map(note => (
-                            <div key={note.id} className="rounded-2xl border border-slate-100 bg-slate-50 p-3">
-                                <div className="flex items-center justify-between gap-3">
-                                    <div className="min-w-0">
-                                        <p className="truncate font-black text-slate-900">{note.client_name}</p>
-                                        <p className="truncate text-xs font-bold text-slate-500">{note.reference} · {note.delivery_address || 'Adresse non renseignée'}</p>
-                                    </div>
-                                    {note.status === 'DELIVERED' ? <CheckCircle className="h-5 w-5 shrink-0 text-emerald-500" /> : statusBadge(note.status)}
-                                </div>
-                            </div>
-                        ))}
-                        {notes.length === 0 && <p className="text-sm font-bold text-slate-400">Aucun BL assigné.</p>}
-                    </div>
-                </div>
+    </div>;
+    const renderRoute = route => {
+        const notes = route.notes || [], delivered = notes.filter(n => n.status === 'DELIVERED').length;
+        return <article className="lg-route" key={route.id}>
+            <div className="lg-row">
+                <div data-label="Tournée"><h3>{route.reference}</h3><small>{route.planned_date ? new Date(route.planned_date).toLocaleDateString('fr-FR') : 'Date non renseignée'} · {slotText(route)}</small></div>
+                <div data-label="Conducteur / véhicule"><strong>{route.driver_name || 'Conducteur non renseigné'}</strong><small>{route.vehicle}</small></div>
+                <div data-label="Suivi">{routeStatusBadge(route.status)}<small>{delivered} / {notes.length} BL livrés</small></div>
+                <div className="lg-row-actions">{route.status === 'PLANNED' && <button className="lg-button lg-primary" onClick={() => handleStartRoute(route.id)}>Démarrer<ArrowRight size={16}/></button>}{route.status === 'IN_TRANSIT' && <a className="lg-button lg-primary" href="/driver">Ouvrir la livraison chauffeur<ArrowRight size={16}/></a>}</div>
             </div>
-        );
+            <details className="lg-loading"><summary>{notes.length} bon{notes.length > 1 ? 's' : ''} de livraison · Voir le chargement</summary>
+                {notes.length ? notes.map(note => <div className="lg-load-row" key={note.id}><div><strong>{note.reference} · {note.client_name}</strong><small>{note.delivery_address || 'Adresse non renseignée'}</small></div>{statusBadge(note.status)}</div>) : <p>Aucun BL assigné.</p>}
+            </details>
+        </article>;
     };
-
     const renderMainContent = () => {
-        if (isLoading) {
-            return <div className="rounded-3xl border border-slate-200 bg-white py-20 text-center font-black text-slate-400">Chargement logistique...</div>;
-        }
-        if (activeView === 'routes') {
-            return <div className="space-y-5">{routes.map(renderRouteCard)}{routes.length === 0 && <EmptyState icon={Truck} title="Aucune tournée" text="Créez une tournée depuis les BL prêts." />}</div>;
-        }
-        if (activeView === 'notes') {
-            return <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 2xl:grid-cols-3">{filteredNotes.map(note => renderNoteCard(note, 'Ouvrir'))}</div>;
-        }
-        if (activeView === 'driver') {
-            const activeRoutes = routes.filter(route => ['PLANNED', 'IN_TRANSIT'].includes(route.status));
-            return <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">{activeRoutes.map(renderRouteCard)}{activeRoutes.length === 0 && <EmptyState icon={Truck} title="Aucune tournée active" text="Les tournées planifiées ou en cours apparaîtront ici." />}</div>;
-        }
-        if (activeView === 'returns') {
-            return <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">{issueNotes.map(note => renderNoteCard(note, 'Traiter'))}{issueNotes.length === 0 && <EmptyState icon={CheckCircle} title="Aucune anomalie logistique" text="Les retours, annulations et problèmes de livraison seront visibles ici." />}</div>;
-        }
-        return (
-            <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[1fr_380px]">
-                <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-blue-500">File expédition</p>
-                    <h3 className="mt-1 text-2xl font-black text-slate-950">À traiter dans le bon ordre</h3>
-                    <p className="mt-1 text-sm font-bold text-slate-500">La priorité est calculée depuis statut BL, tournée, adresse, contact et preuve de livraison.</p>
-                    <div className="mt-5 grid grid-cols-1 gap-4 xl:grid-cols-2">
-                        {filteredQueueItems.map(renderQueueItem)}
-                        {filteredQueueItems.length === 0 && <EmptyState icon={Package} title="Aucune action logistique urgente" text="Les BL prêts, anomalies et tournées en cours apparaîtront ici." />}
-                    </div>
-                </section>
-                <aside className="space-y-4">
-                    <DecisionPanel
-                        readyCount={readyCount}
-                        plannedCount={plannedRoutes.length}
-                        issueCount={issueCount}
-                        blockedCount={blockedCount}
-                        proofMissingCount={proofMissingCount}
-                    />
-                    <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Lecture rapide</p>
-                        <div className="mt-4 space-y-3">
-                            {[
-                                ['BL à planifier', readyCount],
-                                ['Tournées en cours', inTransitRoutes.length],
-                                ['Preuves manquantes', proofMissingCount],
-                                ['Anomalies', issueCount],
-                            ].map(([label, value]) => (
-                                <div key={label} className="flex items-center justify-between rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3">
-                                    <span className="text-sm font-black text-slate-600">{label}</span>
-                                    <span className="text-xl font-black text-slate-950">{value}</span>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </aside>
-            </div>
-        );
+        if (isLoading) return <p className="lg-empty" role="status">Chargement logistique…</p>;
+        if (readError && !routes.length && !allNotes.length) return <p className="lg-empty">Les données sont indisponibles. Actualisez pour réessayer.</p>;
+        if (!rowsForView.length) return <div className="lg-empty"><Package size={28}/><h3>{searchTerm || statusFilter ? 'Aucun résultat pour ce filtre' : activeView === 'returns' ? 'Aucune anomalie logistique' : activeView === 'routes' ? 'Aucune tournée' : activeView === 'driver' ? 'Aucune tournée active' : activeView === 'notes' ? 'Aucun bon de livraison' : 'Aucune action logistique urgente'}</h3><p>{searchTerm || statusFilter ? 'Modifiez la recherche ou réinitialisez les filtres.' : activeView === 'ship' || activeView === 'routes' ? 'Les bons prêts à charger apparaissent après leur préparation au bureau.' : 'Les éléments disponibles apparaîtront ici.'}</p>{Boolean(searchTerm || statusFilter) && <button className="lg-button lg-secondary" onClick={clearFilters}>Réinitialiser les filtres</button>}</div>;
+        if (activeView === 'routes' || activeView === 'driver') return <div>{visibleRows.map(renderRoute)}</div>;
+        return <div role="table" aria-label={currentViewMeta.label}>
+            <div className="lg-row lg-table-head" role="row">{['Bon / destinataire', 'Destination', 'Suivi', 'Action'].map(label => <span role="columnheader" key={label}>{label}</span>)}</div>
+            {visibleRows.map(activeView === 'ship' ? renderQueueItem : renderNote)}
+        </div>;
     };
 
     return (
-        <div className="min-h-[calc(100vh-96px)] bg-slate-50">
-            <div className="border-y border-slate-200 bg-white px-6 py-6 xl:px-8">
-                <div className="flex flex-col gap-5 2xl:flex-row 2xl:items-center 2xl:justify-between">
-                    <div>
-                        <p className="text-[10px] font-black uppercase tracking-[0.35em] text-blue-500">{currentViewMeta.eyebrow}</p>
-                        <div className="mt-2 flex items-center gap-3">
-                            <CurrentIcon className="h-6 w-6 text-blue-600" />
-                            <h2 className="text-3xl font-black text-slate-950">{currentViewMeta.label}</h2>
-                        </div>
-                        <p className="mt-1 text-sm font-bold text-slate-500">Préparer, planifier, livrer, prouver et traiter les écarts sans perdre le fil métier.</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                        <button onClick={() => setShowNewRouteModal(true)} className="rounded-xl bg-slate-900 px-5 py-3 text-sm font-black text-white hover:bg-slate-800">
-                            <Plus className="mr-2 inline h-4 w-4" /> Nouvelle tournée
-                        </button>
-                        <button onClick={fetchData} className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-600 hover:bg-slate-50">
-                            <RefreshCw className="mr-2 inline h-4 w-4" /> Actualiser
-                        </button>
-                    </div>
+        <div className="logistics-workspace">
+            <header className="lg-top">
+                <div><h2>{currentViewMeta.label}</h2><p>{activeView === 'driver' ? 'Supervision des tournées et accès à la livraison chauffeur.' : 'Préparer les départs et suivre les livraisons.'}</p></div>
+                <div className="lg-actions">{canManageFleet && <a className="lg-button lg-secondary" href="/parc"><Truck size={18}/>Gérer les véhicules</a>}{canPlan && <button className="lg-button lg-primary" onClick={() => setShowNewRouteModal(true)}><Plus size={18}/>Nouvelle tournée</button>}</div>
+            </header>
+            <nav className="lg-tabs" aria-label="Espaces logistiques">{Object.entries(LOGISTICS_VIEWS).map(([id, meta]) => { const Icon = meta.icon; return <button key={id} aria-current={activeView === id ? 'page' : undefined} onClick={() => changeView(id)}><Icon size={18}/>{meta.label}</button>; })}</nav>
+            <div className="lg-summary" aria-label="Synthèse logistique">{[
+                ['À expédier', readyCount, 'ship', 'READY'], ['Assignés', assignedCount, 'notes', 'ASSIGNED'], ['En tournée', inTransitCount, 'driver', 'IN_TRANSIT'], ['Livrés', deliveredCount, 'notes', 'DELIVERED'], ['Preuves manquantes', proofMissingCount, 'ship', 'proof'], ['Anomalies', issueCount, 'returns', ''],
+            ].map(([label, count, view, value]) => <button key={label} disabled={isLoading || Boolean(readError)} aria-pressed={activeView === view && statusFilter === value} onClick={() => { changeView(view); setFilter({ view, value }); }}><strong>{isLoading || readError ? '—' : count}</strong><span>{label}</span></button>)}</div>
+            {readError && <p role="alert" className="lg-error">{readError}</p>}
+            {activeView==='routes' && canPlan && !readError && <DeliveryWeek week={week} setWeek={setWeek} routes={routes} onPlan={planDay} onDetail={setDetailRoute}/>}
+            {detailRoute && <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/60 p-4" onKeyDown={e=>{if(e.key==='Escape')setDetailRoute(null)}}>
+                <div role="dialog" aria-modal="true" aria-label="Détail de la tournée" className="max-h-[90vh] overflow-y-auto rounded-xl bg-white p-6">
+                    <div className="lg-actions"><button autoFocus className="lg-button lg-secondary" onClick={()=>setDetailRoute(null)}>Fermer</button>
+                    {detailRoute.status==='PLANNED'&&<button className="lg-button lg-primary" onClick={()=>planDay(detailRoute.planned_date.slice(0,10),null,null,detailRoute)}>Modifier la tournée</button>}</div>
+                    <h3>{detailRoute.reference} · {slotText(detailRoute)}</h3><p>{detailRoute.vehicle} · {detailRoute.driver_name}</p>
+                    {detailRoute.notes?.map(n=><p key={n.id}>{n.reference} · {n.client_name} · {n.delivery_address}</p>)}
                 </div>
-                <div className="mt-5 max-w-4xl">
-                    <div className="relative">
-                        <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-                        <input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} placeholder="Rechercher BL, client, adresse, statut..." className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-12 pr-4 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500" />
-                    </div>
+            </div>}
+            <section className="lg-content" aria-label="Liste logistique">
+                <div className="lg-toolbar"><label className="lg-search"><Search size={18}/><input aria-label="Rechercher dans la logistique" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} placeholder="Référence, client, adresse, chauffeur…" /></label>
+                    <select aria-label="Filtrer par état" value={statusFilter} onChange={event => setFilter({ view: activeView, value: event.target.value })}><option value="">Tous les états</option>{Object.entries(activeView === 'routes' || activeView === 'driver' ? ROUTE_STATUS_META : STATUS_META).map(([value, meta]) => <option value={value} key={value}>{meta.label}</option>)}{activeView === 'ship' && <option value="proof">Preuve manquante</option>}</select>
+                    <button className="lg-button lg-secondary" disabled={isLoading} onClick={fetchData}><RefreshCw size={17}/>Actualiser</button>
                 </div>
-            </div>
+                {renderMainContent()}
+                <footer className="lg-list-footer"><span>{isLoading ? 'Chargement…' : `${rowsForView.length} résultat${rowsForView.length > 1 ? 's' : ''}`}</span><div className="lg-pager">{Boolean(searchTerm || statusFilter) && <button className="lg-text-button" onClick={clearFilters}>Réinitialiser</button>}{pages > 1 && <><button className="lg-button lg-secondary" aria-label="Page précédente" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Précédent</button><span>{currentPage + 1} / {pages}</span><button className="lg-button lg-secondary" aria-label="Page suivante" disabled={currentPage === pages - 1} onClick={() => setPage(currentPage + 1)}>Suivant</button></>}</div></footer>
+            </section>
+            <details className="logistics-help"><summary>Repères de livraison</summary><p>BL prêt → tournée → livraison → preuve → contrôle. Charger uniquement des BL prêts. Démarrer la tournée au départ réel du camion. Clôturer avec une preuve ou une anomalie qualifiée.</p><p>MMG Auto gère la prise et la restitution du véhicule. L’espace Chauffeur sert à exécuter les livraisons.</p><p>{blockedCount} dossier(s) bloqué(s) · {proofMissingCount} preuve(s) manquante(s) · {plannedRoutes.length} tournée(s) planifiée(s) · {inTransitRoutes.length} tournée(s) en cours.</p></details>
 
-            <div className="px-6 py-5 xl:px-8">
-                <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                        <div>
-                            <p className="text-[10px] font-black uppercase tracking-widest text-blue-500">Parcours logistique</p>
-                            <h3 className="mt-1 text-xl font-black text-slate-950">BL prêt → tournée → livraison → preuve → contrôle</h3>
-                        </div>
-                        <p className="text-xs font-black uppercase tracking-widest text-slate-400">Sous-menus dans la sidebar</p>
-                    </div>
-                    <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-5">
-                        {WORKFLOW_STAGES.map((stage, index) => {
-                            const Icon = stage.icon;
-                            return (
-                                <div key={stage.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                                    <div className="flex items-center gap-3">
-                                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-sm font-black text-blue-600 shadow-sm">{index + 1}</span>
-                                        <Icon className="h-5 w-5 text-slate-500" />
-                                    </div>
-                                    <h4 className="mt-4 text-base font-black text-slate-950">{stage.title}</h4>
-                                    <p className="mt-1 text-xs font-bold leading-relaxed text-slate-500">{stage.helper}</p>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </section>
-
-                <div className="mt-5 grid grid-cols-2 gap-4 xl:grid-cols-6">
-                    {[
-                        ['À expédier', readyCount, 'BL prêts', 'amber'],
-                        ['Assignés', assignedCount, 'À charger', 'blue'],
-                        ['En tournée', inTransitCount, 'Terrain', 'indigo'],
-                        ['Livrés', deliveredCount, 'Clôturés', 'emerald'],
-                        ['Preuves manquantes', proofMissingCount, 'À archiver', 'slate'],
-                        ['Anomalies', issueCount, 'À traiter', issueCount ? 'red' : 'slate'],
-                    ].map(([label, value, helper, tone]) => (
-                        <div key={label} className={`rounded-2xl border p-4 ${tone === 'red' ? 'border-red-100 bg-red-50 text-red-700' : tone === 'emerald' ? 'border-emerald-100 bg-emerald-50 text-emerald-700' : tone === 'indigo' ? 'border-indigo-100 bg-indigo-50 text-indigo-700' : tone === 'blue' ? 'border-blue-100 bg-blue-50 text-blue-700' : tone === 'amber' ? 'border-amber-100 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-700'}`}>
-                            <p className="text-[10px] font-black uppercase tracking-widest opacity-70">{label}</p>
-                            <p className="mt-2 text-3xl font-black">{value}</p>
-                            <p className="mt-1 text-xs font-bold opacity-80">{helper}</p>
-                        </div>
-                    ))}
+            {inspectingNote && (
+                <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/60 p-4">
+                    <section role="dialog" aria-modal="true" aria-label="Détail du bon de livraison" className="w-full max-w-xl max-h-[90vh] overflow-auto rounded-xl bg-white p-6 space-y-3">
+                        <h3 className="text-xl font-semibold">{inspectingNote.reference}</h3>
+                        {statusBadge(inspectingNote.status)}
+                        <p>{inspectingNote.client_name}</p><p>{inspectingNote.delivery_address || 'Adresse non renseignée'}</p>
+                        <p>{inspectingNote.contact_phone || 'Contact non renseigné'}</p>
+                        <p>{inspectingNote.delivery_notes || 'Aucune consigne renseignée.'}</p>
+                        <p className="text-sm text-slate-600">Consultation uniquement. Aucun retour ou incident n’est résolu depuis cet écran.</p>
+                        <button autoFocus onClick={() => setInspectingNote(null)} className="rounded-lg border px-4 py-3">Fermer</button>
+                    </section>
                 </div>
-
-                <div className="mt-6">
-                    {renderMainContent()}
-                </div>
-            </div>
-
+            )}
             {editingNote && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-                    <section role="dialog" aria-label="Coordonnées de livraison" className="w-full max-w-xl space-y-4 rounded-lg bg-white p-6">
+                <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/60 p-4">
+                    <section role="dialog" aria-modal="true" aria-label="Coordonnées de livraison" className="w-full max-w-xl space-y-4 rounded-lg bg-white p-6">
                         <h3 className="text-xl font-bold">{editingNote.reference} · Coordonnées de livraison</h3>
                         <label className="block text-sm font-bold">Adresse de livraison
                             <textarea aria-label="Adresse de livraison" value={editingNote.delivery_address || ''} onChange={event => setEditingNote({ ...editingNote, delivery_address: event.target.value })} className="mt-2 w-full rounded-lg border p-3" />
@@ -523,29 +398,51 @@ export default function DeliveryDashboard() {
                 </div>
             )}
             {showNewRouteModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
-                    <div role="dialog" aria-label="Créer une tournée" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white shadow-2xl">
+                <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+                    <div role="dialog" aria-modal="true" aria-label="Créer une tournée" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white shadow-2xl">
                         <div className="border-b border-slate-100 px-8 py-6">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-blue-500">Planification tournée</p>
-                            <h3 className="mt-1 text-2xl font-black text-slate-950">Créer une tournée</h3>
+                            
+                            <h3 className="mt-1 text-2xl font-black text-slate-950">{editRoute?'Modifier la tournée':'Créer une tournée'}</h3>
                         </div>
                         <div className="space-y-5 px-8 py-6">
-                            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                <Field label="Chauffeur / équipe">
-                                    <input value={newRouteData.driver_name} onChange={event => setNewRouteData({ ...newRouteData, driver_name: event.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-bold outline-none focus:ring-2 focus:ring-blue-500" placeholder="Nom chauffeur" />
-                                </Field>
-                                <Field label="Véhicule">
-                                    <select value={newRouteData.vehicle} onChange={event => setNewRouteData({ ...newRouteData, vehicle: event.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-bold outline-none focus:ring-2 focus:ring-blue-500">
-                                        <option value="Camion 1 (Iveco)">Camion 1 (Iveco)</option>
-                                        <option value="Camion 2 (Renault)">Camion 2 (Renault)</option>
-                                        <option value="Fourgon (Peugeot)">Fourgon (Peugeot)</option>
-                                    </select>
-                                </Field>
-                            </div>
                             <Field label="Date de livraison prévue">
-                                <input aria-label="Date de livraison prévue" type="date" value={newRouteData.planned_date} onChange={event => setNewRouteData(prev => ({ ...prev, planned_date: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-bold outline-none focus:ring-2 focus:ring-blue-500" />
+                                <input aria-label="Date de livraison prévue" type="date" value={newRouteData.planned_date} onChange={event => { setDispatch(null); setNewRouteData(prev => ({ ...prev, planned_date: event.target.value, vehicle: '', driver_name: '', fleet_vehicle_id: '', driver_user_id: '' })); }} className="w-full rounded-xl border border-slate-300 p-3" />
                             </Field>
-                            <Field label="BL à charger">
+                            <div className="grid grid-cols-2 gap-3">
+                                {[['Départ',startTime,setStartTime],['Fin prévue',endTime,setEndTime]].map(([label,value,update])=><Field key={label} label={label}>
+                                  <input aria-label={label} type="time" value={value} onChange={event=>{setDispatch(null); update(event.target.value);}} className="w-full rounded-xl border border-slate-300 p-3"/>
+                                </Field>)}
+                            </div>
+                            {!validSlot&&<p role="alert">La fin doit être postérieure au départ le même jour.</p>}
+                            {selectedVehicle&&!selectedVehicle.available&&<p role="alert">{selectedVehicle.reason}</p>}
+                            {selectedDriver&&!selectedDriver.available&&<p role="alert">{selectedDriver.reason}</p>}
+                            <p>Heures de Paris · Sélectionnez un véhicule puis un conducteur autorisé.</p>
+                            <button type="button" disabled={!newRouteData.planned_date || dispatchLoading} onClick={() => refreshDispatch(n => n + 1)} className="text-sm font-semibold text-blue-700 underline">Actualiser les disponibilités</button>
+                            {dispatchLoading && <p role="status">Vérification des disponibilités…</p>}
+                            {dispatchError && <p role="alert" className="text-red-800">{dispatchError} Actualisez les disponibilités pour réessayer.</p>}
+                            <Field label="Véhicule du parc">
+                                <select aria-label="Véhicule du parc" disabled={!dispatch || dispatchLoading} value={newRouteData.fleet_vehicle_id} onChange={event => {
+                                    const vehicle = dispatch.vehicles.find(v => String(v.id) === event.target.value);
+                                    const preferred = vehicle?.drivers.find(d=>d.id===newRouteData.preferred && d.available);
+                                    setNewRouteData(prev => ({ ...prev, fleet_vehicle_id: vehicle ? vehicle.id : '', vehicle: vehicle ? `${vehicle.name} · ${vehicle.plate}` : '', driver_user_id: preferred?.id||'', driver_name: preferred ? preferred.name+' · '+preferred.username : '' }));
+                                }} className="w-full rounded-xl border border-slate-300 p-3">
+                                    <option value="">Sélectionner un véhicule</option>
+                                    {(dispatch?.vehicles || []).map(v => <option key={v.id} value={v.id} disabled={!v.available}>{v.name} · {v.plate}{!v.available ? ` — ${v.reason}` : ''}</option>)}
+                                </select>
+                                {dispatch && !dispatch.vehicles.length && <p className="mt-2 text-sm">Aucun véhicule enregistré dans le parc.</p>}
+                                {canManageFleet && <a href="/parc" target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-blue-700 underline">Gérer les véhicules (nouvel onglet)</a>}
+                            </Field>
+                            <Field label="Conducteur autorisé">
+                                <select aria-label="Conducteur autorisé" disabled={!selectedVehicle?.available} value={newRouteData.driver_user_id} onChange={event => {
+                                    const driver = selectedVehicle.drivers.find(d => String(d.id) === event.target.value);
+                                    setNewRouteData(prev => ({ ...prev, driver_user_id: driver ? driver.id : '', driver_name: driver ? `${driver.name} · ${driver.username}` : '' }));
+                                }} className="w-full rounded-xl border border-slate-300 p-3">
+                                    <option value="">Sélectionner un conducteur</option>
+                                    {(selectedVehicle?.drivers || []).map(d => <option key={d.id} value={d.id} disabled={!d.available}>{d.name} · {d.username}{!d.available ? ` — ${d.reason}` : ''}</option>)}
+                                </select>
+                                {selectedVehicle && !selectedVehicle.drivers.length && <p className="mt-2 text-sm">Aucun conducteur avec PIN actif autorisé pour ce véhicule. Complétez sa fiche dans le parc.</p>}
+                            </Field>
+                            {editRoute?<p>Bons conservés · {editRoute.notes.map(n=>n.reference).join(", ")}</p>:<Field label="BL à charger">
                                 <div className="max-h-64 space-y-2 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-2">
                                     {readyNotes.map(note => (
                                         <label key={note.id} className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-100 bg-white p-3 hover:border-blue-200">
@@ -568,12 +465,12 @@ export default function DeliveryDashboard() {
                                     ))}
                                     {readyNotes.length === 0 && <p className="p-6 text-center text-sm font-bold text-slate-400">Aucun BL prêt.</p>}
                                 </div>
-                            </Field>
+                            </Field>}
                         </div>
                         {routeError && <p role="alert" className="px-8 py-3 text-sm font-bold text-red-700">{routeError}</p>}
                         <div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50 px-8 py-5">
-                            <button onClick={() => setShowNewRouteModal(false)} className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-black text-slate-600 hover:bg-slate-50">Annuler</button>
-                            <button disabled={savingRoute} onClick={handleCreateRoute} className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-black text-white hover:bg-blue-500 disabled:opacity-50">{savingRoute ? 'Création...' : 'Créer la tournée'}</button>
+                            <button disabled={savingRoute} onClick={closePlan} className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-black text-slate-600 hover:bg-slate-50">Annuler</button>
+                            <button disabled={savingRoute || !canCreate} onClick={handleCreateRoute} className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-black text-white hover:bg-blue-500 disabled:opacity-50">{savingRoute ? 'Enregistrement...' : editRoute?'Enregistrer la tournée':'Créer la tournée'}</button>
                         </div>
                     </div>
                 </div>
@@ -587,41 +484,6 @@ function Field({ label, children }) {
         <div>
             <label className="mb-1.5 block text-xs font-black uppercase tracking-widest text-slate-400">{label}</label>
             {children}
-        </div>
-    );
-}
-
-function EmptyState({ icon: Icon, title, text }) {
-    return (
-        <div className="col-span-full rounded-3xl border-2 border-dashed border-slate-200 bg-slate-50 py-16 text-center">
-            <Icon className="mx-auto h-12 w-12 text-slate-300" />
-            <h3 className="mt-4 text-lg font-black text-slate-700">{title}</h3>
-            <p className="mt-1 text-sm font-bold text-slate-400">{text}</p>
-        </div>
-    );
-}
-
-function DecisionPanel({ readyCount, plannedCount, issueCount, blockedCount, proofMissingCount }) {
-    const decision = issueCount > 0
-        ? 'Traiter les anomalies avant de charger une nouvelle tournée.'
-        : blockedCount > 0
-            ? 'Compléter les BL bloqués avant planification.'
-            : readyCount > 0
-                ? 'Constituer une tournée avec les BL prêts au quai.'
-                : proofMissingCount > 0
-                    ? 'Archiver les preuves de livraison manquantes.'
-                    : plannedCount > 0
-                        ? 'Démarrer ou suivre les tournées planifiées.'
-                        : 'Aucune action logistique urgente.';
-    return (
-        <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="text-[10px] font-black uppercase tracking-widest text-blue-500">Prochaine décision</p>
-            <h3 className="mt-2 text-xl font-black text-slate-950">{decision}</h3>
-            <div className="mt-5 space-y-3 text-sm font-bold text-slate-600">
-                <p className="flex gap-2"><Package className="h-5 w-5 text-amber-500" /> Charger uniquement des BL prêts.</p>
-                <p className="flex gap-2"><Truck className="h-5 w-5 text-indigo-500" /> Démarrer la tournée quand le camion est réellement parti.</p>
-                <p className="flex gap-2"><Clock className="h-5 w-5 text-slate-400" /> Clôturer uniquement avec preuve ou anomalie qualifiée.</p>
-            </div>
         </div>
     );
 }

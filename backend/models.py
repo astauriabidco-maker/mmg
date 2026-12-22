@@ -2726,6 +2726,11 @@ class Payment(Base):
 
 # --- LOGISTIQUE & LIVRAISON ---
 class DeliveryRoute(Base):
+    start_minute = Column(Integer)
+    end_minute = Column(Integer)
+    fleet_vehicle_id = Column(Integer)
+    driver_user_id = Column(Integer)
+    revision = Column(Integer, nullable=False, default=0, server_default="0")
     __tablename__ = "delivery_routes"
     id = Column(Integer, primary_key=True, index=True)
     reference = Column(String, unique=True, index=True) # ROUTE-YYYY-XXXX
@@ -2737,6 +2742,7 @@ class DeliveryRoute(Base):
     notes = relationship("DeliveryNote", back_populates="route")
 
 class DeliveryNote(Base):
+    workshop_manifest = Column(JSON(none_as_null=True), nullable=True)
     __tablename__ = "delivery_notes"
     issuer_snapshot = Column(JSON(none_as_null=True), nullable=True)
     id = Column(Integer, primary_key=True, index=True)

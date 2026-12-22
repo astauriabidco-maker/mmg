@@ -103,7 +103,7 @@ export default function WorkshopPvcPliagePage({ workshop, personal = false }) {
                     : personal ? <WorkshopTasksPage key={workshop} embedded workshop={workshop} onDraftChange={setAssignmentDraft} />
                     : !folding ? <WorkshopDispatchPage key={workshop + view} initialTeam={team} scopedWorkshop={workshop} onScopedDraftChange={setAssignmentDraft} /> : (
                     <section>
-                        <InternalActivitiesManager key={workshop + view} initialFocus={view === 'affecter' ? 'assign' : 'ALL'} supervisorBoard user={user} workshop="PLIAGE" onDraftChange={setAssignmentDraft} />
+                        <InternalActivitiesManager teamView={team} key={workshop + view} initialFocus={view === 'affecter' ? 'assign' : 'ALL'} supervisorBoard user={user} workshop="PLIAGE" onDraftChange={setAssignmentDraft} />
                     </section>
                 )}
             </div>

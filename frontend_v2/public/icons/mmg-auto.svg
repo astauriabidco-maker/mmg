@@ -1,0 +1,23 @@
+<svg width="512" height="512" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">MMG Auto</title>
+  <rect width="512" height="512" rx="112" fill="#fff"/>
+  <g id="logo">
+    <!-- Symbole et lettrage de la marque MMG Make Metal, disposés sur deux lignes. -->
+    <g transform="translate(256 138) scale(1.76)">
+      <path fill="#A32022" d="M-33-4 0-38 33-4H18L0-23-18-4ZM-33 4H-18L0 23 18 4H33L0 38Z"/>
+      <circle r="9" fill="#06669D"/>
+    </g>
+    <g transform="translate(53 232)">
+      <path fill="#06669D" d="M0 74 53 0H85L86 46 120 0H153V40L133 68 132 20 92 74H66V20L26 74ZM134 74 187 0H219V46L254 0H286V74H267V20L227 74H200V20L160 74Z"/>
+      <path fill="#A32022" d="M372 0 362 16H324Q314 16 314 26V50Q314 59 324 59H356Q366 59 366 51V46H346L356 32H386V60Q386 74 371 74H315Q293 74 293 55V20Q293 0 315 0Z"/>
+      <path fill="#06669D" d="M374 0H384L374 16H364ZM386 0H395L385 16H376ZM397 0H406L396 16H387Z"/>
+    </g>
+    <!-- AUTO en tracés pour un rendu identique hors ligne. -->
+    <g transform="translate(121 336) scale(1.2)" fill="#143649" fill-rule="evenodd">
+      <path d="M0 54 19 0H34L53 54H40L37 44H16L13 54ZM19 34H34L26.5 11Z"/>
+      <path d="M60 0H72V32Q72 44 83.5 44T95 32V0H107V33Q107 55 83.5 55T60 33Z"/>
+      <path d="M118 0H162V11H146V54H134V11H118Z"/>
+      <path d="M198-1C214-1 225 10 225 27S214 55 198 55 171 44 171 27 182-1 198-1ZM198 10C189 10 184 16 184 27S189 44 198 44 212 38 212 27 207 10 198 10Z"/>
+    </g>
+  </g>
+</svg>

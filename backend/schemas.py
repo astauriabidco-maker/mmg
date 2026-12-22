@@ -2087,15 +2087,22 @@ class DeliveryNoteResponse(DeliveryNoteBase):
     model_config = ConfigDict(from_attributes=True)
 
 class DeliveryRouteBase(BaseModel):
+    start_minute: Optional[int] = Field(default=None, ge=0, lt=1440, strict=True)
+    end_minute: Optional[int] = Field(default=None, gt=0, le=1440, strict=True)
+    revision: int = 0
     driver_name: str
     vehicle: str
     planned_date: datetime
     status: str = "PLANNED"
 
 class DeliveryRouteCreate(DeliveryRouteBase):
+    fleet_vehicle_id: Optional[int] = Field(default=None, gt=0, strict=True)
+    driver_user_id: Optional[int] = Field(default=None, gt=0, strict=True)
     note_ids: List[int] = [] # Delivery notes to assign
 
 class DeliveryRouteResponse(DeliveryRouteBase):
+    fleet_vehicle_id: Optional[int] = None
+    driver_user_id: Optional[int] = None
     id: int
     reference: str
     notes: List[DeliveryNoteResponse] = []

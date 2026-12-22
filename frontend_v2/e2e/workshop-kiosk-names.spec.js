@@ -32,8 +32,10 @@ test('sélection du nom puis PIN lié, accès aux tâches et retour sans mutatio
  await expect(page.getByText('Atelier PVC',{exact:true})).toHaveCSS('color',/rgb\((?:101, 59, 144|213, 193, 255)\)/);
  await expect(page.getByRole('heading',{name:'Alice Martin',exact:true})).toBeVisible();await enter(page);
  await expect(page.getByRole('heading',{name:'MMG Atelier',exact:true})).toBeVisible();
+ await expect(page.getByRole('img',{name:'MMG',exact:true})).toBeVisible();
  const summary=page.getByRole('region',{name:'Bilan de production'});await expect(summary).toContainText('Restantes à faire1');
  await expect(page.getByRole('button',{name:'Reprendre',exact:true})).toBeVisible();
+ await page.screenshot({path:info.outputPath('taches.png'),fullPage:true});
  expect(calls.filter(c=>c.path.endsWith('/token'))).toHaveLength(1);
  expect(JSON.parse(calls.find(c=>c.path.endsWith('/token')).body)).toEqual({operator_id:11,pin:'1111'});
  await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).click();
@@ -71,7 +73,7 @@ test('compte devenu indisponible et limitation : aucune connexion de substitutio
 
 test('l’accueil présente le logo MMG puis les six ateliers', async ({ page }, info) => {
     for (const viewport of [
-        { width: 2560, height: 1440 }, { width: 1024, height: 768 },
+        { width: 2560, height: 1440 }, { width: 1366, height: 768 }, { width: 1024, height: 768 },
         { width: 390, height: 844 }, { width: 844, height: 390 },
     ]) {
         await page.setViewportSize(viewport);
@@ -90,10 +92,14 @@ test('l’accueil présente le logo MMG puis les six ateliers', async ({ page },
         await expect(choices.getByRole('button')).toHaveText(['ALU','PVC','ACIER','VOLET ROULANT','PLIAGE','AUTRES']);
         const lastChoice = await choices.getByRole('button', { name: 'AUTRES', exact: true }).boundingBox();
         expect(lastChoice.y + lastChoice.height).toBeLessThanOrEqual(viewport.height);
-        if (viewport.width === 844) {
+        if (viewport.width >= 844) {
             const aluminium = await choices.getByRole('button', { name: 'ALU', exact: true }).boundingBox();
             const shutters = await choices.getByRole('button', { name: 'VOLET ROULANT', exact: true }).boundingBox();
             const folding = await choices.getByRole('button', { name: 'PLIAGE', exact: true }).boundingBox();
+            if (viewport.height >= 768) {
+                expect(aluminium.height).toBeGreaterThanOrEqual(140);
+                expect(aluminium.width).toBeGreaterThanOrEqual(300);
+            }
             expect(shutters.y).toBeGreaterThan(aluminium.y);
             expect(folding.y).toBe(shutters.y);
             expect(lastChoice.y).toBe(shutters.y);
@@ -121,18 +127,30 @@ test('l’accueil présente le logo MMG puis les six ateliers', async ({ page },
     }
 });
 
-for(const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1280,800],[1920,1080],[2560,1440]]){
+for(const [width,height] of [[320,740],[390,844],[768,1024],[1080,1920],[1024,600],[1280,800],[1366,768],[1920,1080],[2560,1440]]){
  test('noms et pavé tactile responsive '+width+'x'+height,async({page},info)=>{
   const many=[...people,...Array.from({length:10},(_,i)=>({id:30+i,display_name:'Opérateur synthétique '+(i+1)}))];
   const calls=await mock(page,{people:many});await page.setViewportSize({width,height});await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();
-  const person=page.getByRole('button',{name:'Alice Martin',exact:true});await expect(person).toBeVisible();expect((await person.boundingBox()).height).toBeGreaterThanOrEqual(64);
+  const person=page.getByRole('button',{name:'Alice Martin',exact:true});await expect(person).toBeVisible();expect((await person.boundingBox()).height).toBeGreaterThanOrEqual(108);
+  const logo = page.getByRole('img', { name: 'MMG', exact: true });
+  await expect(logo).toBeVisible();
+  await expect(person).toHaveCSS('color', 'rgb(213, 193, 255)');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   if([1080,1920].includes(width))await page.screenshot({path:info.outputPath('operator-names-'+width+'-synthetic.png'),fullPage:true});
   await page.getByRole('searchbox',{name:'Chercher mon nom',exact:true}).fill('Alice');await expect(page.locator('.mmg-kiosk-person')).toHaveCount(1);
   await choose(page);await expect(page.getByRole('button',{name:'Accéder à mes tâches',exact:true})).toBeDisabled();
   await page.getByRole('button',{name:'1',exact:true}).click();await page.getByRole('button',{name:'2',exact:true}).click();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('12');
   await page.getByRole('button',{name:'Effacer le dernier chiffre',exact:true}).click();await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('1');
-  expect((await page.getByRole('button',{name:'1',exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(64);
+  await expect(logo).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Alice Martin'})).toHaveCSS('color', 'rgb(213, 193, 255)');
+  const key = await page.getByRole('button',{name:'1',exact:true}).boundingBox();
+  expect(key.height).toBeGreaterThanOrEqual(68);
+  const submit = await page.getByRole('button',{name:'Accéder à mes tâches'}).boundingBox();
+  expect(submit.height).toBeGreaterThanOrEqual(72);
+  if (width >= 1024) {
+    expect(key.width).toBeGreaterThan(135);
+    expect(submit.y + submit.height).toBeLessThanOrEqual(height);
+  }
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   if([1080,1920].includes(width))await page.screenshot({path:info.outputPath('operator-selected-'+width+'-synthetic.png'),fullPage:true});
   expect(calls.filter(c=>c.path.endsWith('/token'))).toEqual([]);expect(writes(calls)).toEqual([]);

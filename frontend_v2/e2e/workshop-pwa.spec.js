@@ -8,8 +8,8 @@ test('PWA atelier : manifeste reconnu par Chrome, icônes et accueil PIN', async
     await expect(page.getByRole('heading', { name: 'Bienvenue chez MMG' })).toBeVisible();
     await expect(page).toHaveTitle('MMG Atelier');
     await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', '/atelier.webmanifest');
-    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/icons/mmg-atelier.svg');
-    await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/icons/mmg-atelier-192.png');
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/icons/mmg-atelier.svg?v=2');
+    await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/icons/mmg-atelier-192.png?v=2');
 
     const cdp = await page.context().newCDPSession(page);
     const result = await cdp.send('Page.getAppManifest');
@@ -23,16 +23,22 @@ test('PWA atelier : manifeste reconnu par Chrome, icônes et accueil PIN', async
     expect(manifest.name).toBe('MMG Atelier');
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.map(({ src, purpose }) => [src, purpose])).toEqual([
-        ['/icons/mmg-atelier.svg', 'any'],
-        ['/icons/mmg-atelier-192.png', 'any'],
-        ['/icons/mmg-atelier-512.png', 'any'],
-        ['/icons/mmg-atelier-maskable-512.png', 'maskable'],
+        ['/icons/mmg-atelier.svg?v=2', 'any'],
+        ['/icons/mmg-atelier-192.png?v=2', 'any'],
+        ['/icons/mmg-atelier-512.png?v=2', 'any'],
+        ['/icons/mmg-atelier-maskable-512.png?v=2', 'maskable'],
     ]);
-    expect(manifest.shortcuts[0].icons[0].src).toBe('/icons/mmg-atelier-192.png');
+    expect(manifest.shortcuts[0].icons[0].src).toBe('/icons/mmg-atelier-192.png?v=2');
 
     await workerReady(page);
-    for (const { src } of manifest.icons) {
-        expect((await page.request.get(src)).ok()).toBe(true);
+    for (const { src, sizes } of manifest.icons) {
+        const dimensions = await page.evaluate(async url => {
+            const icon = new Image();
+            icon.src = url;
+            await icon.decode();
+            return [icon.naturalWidth, icon.naturalHeight].join('x');
+        }, src);
+        if (sizes !== 'any') expect(dimensions).toBe(sizes);
         await expect.poll(() => page.evaluate(async url => Boolean(await caches.match(url)), src).catch(() => false)).toBe(true);
     }
     await expect.poll(async () => {
@@ -62,7 +68,7 @@ test('hors ligne : accueil PIN conservé sans créer de session ni opération', 
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Bienvenue chez MMG' })).toBeVisible();
     await page.getByRole('img', { name: 'MMG', exact: true }).evaluate(image => image.decode());
-    expect(await page.evaluate(async () => (await fetch('/icons/mmg-atelier-192.png')).ok)).toBe(true);
+    expect(await page.evaluate(async () => (await fetch('/icons/mmg-atelier-192.png?v=2')).ok)).toBe(true);
     await page.getByRole('button', { name: 'PVC', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Qui êtes-vous ?', exact: true })).toBeVisible();
     await expect(page.getByLabel('PIN personnel', { exact: true })).toHaveCount(0);

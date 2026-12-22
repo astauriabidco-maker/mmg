@@ -1,11 +1,38 @@
-html #root .mmg-kiosk-pin { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:28px; display:grid; gap:16px; }
-html #root .mmg-kiosk-pin h2 { font-size:28px; font-weight:650; }
-html #root .mmg-kiosk-pin label { font-size:20px; }
-html #root .mmg-kiosk-pin input { min-width:0; width:100%; min-height:64px; border:2px solid var(--mmg-control-line); border-radius:8px; font-size:32px; text-align:center; letter-spacing:12px; }
-html #root .mmg-kiosk-keypad { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
-html #root .mmg-kiosk-keypad button { min-height:80px; padding:8px; border:1px solid var(--mmg-control-line); border-radius:10px; background:var(--surface); color:var(--ink); font-size:26px; display:flex; align-items:center; justify-content:center; }
+html #root .mmg-kiosk-pin {
+ --key-height:clamp(68px,9dvh,108px);
+ display:grid; grid-template-columns:minmax(0,1fr); gap:clamp(8px,1.3dvh,16px);
+ width:min(100%,640px); padding:clamp(12px,2.4vw,32px);
+ background:var(--surface); border:1px solid var(--line); border-radius:12px;
+}
+html #root .mmg-kiosk-pin-identity {
+ display:flex; flex-direction:column; align-items:center; justify-content:center;
+ gap:inherit; min-width:0;
+}
+html #root .mmg-kiosk-pin h2 {
+ color:var(--operator-color); max-width:100%;
+ font-size:clamp(26px,3vw,40px); font-weight:700; line-height:1.15; overflow-wrap:anywhere;
+}
+html #root .mmg-kiosk-pin label { font-size:20px; font-weight:600; }
+html #root .mmg-kiosk-pin input {
+ min-width:0; width:100%; min-height:68px; border:2px solid var(--mmg-control-line);
+ border-radius:10px; font-size:36px; text-align:center; letter-spacing:12px;
+}
+html #root .mmg-kiosk-keypad {
+ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:1fr;
+ gap:clamp(8px,1.5dvh,16px);
+}
+html #root .mmg-kiosk-keypad button {
+ min-height:var(--key-height); padding:4px; border:1px solid var(--mmg-control-line); border-radius:10px;
+ background:var(--surface); color:var(--ink); font-size:clamp(30px,3vw,44px); line-height:1.15;
+ display:flex; align-items:center; justify-content:center;
+}
+html #root .mmg-kiosk-keypad button svg { width:clamp(28px,2.4vw,36px); height:auto; }
+html #root .mmg-kiosk-keypad .mmg-kiosk-clear { font-size:clamp(16px,4.6vw,26px); }
 html #root .mmg-kiosk-keypad button:disabled { opacity:.55; }
-html #root .mmg-kiosk-pin > button { min-height:72px; font-size:22px; background:var(--accent); color:var(--on-accent); }
+html #root .mmg-kiosk-pin > button[type="submit"] {
+ min-height:clamp(72px,10dvh,104px); padding:10px; border-radius:10px;
+ font-size:clamp(20px,2.2vw,30px); line-height:1.2;
+}
 html #root .mmg-kiosk-home :focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
 html #root .mmg-kiosk-welcome .mmg-atelier-install { margin-top:24px; padding:16px; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
 html #root .mmg-kiosk-welcome .mmg-atelier-install h2 { font-size:19px; line-height:1.35; font-weight:650; margin:0 0 8px; }
@@ -32,10 +59,7 @@ html #root .mmg-kiosk-person svg { flex:none; width:24px; height:24px; }
 html #root .mmg-kiosk-person:hover { background:var(--accent-wash); border-color:var(--accent-ink); }
 html #root .mmg-kiosk-person:active { background:var(--subtle); }
 html #root .mmg-kiosk-search { display:block; font-size:18px; margin:0 0 20px; }
-html #root .mmg-kiosk-search input { display:block; width:100%; min-height:56px; padding:12px; margin-top:8px; border:1px solid var(--mmg-control-line); border-radius:8px; background:var(--surface); color:var(--ink); font-size:20px; }
-html #root .mmg-kiosk-pin .mmg-kiosk-change { display:flex; align-items:center; gap:8px; min-height:52px; width:100%; padding:10px 0; color:var(--accent-ink); background:var(--surface); border:1px solid var(--mmg-control-line); padding:10px 12px; text-align:left; font-size:18px; text-decoration:underline; }
-html #root .mmg-kiosk-pin p { margin:0; font-size:18px; }
-html #root .mmg-kiosk-pin h2 { overflow-wrap:anywhere; }
+html #root .mmg-kiosk-search input { display:block; width:100%; min-height:68px; padding:12px; margin-top:8px; border:1px solid var(--mmg-control-line); border-radius:8px; background:var(--surface); color:var(--ink); font-size:20px; }
 @media (max-width:600px) {
  html #root .mmg-kiosk-name-grid { grid-template-columns:minmax(0,1fr); gap:12px; }
  html #root .mmg-kiosk-person { min-height:80px; padding:16px; font-size:21px; }
@@ -68,26 +92,38 @@ html #root .mmg-kiosk-welcome .mmg-kiosk-brand {
  filter:brightness(1.02); mix-blend-mode:multiply;
 }
 
-html #root .mmg-kiosk-operators { width:min(100%,1160px); }
+html #root .mmg-kiosk-operators { width:min(100%,1440px); }
 html #root .mmg-kiosk-operators h2 { font-size:clamp(22px,3vw,30px); }
 html #root .mmg-kiosk-name-grid:not(.mmg-kiosk-workshop-grid) {
- display:flex; flex-wrap:wrap; justify-content:center; gap:14px;
+ --person-width:calc((100% - 32px) / 3);
+ display:flex; flex-wrap:wrap; justify-content:center; gap:16px;
 }
 html #root .mmg-kiosk-name-grid:not(.mmg-kiosk-workshop-grid) .mmg-kiosk-person {
- flex:0 1 270px; width:100%;
+ flex:0 0 var(--person-width); min-width:0;
+ min-height:clamp(128px,19dvh,200px); gap:clamp(10px,1.2vw,18px);
+ padding:clamp(14px,1.6vw,24px); font-size:clamp(23px,2.2vw,32px); line-height:1.2;
 }
-html #root .mmg-kiosk-search { width:min(100%,440px); margin-inline:auto; text-align:left; }
-html #root .mmg-kiosk-pin { width:min(100%,460px); }
-html #root .mmg-kiosk-pin .mmg-kiosk-change { width:auto; justify-self:start; text-decoration:none; }
+html #root .mmg-kiosk-person:not(.mmg-kiosk-workshop) svg { width:clamp(28px,2.4vw,36px); height:auto; }
+html #root .mmg-kiosk-search { width:min(100%,560px); margin-inline:auto; text-align:left; }
+html #root .mmg-kiosk-home .mmg-kiosk-change {
+ display:inline-flex; align-items:center; justify-content:center; gap:12px;
+ min-height:clamp(60px,8dvh,80px); max-width:100%; padding:10px 20px;
+ font-size:clamp(18px,1.65vw,24px); font-weight:600; line-height:1.25;
+ border:1px solid var(--mmg-control-line); border-radius:10px;
+ background:var(--surface); color:var(--accent-ink);
+}
+html #root .mmg-kiosk-change svg { flex:none; width:26px; height:auto; }
+html #root .mmg-kiosk-home .mmg-kiosk-change:hover { background:var(--accent-wash); }
+html #root .mmg-kiosk-operators .mmg-kiosk-change { margin-bottom:16px; }
+html #root .mmg-kiosk-operators > .mmg-button { min-height:64px; font-size:20px; }
 html #root .mmg-kiosk-session-note { color:var(--muted); margin:0; }
 
-html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(6,minmax(0,1fr)); }
 html #root .mmg-kiosk-workshop {
  --workshop-choice-bg:var(--workshop-signature,var(--accent));
  --workshop-choice-fg:var(--on-accent);
  --workshop-choice-border:var(--workshop-choice-bg);
- min-height:104px; background:var(--workshop-choice-bg); border-color:var(--workshop-choice-border);
- color:var(--workshop-choice-fg); text-align:center; line-height:1.25; padding:14px; gap:8px;
+ background:var(--workshop-choice-bg); border-color:var(--workshop-choice-border);
+ color:var(--workshop-choice-fg); text-align:center; line-height:1.25; padding:14px;
 }
 html #root :is(.mmg-kiosk-home,.mmg-kiosk-workshop)[data-workshop="PVC"] { --workshop-signature:#653b90; }
 html #root :is(.mmg-kiosk-home,.mmg-kiosk-workshop)[data-workshop="ACIER"] { --workshop-signature:#283c51; }
@@ -103,17 +139,11 @@ html #root .mmg-kiosk-workshop:active {
  background:color-mix(in srgb,var(--workshop-choice-bg),var(--ink) 9%);
  border-color:var(--workshop-choice-border); color:var(--workshop-choice-fg);
 }
-html #root .mmg-kiosk-operators .mmg-kiosk-change {
- display:inline-flex; align-items:center; gap:8px; min-height:48px; margin-bottom:16px;
- padding:8px 14px; border:1px solid var(--mmg-control-line); border-radius:8px;
- background:var(--surface); color:var(--accent-ink); font-size:17px;
-}
 html #root .mmg-kiosk-operators .mmg-kiosk-change + h2 { margin-bottom:4px; }
 html #root .mmg-kiosk-workshop-label { margin:0 0 16px; color:var(--workshop-signature,var(--accent-ink)); font-weight:650; }
-html #root .mmg-kiosk-pin .mmg-kiosk-workshop-label { margin:0; }
 
 html #root .mmg-atelier-install-float {
- position:fixed; right:max(16px,env(safe-area-inset-right)); bottom:max(16px,env(safe-area-inset-bottom)); z-index:20;
+ /* L’invitation reste sous les six boutons, sans masquer le dernier atelier. */
  width:min(calc(100vw - 32px),352px); max-height:min(65dvh,480px); overflow:auto;
  padding:12px 14px; border-radius:12px; background:var(--surface); color:var(--ink); text-align:left;
  box-shadow:0 5px 22px #172f3e29;
@@ -130,42 +160,89 @@ html #root .mmg-atelier-install-float ol { margin:6px 0; padding-left:20px; list
 html #root .mmg-atelier-install-float :is(p,li,a) { font-size:14px; line-height:1.45; }
 html #root .mmg-atelier-install-float a { display:inline-block; padding:10px 0; text-decoration:underline; }
 
-@media (max-width:1060px) {
- html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
- html #root .mmg-kiosk-home:has(.mmg-atelier-install-float) { padding-bottom:148px; }
+@media (max-width:980px) {
+ html #root .mmg-kiosk-name-grid:not(.mmg-kiosk-workshop-grid) { --person-width:calc((100% - 16px) / 2); }
 }
-@media (max-width:600px) {
- html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
- html #root .mmg-kiosk-workshop { min-height:72px; padding:10px; gap:6px; font-size:clamp(14px,4vw,19px); }
- html #root .mmg-kiosk-workshop svg { width:17px; height:17px; }
- html #root .mmg-kiosk-workshop .mmg-kiosk-workshop-arrow { display:none; }
- html #root .mmg-kiosk-name-grid:not(.mmg-kiosk-workshop-grid) .mmg-kiosk-person { flex-basis:100%; }
- html #root .mmg-kiosk-pin { padding:16px; }
- html #root .mmg-kiosk-keypad button { min-height:64px; }
+@media (max-width:660px) {
+ html #root .mmg-kiosk-name-grid:not(.mmg-kiosk-workshop-grid) { --person-width:100%; gap:12px; }
+ html #root .mmg-kiosk-name-grid:not(.mmg-kiosk-workshop-grid) .mmg-kiosk-person { min-height:112px; }
 }
-@media (max-height:820px) {
- html #root .mmg-kiosk-pin { padding:16px; gap:10px; }
- html #root .mmg-kiosk-pin input,
- html #root .mmg-kiosk-keypad button { min-height:64px; }
- html #root .mmg-kiosk-pin > button { min-height:64px; }
+html #root .mmg-kiosk-home:has(.mmg-kiosk-pin) { gap:clamp(10px,2dvh,24px); padding-block:16px; }
+html #root .mmg-kiosk-pin p { margin:0; font-size:clamp(18px,1.55vw,24px); line-height:1.3; }
+html #root .mmg-kiosk-pin .mmg-kiosk-workshop-label { margin:0; font-size:clamp(20px,1.8vw,28px); }
+
+html #root .mmg-kiosk-step-logo {
+ display:block; width:clamp(170px,26dvh,300px); height:auto; padding:8px 14px;
+ margin-inline:auto; background:#fff; border-radius:12px;
+}
+html #root .mmg-atelier-install-page .mmg-kiosk-step-logo { margin-bottom:16px; }
+html #root .mmg-kiosk-home[data-workshop] .mmg-kiosk-workshop-label { color:var(--operator-color); }
+html #root .mmg-kiosk-pin .mmg-alert { width:100%; }
+
+/* En paysage, le nom et la saisie restent à gauche du pavé numérique. */
+@media (min-width:880px), (min-width:720px) and (max-height:850px) {
+ html #root .mmg-kiosk-pin {
+  --key-height:clamp(68px,12dvh,136px);
+  width:min(100%,1200px); column-gap:clamp(22px,3vw,52px);
+  grid-template-columns:minmax(0,4fr) minmax(0,5fr);
+ }
+ html #root .mmg-kiosk-pin-identity { grid-row:span 2; gap:clamp(12px,2dvh,24px); }
+ html #root .mmg-kiosk-pin-identity h2 { margin-top:auto; }
+ html #root .mmg-kiosk-pin-identity label { margin-top:auto; }
+ html #root .mmg-kiosk-pin-identity input { min-height:clamp(72px,10dvh,104px); }
+ html #root .mmg-kiosk-keypad .mmg-kiosk-clear { font-size:clamp(18px,2vw,28px); }
+}
+@media (max-height:660px) {
+ html #root .mmg-kiosk-home:has(.mmg-kiosk-pin) { padding-block:10px; gap:10px; }
+ html #root .mmg-kiosk-pin { padding:12px; gap:8px 18px; }
+ html #root .mmg-kiosk-step-logo { width:150px; padding:5px 10px; }
+}
+@media (max-width:719px), (max-width:879px) and (min-height:851px) {
+ html #root .mmg-kiosk-home:has(.mmg-kiosk-pin) { padding:12px; gap:10px; }
+ html #root .mmg-kiosk-pin { gap:9px; }
+ html #root .mmg-kiosk-pin .mmg-kiosk-change { padding-inline:10px; }
+}
+@media (max-width:480px) {
+ html #root .mmg-kiosk-keypad { gap:8px; }
+ html #root .mmg-kiosk-pin > button[type="submit"] { font-size:19px; }
 }
 
-@media (max-height:560px) and (min-width:601px) {
- html #root .mmg-kiosk-home:has(.mmg-kiosk-brand) { gap:12px; padding-block:12px; }
- html #root .mmg-kiosk-home:has(.mmg-kiosk-brand):has(.mmg-atelier-install-float) { padding-bottom:128px; }
- html #root .mmg-kiosk-operators:has(.mmg-kiosk-workshop-grid) h2 { margin-bottom:12px; }
- html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; }
- html #root .mmg-kiosk-workshop-grid>.mmg-kiosk-workshop { grid-column:auto; min-height:54px; padding:8px; font-size:17px; }
- html #root .mmg-kiosk-workshop .mmg-kiosk-workshop-arrow { display:none; }
+@media (max-width:879px) and (max-height:920px) and (min-height:851px), (max-width:719px) and (max-height:850px) {
+ html #root .mmg-kiosk-home:has(.mmg-kiosk-pin) { gap:8px; padding-block:8px; }
+ html #root .mmg-kiosk-step-logo { width:148px; padding:5px 10px; }
+ html #root .mmg-kiosk-pin { padding:10px; gap:8px; }
+ html #root .mmg-kiosk-pin-identity { gap:5px; }
+ html #root .mmg-kiosk-pin-identity input { min-height:60px; }
+ html #root .mmg-kiosk-pin label { font-size:18px; line-height:1.2; margin-bottom:4px; }
+ html #root .mmg-kiosk-session-note { font-size:13px; line-height:1.2; }
+}
+@media (min-width:560px) and (max-height:530px) {
+ html #root .mmg-kiosk-home:has(.mmg-kiosk-pin) {
+  display:grid; grid-template-columns:minmax(0,4fr) minmax(0,5fr);
+  grid-template-rows:auto 1fr auto; align-items:center;
+  padding:8px 12px; gap:6px 16px;
+ }
+ html #root .mmg-kiosk-pin { display:contents; --key-height:clamp(54px,17dvh,68px); }
+ html #root .mmg-kiosk-pin-identity { grid-area:2 / 1; gap:6px; }
+ html #root .mmg-kiosk-pin-identity input { min-height:60px; background:var(--surface); }
+ html #root .mmg-kiosk-keypad { grid-area:1 / 2 / 3; gap:6px; align-self:stretch; }
+ html #root .mmg-kiosk-pin > button[type="submit"] { grid-area:3 / 2; min-height:clamp(54px,17dvh,72px); }
+ html #root .mmg-kiosk-session-note { grid-area:3 / 1; }
+ html #root .mmg-kiosk-pin .mmg-kiosk-change { font-size:17px; padding-inline:8px; }
+ html #root .mmg-kiosk-keypad .mmg-kiosk-clear { font-size:17px; }
 }
 
-@media (max-height:560px) and (min-width:601px) and (max-width:1060px) {
- html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+@media (min-width:560px) and (max-height:360px) {
+ html #root .mmg-kiosk-pin-identity { gap:3px; }
+ html #root .mmg-kiosk-pin-identity input,
+ html #root .mmg-kiosk-pin .mmg-kiosk-change { min-height:48px; }
+ html #root .mmg-kiosk-home:has(.mmg-kiosk-pin) .mmg-kiosk-step-logo { width:122px; }
+ html #root .mmg-kiosk-pin > button[type="submit"] { padding:4px; font-size:18px; }
 }
 
 /* MMG Atelier — accueil tactile bleu nuit. Scope limité à l’accueil PIN. */
 html #root .mmg-kiosk-home {
- --surface:#172c48; --ink:#f4f8ff; --muted:#c0cfe2; --line:#526b8b;
+ --operator-color:#f4f8ff; --surface:#172c48; --ink:#f4f8ff; --muted:#c0cfe2; --line:#526b8b;
  --mmg-control-line:#8ba3c1; --accent:#4ae1f0; --on-accent:#07182c;
  --accent-ink:#8aeef7; --accent-wash:#203e5c; --subtle:#24435e; --focus:#ffdc65;
  background:#08182e; color:var(--ink); color-scheme:dark;
@@ -175,10 +252,19 @@ html #root .mmg-kiosk-home .mmg-kiosk-brand { color:var(--ink); }
 html #root .mmg-kiosk-home .mmg-kiosk-brand>img {
  mix-blend-mode:normal; filter:none; background:#fff; border-radius:12px; padding:16px 24px;
 }
+html #root .mmg-kiosk-workshop-grid {
+ grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:1fr;
+ gap:clamp(14px,1.4vw,24px);
+}
 html #root .mmg-kiosk-home .mmg-kiosk-workshop {
  --workshop-choice-bg:#4ae1f0; --workshop-choice-fg:#07182c;
- --workshop-choice-border:var(--workshop-choice-bg); font-size:clamp(20px,2vw,26px);
- min-height:112px; border-width:2px;
+ --workshop-choice-border:var(--workshop-choice-bg);
+ min-height:clamp(132px,20dvh,240px); border-width:2px;
+ flex-direction:column; justify-content:center; gap:clamp(8px,1.25dvh,16px);
+ font-size:clamp(22px,2.4vw,38px); font-weight:700;
+}
+html #root .mmg-kiosk-workshop .mmg-kiosk-workshop-icon {
+ width:clamp(32px,3vw,48px); height:auto; aspect-ratio:1;
 }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="PVC"] { --workshop-choice-bg:#bd9bff; }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="ACIER"] { --workshop-choice-bg:#96baff; }
@@ -188,15 +274,15 @@ html #root .mmg-kiosk-home .mmg-kiosk-workshop[data-workshop="AUTRES"] { --works
 html #root .mmg-kiosk-home .mmg-kiosk-workshop:hover { background:var(--workshop-choice-bg); filter:brightness(1.1); }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop:active { filter:brightness(.9); }
 html #root .mmg-kiosk-home .mmg-kiosk-person:not(.mmg-kiosk-workshop) {
- background:#193b5d; color:#f4f8ff; border:2px solid #67e5f2; min-height:104px;
+ background:#193b5d; color:var(--operator-color); border:2px solid var(--operator-color);
 }
 html #root .mmg-kiosk-home .mmg-kiosk-person:not(.mmg-kiosk-workshop):hover { background:#275778; }
-html #root .mmg-kiosk-home .mmg-kiosk-workshop-label { color:#d5c1ff; }
-html #root .mmg-kiosk-home[data-workshop="ALU"] .mmg-kiosk-workshop-label { color:#8aeef7; }
-html #root .mmg-kiosk-home[data-workshop="ACIER"] .mmg-kiosk-workshop-label { color:#bcd3ff; }
-html #root .mmg-kiosk-home[data-workshop="VOLET_ROULANT"] .mmg-kiosk-workshop-label { color:#97f4cf; }
-html #root .mmg-kiosk-home[data-workshop="PLIAGE"] .mmg-kiosk-workshop-label { color:#ffae9f; }
-html #root .mmg-kiosk-home[data-workshop="AUTRES"] .mmg-kiosk-workshop-label { color:#ffdc65; }
+html #root .mmg-kiosk-home[data-workshop="PVC"] { --operator-color:#d5c1ff; }
+html #root .mmg-kiosk-home[data-workshop="ALU"] { --operator-color:#8aeef7; }
+html #root .mmg-kiosk-home[data-workshop="ACIER"] { --operator-color:#bcd3ff; }
+html #root .mmg-kiosk-home[data-workshop="VOLET_ROULANT"] { --operator-color:#97f4cf; }
+html #root .mmg-kiosk-home[data-workshop="PLIAGE"] { --operator-color:#ffae9f; }
+html #root .mmg-kiosk-home[data-workshop="AUTRES"] { --operator-color:#ffdc65; }
 html #root .mmg-kiosk-home .mmg-kiosk-pin input { background:#08182e; color:#f4f8ff; caret-color:#4ae1f0; }
 html #root .mmg-kiosk-home .mmg-kiosk-keypad button { background:#244668; color:#fff; border-color:#8ba3c1; font-weight:650; }
 html #root .mmg-kiosk-home .mmg-kiosk-keypad button:hover:not(:disabled) { background:#326187; }
@@ -206,13 +292,30 @@ html #root .mmg-kiosk-home .mmg-kiosk-pin>button[type="submit"]:disabled { backg
 html #root .mmg-kiosk-home .mmg-kiosk-session-note { color:#c0cfe2; }
 html #root .mmg-kiosk-home ::selection { background:#4ae1f0; color:#07182c; }
 html #root .mmg-kiosk-home { scrollbar-color:#8ba3c1 #08182e; }
-@media (max-width:600px) {
- html #root .mmg-kiosk-home .mmg-kiosk-workshop { min-height:80px; font-size:clamp(16px,4vw,20px); }
+@media (max-width:600px), (max-width:900px) and (orientation:portrait) {
+ html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+ html #root .mmg-kiosk-home .mmg-kiosk-workshop {
+  min-height:clamp(92px,15dvh,180px); font-size:clamp(17px,4.8vw,28px); padding:10px;
+ }
+ html #root .mmg-kiosk-workshop .mmg-kiosk-workshop-icon { width:clamp(26px,5vw,40px); }
 }
-@media (max-height:560px) and (min-width:601px) {
- html #root .mmg-kiosk-home .mmg-kiosk-workshop { min-height:64px; font-size:18px; }
+@media (max-height:650px) {
+ html #root .mmg-kiosk-home:has(.mmg-kiosk-brand) { gap:12px; padding-block:12px; }
+ html #root .mmg-kiosk-operators:has(.mmg-kiosk-workshop-grid) h2 { margin-bottom:12px; }
+ html #root .mmg-kiosk-workshop-grid { gap:10px; }
+ html #root .mmg-kiosk-home .mmg-kiosk-workshop { padding:8px; gap:6px; }
 }
-
-html #root .mmg-kiosk-home .mmg-kiosk-workshop { flex-direction:column; justify-content:center; }
+@media (max-height:650px) and (min-width:601px) {
+ html #root .mmg-kiosk-home .mmg-kiosk-workshop {
+  min-height:clamp(76px,22dvh,140px); font-size:clamp(18px,2.4vw,26px);
+ }
+ html #root .mmg-kiosk-workshop .mmg-kiosk-workshop-icon { width:clamp(26px,6dvh,36px); }
+}
+@media (max-height:480px) and (min-width:540px) {
+ html #root .mmg-kiosk-home .mmg-kiosk-brand { display:flex; align-items:center; justify-content:center; gap:16px; }
+ html #root .mmg-kiosk-home .mmg-kiosk-brand>img { width:160px; padding:6px 12px; }
+ html #root .mmg-kiosk-workshop-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+ html #root .mmg-kiosk-home .mmg-kiosk-workshop { min-height:clamp(72px,25dvh,118px); font-size:clamp(16px,2.4vw,22px); }
+}
 html #root .mmg-kiosk-home .mmg-kiosk-workshop>span { flex:0 1 auto; overflow-wrap:normal; word-break:normal; }
 html #root .mmg-kiosk-home .mmg-kiosk-workshop-arrow { display:none; }

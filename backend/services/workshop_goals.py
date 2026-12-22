@@ -107,3 +107,59 @@ def list_goals(db, current_user):
             "starts_on": goal.starts_on.isoformat(), "ends_on": goal.ends_on.isoformat(),
             "archived": goal.archived, "state": state})
     return result
+
+
+def office_production(db, current_user):
+    """Good units at each station. Targets cover only the exact jobs and dates assigned."""
+    from .workshop_supervision import delivery_codes
+    office(db, current_user)
+    today = utcnow().replace(tzinfo=timezone.utc).astimezone(PARIS).date()
+    days = [today - timedelta(days=i) for i in range(12)]
+    days = [day for day in days if day.weekday() < 5][:7][::-1]
+    monday = today - timedelta(days=today.weekday())
+    weeks = [monday - timedelta(weeks=i) for i in range(4, 0, -1)]
+    start = datetime.combine(weeks[0], time.min, PARIS).astimezone(timezone.utc).replace(tzinfo=None)
+    Event = m.WorkshopEvent
+    active = db.query(Event.task_id).filter(Event.action == "complete", Event.created_at >= start)
+    records = db.query(Event, m.Planning.station, m.Planning.order_id).join(
+        m.Planning, Event.task_id == m.Planning.id).join(m.Order, m.Order.id == m.Planning.order_id).join(
+        m.WorkshopBatch, m.WorkshopBatch.id == m.Order.batch_id).filter(
+        Event.action == "complete", Event.task_id.in_(active), m.WorkshopBatch.status != "CANCELLED",
+        m.Planning.workshop_sequence.isnot(None)).order_by(Event.id)
+    excluded = delivery_codes(db)
+    goals = db.query(m.WorkshopProductionGoal).filter(
+        m.WorkshopProductionGoal.archived.is_(False), m.WorkshopProductionGoal.ends_on >= weeks[0],
+        m.WorkshopProductionGoal.starts_on <= today).all()
+    targets = {}
+    credits = set()
+    for goal in goals:
+        if goal.station in excluded:
+            continue
+        key = (goal.starts_on, goal.ends_on)
+        targets[key] = targets.get(key, 0) + goal.target_quantity
+        for pid in goal.position_ids:
+            credits.add((key, goal.operator_id, goal.station, pid))
+    periods = [(day, day) for day in days] + [(day, day + timedelta(days=6)) for day in weeks]
+    result = {key: dict(start=key[0].isoformat(), quantity=0, target=targets.get(key), credited=0)
+              for key in periods}
+    counters = {}
+    for event, station, pid in records.yield_per(500):
+        if station in excluded:
+            continue
+        response = event.response or {}
+        total = int(response.get("completed_quantity") or 0)
+        delta = max(0, total - counters.get(event.task_id, 0))
+        counters[event.task_id] = total
+        if event.created_at < start:
+            continue
+        quantity = int((response.get("production_report") or {}).get("quantity", delta))
+        day = event.created_at.replace(tzinfo=timezone.utc).astimezone(PARIS).date()
+        week = day - timedelta(days=day.weekday())
+        for key in ((day, day), (week, week + timedelta(days=6))):
+            if key in result:
+                result[key]["quantity"] += quantity
+                if (key, event.user_id, station, pid) in credits:
+                    result[key]["credited"] += quantity
+    folding = db.query(m.WorkshopInternalActivity.status).filter_by(category="folding").all()
+    return dict(days=list(result.values())[:7], weeks=list(result.values())[7:],
+                folding=dict(total=len(folding), done=sum(status == "COMPLETED" for status, in folding)))

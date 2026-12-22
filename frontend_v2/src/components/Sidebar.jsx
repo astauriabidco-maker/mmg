@@ -82,6 +82,7 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
         {
             title: 'Atelier & Production',
             items: [
+                { id: 'bureau', label: 'Accueil Bureau', icon: ClipboardCheck, type: 'external', path: '/bureau', permission: 'SALES_EDIT' },
                 {
                     id: 'atelier-production',
                     label: 'Atelier & Production',
@@ -103,6 +104,7 @@ export default function Sidebar({ activeView, setActiveView, isOpen, setIsOpen }
             title: 'Pilotage',
             items: [
                 { id: 'schedule', label: 'Planning & Agenda', icon: CalendarDays, type: 'external', path: '/planning', permission: 'PLANNING_VIEW' },
+                { id: 'fleet', label: 'Parc automobile', icon: Truck, type: 'external', path: '/parc' },
                 { id: 'planning_resources', label: 'Compétences & ressources', icon: UserRoundCheck, type: 'external', path: '/planning?settings=skills', permission: 'PLANNING_RESOURCE_MANAGE' },
             ]
         },
