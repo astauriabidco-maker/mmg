@@ -53,3 +53,11 @@
 .office-mmg .bureau-panel :is(.bureau-tabs,.bureau-row)>button{min-height:44px;padding:8px 12px}
 }
 @media(max-width:960px){.office-mmg .bureau-panel .position-line{display:flex}}
+.office-mmg .bureau-tabs button small{display:block;font-size:.85em}
+.office-mmg .bureau-tabs button[data-attention=true]:not([aria-pressed=true]){background:#fff3df;border-color:#c25b07;color:#843400}
+.office-mmg .bf-detail{overflow-wrap:anywhere;line-height:1.45}
+.office-mmg .bf-detail h3{font-weight:750;font-size:1.15em;color:#075e8b}
+.office-mmg .bf-detail ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:10px;margin:12px 0}
+.office-mmg .bf-detail li{background:#eef5fa;border-radius:8px;padding:10px}
+.office-mmg .bf-detail li b{display:block;color:#164966}
+.office-mmg .bf-detail .bureau-row>span{flex:1 1 190px}

@@ -53,7 +53,7 @@ export function deliveryRows(payload) {
       if (n.blockers?.includes('ADDRESS_MISSING')) flags.push('Adresse manquante');
       if (n.status === 'DELIVERED' && !n.signature_path) flags.push('Signature non jointe');
       if (n.status === 'RETURNED') flags.push('Retour');
-      return {id:n.note_id,saleId:n.sale_order_id,positionId:n.order_id,active:n.next_action !== "CLOSE" || (n.status === "DELIVERED" && !n.signature_path),title:n.reference,
+      return {id:n.note_id,saleId:n.sale_order_id,positionId:n.order_id,status:n.status,planned:n.planned_date,driver:n.driver_name,signed:n.signed_at,proof:!!n.signature_path,active:n.next_action !== "CLOSE" || (n.status === "DELIVERED" && !n.signature_path),title:n.reference,
         detail:[actions[n.next_action],...flags,n.route_reference].filter(Boolean).join(' · ') || n.status,
         tone:n.priority === 'CRITICAL' || flags.length ? 'red' : n.priority === 'URGENT' || n.next_action === 'ARCHIVE_PROOF' ? 'orange' : ''};
     });

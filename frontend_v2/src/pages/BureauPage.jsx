@@ -35,6 +35,7 @@ function useSource(name,path,transform,enabled=true){
 function queues(rows){
   const data=workshopQueues(rows);
   data.orders=new Map(rows.map(o=>[o.id,o]));
+  data.byPosition=new Map(rows.flatMap(o=>(o.positions||[]).filter(p=>Number.isInteger(p.id)).map(p=>[p.id,o.id])));
   data.references = rows.map(({id,reference})=>({id,reference}));
   data.visuals = new Map(rows.map(o=>[o.id,{
     revision:o.revision,
@@ -85,7 +86,7 @@ export default function BureauPage(){
     <main>
       <div className="bureau-row"><h1>{id?'Fiche chantier':selected?.title||'Piloter les chantiers'}</h1>
         {id||selected?<button onClick={back}>{id&&selected?'Retour à la liste':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
-      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
+      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile initialTab={selected?.key==='quality'?3:selected?.key==='delivery'?5:0} onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>Number.isInteger(d.positionId)&&p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
       :selected && ['planning','tracking'].includes(selected.key) && selected.rows ?
         <BureauPlanning key={selected.key} rows={selected.rows} orders={workshop.data.orders}
           tracking={selected.key==='tracking'} open={open} refresh={()=>workshop.refetch()}/>
@@ -96,6 +97,7 @@ export default function BureauPage(){
         {selected.key==='performance'&&<p>Les temps incluent les lots partagés. La marge nécessite les coûts réels et une commande commerciale liée.</p>}
         {!selected.rows?<p role="status">{state(selected.source)}</p>:!selected.rows.length?<p>Aucun élément dans cette liste.</p>:selected.rows.map(r=>
           <div className="bureau-row" key={r.id}><strong>{r.title}</strong><span className={r.tone}>{r.detail}</span>
+            {selected.key==='delivery'&&!workshop.isError&&workshop.data?.byPosition.has(r.positionId)&&<button onClick={()=>open(workshop.data.byPosition.get(r.positionId))}>Voir le chantier</button>}
             {!links[selected.key]&&<button onClick={()=>open(r.id)}>Voir la fiche</button>}</div>)}
       </section>:<>
         {workshop.isError?<p role="alert">Dossiers atelier indisponibles. Vérifiez la connexion et les droits Bureau.</p>:alert&&<div className="bureau-banner">
