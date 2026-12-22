@@ -1,8 +1,14 @@
-const CACHE_NAME = 'mmg-pwa-shell-v5';
+const CACHE_NAME = 'mmg-pwa-shell-v6';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
     '/manifest.webmanifest',
+    '/auto.html',
+    '/auto.webmanifest',
+    '/icons/mmg-auto.svg',
+    '/icons/mmg-auto-192.png',
+    '/icons/mmg-auto-512.png',
+    '/icons/mmg-auto-maskable-512.png',
     '/atelier.html',
     '/atelier.webmanifest',
     '/icons/mmg-icon.svg',
@@ -43,7 +49,7 @@ self.addEventListener('fetch', (event) => {
     if (url.pathname.startsWith('/api') || url.pathname.startsWith('/ws') || url.pathname === '/health') return;
 
     if (request.mode === 'navigate') {
-        const shell = ['/atelier', '/atelier/', '/workshop/tasks', '/workshop/tasks/'].includes(url.pathname) ? '/atelier.html' : '/index.html';
+        const shell = ['/parc-auto', '/parc-auto/'].includes(url.pathname) ? '/auto.html' : ['/atelier', '/atelier/', '/workshop/tasks', '/workshop/tasks/'].includes(url.pathname) ? '/atelier.html' : '/index.html';
         event.respondWith(
             fetch(request, { cache: 'no-store' })
                 .then((response) => {

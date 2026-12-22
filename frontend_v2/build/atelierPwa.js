@@ -12,6 +12,8 @@ export function atelierHtml(html) {
 }
 export function atelierPwa() {
     const manifest = () => readFileSync(new URL('./atelier.webmanifest', import.meta.url), 'utf8');
+    const autoEntry = pathname => ['/parc-auto', '/parc-auto/'].includes(pathname);
+    const autoHtml = html => html.replace('href="/manifest.webmanifest"', 'href="/auto.webmanifest"').replace('<title>MMG Opérations</title>', '<title>MMG Auto</title>').replace('href="/icons/mmg-icon.svg"','href="/icons/mmg-auto.svg"').replace('href="/icons/mmg-icon-192.png"','href="/icons/mmg-auto-192.png"').replace('name="apple-mobile-web-app-title" content="MMG"','name="apple-mobile-web-app-title" content="MMG Auto"');
     return {
         name: 'mmg-atelier-pwa', enforce: 'post',
         generateBundle: { order: 'post', handler(_options, bundle) {
@@ -19,6 +21,7 @@ export function atelierPwa() {
             if (!index || index.type !== 'asset') throw new Error('MMG HTML shell missing');
             this.emitFile({ type: 'asset', fileName: 'atelier.html', source: atelierHtml(String(index.source)) });
             this.emitFile({ type: 'asset', fileName: 'atelier.webmanifest', source: manifest() });
+            this.emitFile({ type: 'asset', fileName: 'auto.html', source: autoHtml(String(index.source)) });
         } },
         configureServer(server) {
             server.middlewares.use(async (req, res, next) => {
@@ -28,8 +31,8 @@ export function atelierPwa() {
                         res.setHeader('Content-Type', 'application/manifest+json');
                         res.setHeader('Cache-Control', 'no-cache'); res.end(manifest()); return;
                     }
-                    if (!atelierEntry(pathname)) return next();
-                    const html = atelierHtml(readFileSync(path.join(server.config.root, 'index.html'), 'utf8'));
+                    if (!atelierEntry(pathname) && !autoEntry(pathname)) return next();
+                    const html = (autoEntry(pathname) ? autoHtml : atelierHtml)(readFileSync(path.join(server.config.root, 'index.html'), 'utf8'));
                     res.setHeader('Content-Type', 'text/html'); res.setHeader('Cache-Control', 'no-cache');
                     res.end(await server.transformIndexHtml('/index.html', html));
                 } catch (error) { next(error); }
@@ -37,7 +40,9 @@ export function atelierPwa() {
         },
         configurePreviewServer(server) {
             server.middlewares.use((req, _res, next) => {
-                if (atelierEntry(new URL(req.url, 'http://localhost').pathname)) req.url = '/atelier.html';
+                const pathname = new URL(req.url, 'http://localhost').pathname;
+                if (atelierEntry(pathname)) req.url = '/atelier.html';
+                if (autoEntry(pathname)) req.url = '/auto.html';
                 next();
             });
         },

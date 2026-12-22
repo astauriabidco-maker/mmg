@@ -124,6 +124,8 @@ export default function FleetOffice() {
       <a href="/manager">← Bureau</a>
       <h1 style={{ marginRight: 'auto' }}>Parc automobile</h1>
       <a href="/parc-auto">Ouvrir la borne</a>
+      <a href="/parc-auto?installation=1">Installer MMG Auto</a>
+      <a href="/atelier?installation=1">Installer MMG Atelier</a>
       {!v && <button disabled={save.isPending || !query.data} onClick={() => choose(blank)}>+ Véhicule</button>}
       <button className="fo-secondary" disabled={query.isFetching} onClick={() => query.refetch()}>Actualiser</button>
     </div>

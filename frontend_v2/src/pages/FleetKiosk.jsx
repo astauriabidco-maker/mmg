@@ -1,3 +1,4 @@
+import AutoInstall from '../components/AutoInstall'
 import React,{useEffect,useRef,useState} from 'react'
 import {Camera,KeyRound,Undo2,AlertTriangle,Home,Delete,CheckCircle,Clock,Wrench,Ban,Truck} from 'lucide-react'
 import logo from '../assets/mmg-make-metal.webp'
@@ -31,6 +32,10 @@ function Signature({send,busy}){
  <button className="primary" disabled={busy} onClick={()=>send(ink.current?ref.current.toDataURL():'')}>Signer et confirmer</button></div></div>
 }
 export default function FleetKiosk(){
+ if (new URLSearchParams(window.location.search).get('installation') === '1') return <AutoInstall full/>;
+ return <FleetKioskWorkspace/>;
+}
+function FleetKioskWorkspace(){
  const [step,go]=useState('home'),[cars,list]=useState([]),[page,paginate]=useState(0),[filter,show]=useState('')
  const [v,set]=useState(null),[kind,act]=useState(''),[people,users]=useState([]),[uid,user]=useState(0),[code,pin]=useState('')
  const [session,login]=useState(null),[form,edit]=useState({}),[error,warn]=useState(''),[busy,lock]=useState(false),[done,message]=useState('')
@@ -120,7 +125,7 @@ export default function FleetKiosk(){
  const notes=<><label>Observations<textarea maxLength={800} value={form.note||''} onChange={e=>change({note:e.target.value})} placeholder="Zone, dommage ou problème constaté"/></label>
  <button className={form.severe?'danger':''} onClick={()=>change({severe:!form.severe})}>{form.severe?'✓ ':''}Immobilisation nécessaire ou doute</button></>
  return <main className="park">
- <header><img src={logo} alt="MMG"/><b>Parc Auto</b><span>{session?.driver}</span><button disabled={busy} onClick={()=>reset()}><Home/> Accueil</button></header>
+ <header><img src={logo} alt="MMG"/><b>Parc Auto</b><AutoInstall/><span>{session?.driver}</span><button disabled={busy} onClick={()=>reset()}><Home/> Accueil</button></header>
  {error&&<button className="danger" role="alert" onClick={()=>warn('')}>{error} ×</button>}
  {step==='home'?<>
  {done&&<button className="available" onClick={()=>message('')}>{done} ×</button>}

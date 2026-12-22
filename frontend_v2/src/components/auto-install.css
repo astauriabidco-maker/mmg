@@ -1,0 +1,14 @@
+.park .mmg-auto-install-link{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:10px 16px;border:1px solid #547792;border-radius:10px;background:#fff;color:#123855;font-size:16px;font-weight:700;text-decoration:none;flex:none}
+.park .mmg-auto-install-link svg{width:20px;height:20px}
+.mmg-auto-install-page{box-sizing:border-box;min-height:100dvh;background:#08182e;color:#f4f8ff;padding:clamp(20px,5vw,56px);font:18px/1.6 system-ui,sans-serif}
+.mmg-auto-install-page>*{max-width:760px;margin:0 auto 20px;display:block}
+.mmg-auto-install-page h1{font-size:clamp(30px,5vw,44px);line-height:1.2;margin-top:32px}
+.mmg-auto-install-page h2{font-size:23px;margin-top:28px}
+.mmg-auto-install-page a{color:#8aeef7;text-decoration:underline;text-underline-offset:4px;padding-block:10px}
+.mmg-auto-install-page a svg{display:inline-block;width:20px;height:20px;vertical-align:middle;margin-right:8px}
+.mmg-auto-install-page ol{padding-left:28px}
+.mmg-auto-install-page button{display:flex;align-items:center;justify-content:center;gap:12px;min-height:64px;padding:14px 28px;background:#4ae1f0;color:#07182c;border:0;border-radius:12px;font:700 20px/1.3 system-ui,sans-serif;cursor:pointer}
+.mmg-auto-install-page button:disabled{opacity:.7}
+.mmg-auto-install-page button svg{width:24px;height:24px}
+.mmg-auto-install-page :focus-visible,.park .mmg-auto-install-link:focus-visible{outline:3px solid #d5a500;outline-offset:3px}
+@media(max-width:700px){.park header:has(.mmg-auto-install-link){flex-wrap:wrap}.park .mmg-auto-install-link{font-size:14px;min-height:44px}}
