@@ -627,6 +627,11 @@ class ProductionGoal(Request):
     period: Literal["day", "week"]
 
 
+@router.get("/bureau-production")
+def bureau_production(db: Session = Depends(get_db), current_user: dict = Depends(view)):
+    return goals.office_production(db, current_user)
+
+
 @router.get("/production-goals")
 def production_goals(db: Session = Depends(get_db), current_user: dict = Depends(operator_view)):
     return goals.list_goals(db, current_user)

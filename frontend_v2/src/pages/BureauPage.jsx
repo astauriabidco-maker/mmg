@@ -11,6 +11,7 @@ import WorkshopImportDialog from '../components/WorkshopImportDialog';
 import {hasRemainder,workshopQueues,deliveryRows,fleetRows} from '../utils/bureauQueues';
 import BureauPlanning from '../components/BureauPlanning';
 import './bureau.css';
+import BureauHome from '../components/BureauHome';
 
 const entries=[
   ['import','Importer un chantier',Inbox,'PDF atelier'],
@@ -66,7 +67,10 @@ export default function BureauPage(){
   const delivery=useSource('delivery','/v2/logistics/queue',deliveryRows);
   const fleet=useSource('fleet','/fleet/office',fleetRows);
   const detail=useSource('file','/v2/workshop/orders/'+id+'?bureau=true',o=>o,!!id);
-  const sources=[workshop,delivery,fleet,...(id?[detail]:[])];
+  const {user}=useAuth();
+  const home=!id&&!entries.some(([key])=>key!=='import'&&key===params.get('file'));
+  const production=useSource('production','/v2/workshop/bureau-production',o=>o,home);
+  const sources=[workshop,delivery,fleet,...(home?[production]:[]),...(id?[detail]:[])];
   const drafts=[];
   if(delivery.data&&!delivery.isError&&workshop.data&&!workshop.isError){
     for(const o of workshop.data.orders.values()){
@@ -83,11 +87,13 @@ export default function BureauPage(){
     return {key,title,Icon,label,rows:sorted,urgent,source};
   });
   const selected=tiles.find(t=>t.key===params.get('file')&&t.key!=='import');
-  const alert=tiles.find(t=>t.key==='alerts').rows?.[0];
   const open=id=>setParams({...Object.fromEntries(params),dossier:String(id)});
   const back=()=>{const next=new URLSearchParams(params);next.delete('dossier');setParams(id&&selected?next:{});};
   const refresh=()=>sources.forEach(q=>q.refetch());
-  return <div className="office-mmg">
+  return <>{home?<BureauHome user={user} workshop={workshop} production={production} tiles={tiles}
+    drafts={drafts} refresh={refresh} busy={sources.some(s=>s.isFetching)} navigate={navigate}
+    dispatch={dispatch} setParams={setParams} onImport={()=>setImporting(true)} logo={logo}/>
+    :<div className="office-mmg">
     <header><img src={logo} alt="MMG"/><button onClick={()=>setParams({})}>Accueil Bureau</button>
       <Link to="/manager">Menu général</Link><button className="refresh" onClick={refresh} disabled={sources.some(s=>s.isFetching)}><RefreshCw size={18}/>Actualiser</button>
     </header>
@@ -107,23 +113,13 @@ export default function BureauPage(){
           <div className="bureau-row" key={r.id}><strong>{r.title}</strong><span className={r.tone}>{r.detail}</span>
             {selected.key==='delivery'&&!workshop.isError&&workshop.data?.byPosition.has(r.positionId)&&<button onClick={()=>open(workshop.data.byPosition.get(r.positionId))}>Voir le chantier</button>}
             {!links[selected.key]&&<button onClick={()=>open(r.id)}>Voir la fiche</button>}</div>)}
-      </section>:<>
-        {workshop.isError?<p role="alert">Dossiers atelier indisponibles. Vérifiez la connexion et les droits Bureau.</p>:alert&&<div className="bureau-banner">
-          <strong>{alert.title}</strong><span>{alert.detail}</span><button onClick={()=>open(alert.id)}>Examiner le dossier</button>
-        </div>}
-        <div className="bureau-grid">{tiles.map(({key,title,Icon,label,rows,urgent,source})=>
-          <button key={key} className="bureau-tile" onClick={()=>key==='import'?setImporting(true):setParams({file:key})}>
-            <Icon/><strong>{key==='import'?'+':rows?.length??'—'}</strong><b>{title}</b>
-            <small className={rows?.[0]?.tone}>{key==='import'?label:!rows?state(source):urgent?urgent+(urgent>1?' alertes':' alerte'):label}</small>
-          </button>)}</div>
-        <p>Les files peuvent contenir le même dossier. Les chantiers terminés indiquent la fin de fabrication.</p>
-      </>}
-    </main>
+      </section>:null}
+    </main></div>}
     {control && String(control.id)===id && <WorkshopBureauDialog key={id} order={control}
       onClose={()=>setControl(null)} onSaved={()=>Promise.all([workshop.refetch(),detail.refetch()])}/>}
     {importing&&<WorkshopImportDialog open initialMode="alu" orders={workshop.data?.references}
       onExisting={id=>{setImporting(false);setParams({dossier:String(id)})}} onClose={()=>setImporting(false)} onImported={order=>{
       setImporting(false);workshop.refetch();if(order?.id)setParams({file:'review',dossier:String(order.id)});
     }}/>}
-  </div>;
+  </>;
 }
