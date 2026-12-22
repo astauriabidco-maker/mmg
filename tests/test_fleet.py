@@ -139,3 +139,41 @@ def test_no_office_from_driver_and_revoke(pair):
     assert c.get("/fleet/photo-session",headers=p).status_code==403
     assert c.get("/fleet/drivers?vehicle_id=1&kind=start").json()==[]
     assert c.post("/fleet/confirm",headers=a,json=report).status_code==403
+
+
+def test_managed_workshop_pin_requires_explicit_vehicle_permission(pair):
+    c, pin = pair
+    with next_session(c) as db:
+        u = db.get(m.User, 1)
+        u.pin_must_change = True
+        db.add(m.User(username="NotAssigned", role="OPERATOR", pin_must_change=True,
+                      pin_hash=security.get_password_hash(pin)))
+        db.commit()
+    assert c.get("/fleet/drivers?vehicle_id=1&kind=start").json() == [{"name":"Test","id":1}]
+    assert c.post("/fleet/login", json=dict(vehicle_id=1,user_id=3,kind="start",pin=pin)).status_code==403
+    a,p = login(c,pin)
+    with next_session(c) as db:
+        u = db.get(m.User, 1)
+        assert u.pin_must_change
+        u.is_active = False
+        db.commit()
+    assert c.get("/fleet/photo-session",headers=p).status_code==403
+
+
+from contextlib import contextmanager
+def next_session(client):
+    return contextmanager(client.app.dependency_overrides[get_db])()
+
+
+@pytest.mark.parametrize("role,mode,invited",[
+    ("OPERATOR","EMAIL","ACTIVE"), ("OPERATOR","PIN","PENDING"), ("ADMIN","PIN","ACTIVE")
+])
+def test_no_pin_fallback_for_office_credentials(role,mode,invited):
+    with create_engine("sqlite://").connect() as conn:
+        m.Base.metadata.create_all(conn)
+        with sessionmaker(bind=conn)() as db:
+            u=m.User(username="Unusable",role=role,access_mode=mode,invitation_status=invited,
+                     pin_must_change=True,pin_hash=security.get_password_hash(secrets.token_hex(8)))
+            db.add(u)
+            db.flush()
+            assert not f.eligible(u)

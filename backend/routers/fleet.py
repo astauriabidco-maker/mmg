@@ -15,6 +15,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from .. import models as m
 from ..database import get_db
 from ..core import security
+from .workshop_kiosk import eligible_operator
 from ..core.rate_limit import LoginRateLimiter
 from ..fleet_schema import Vehicle, Control, Change, Photo
 
@@ -55,9 +56,13 @@ def label(u):
     return " ".join(filter(None,[u.first_name,u.last_name])) or u.username
 
 def eligible(u):
-    return bool(u and u.is_active and u.invitation_status=="ACTIVE" and not u.pin_must_change
-                and (security.scoped_workshop_operator(u) if u.role in security.SCOPED_WORKSHOP_ROLES
-                     else u.access_mode in ("PIN","HYBRID") and u.pin_hash))
+    if not u or not u.is_active or u.invitation_status != "ACTIVE":
+        return False
+    # Workshop PINs are managed by the Bureau. The office password change
+    # marker stays set on these accounts even after the PIN is assigned.
+    if u.role == "OPERATOR" or u.role in security.SCOPED_WORKSHOP_ROLES:
+        return bool(eligible_operator(u) and security.kiosk_pin_hash(u))
+    return bool(not u.pin_must_change and u.access_mode in ("PIN", "HYBRID") and u.pin_hash)
 
 def public(v):
     return dict(id=v.id, name=v.data["name"], plate=v.plate, status=v.status,
