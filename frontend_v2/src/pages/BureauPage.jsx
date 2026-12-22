@@ -5,6 +5,7 @@ import {Inbox,ClipboardList,CalendarDays,Factory,AlertTriangle,ClipboardCheck,Tr
 import {useAuth} from '../context/AuthContext';
 import api from '../services/api';
 import logo from '../assets/mmg-make-metal.webp';
+import WorkshopBureauDialog from '../components/WorkshopBureauDialog';
 import BureauFile from '../components/BureauFile';
 import WorkshopImportDialog from '../components/WorkshopImportDialog';
 import {workshopQueues,deliveryRows,fleetRows} from '../utils/bureauQueues';
@@ -34,6 +35,7 @@ function queues(rows){
   const data=workshopQueues(rows);
   const dates=new Map(rows.map(o=>[o.id,o.due_date||'9999']));
   data.planning.sort((a,b)=>dates.get(a.id).localeCompare(dates.get(b.id)));
+  data.references = rows.map(({id,reference})=>({id,reference}));
   data.visuals = new Map(rows.map(o=>[o.id,{
     revision:o.revision,
     positions:new Map(o.positions.map(p=>[p.id,{
@@ -55,6 +57,7 @@ function state(q){return q.isError?'Indisponible':'Chargement…'}
 export default function BureauPage(){
   const [params,setParams]=useSearchParams();
   const navigate=useNavigate();
+  const [control,setControl]=useState(null);
   const [importing,setImporting]=useState(false);
   const file=params.get('dossier');
   const id=/^[1-9]\d*$/.test(file||'')?file:null;
@@ -82,7 +85,7 @@ export default function BureauPage(){
     <main>
       <div className="bureau-row"><h1>{id?'Fiche chantier':selected?.title||'Piloter les chantiers'}</h1>
         {id||selected?<button onClick={back}>{id&&selected?'Retour à la liste':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
-      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
+      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
       :selected?<section className="bureau-panel">
         <div className="bureau-row"><h2>{selected.label} {selected.rows && '· '+selected.rows.length}</h2>
           <Link className="bureau-primary" to={links[selected.key]||dispatch}>{selected.key==='fleet'?'Gérer le parc':selected.key==='delivery'?'Ouvrir la logistique':'Commandes atelier'}</Link></div>
@@ -103,7 +106,10 @@ export default function BureauPage(){
         <p>Les files peuvent contenir le même dossier. Les chantiers terminés indiquent la fin de fabrication.</p>
       </>}
     </main>
-    {importing&&<WorkshopImportDialog open onClose={()=>setImporting(false)} onImported={order=>{
+    {control && String(control.id)===id && <WorkshopBureauDialog key={id} order={control}
+      onClose={()=>setControl(null)} onSaved={()=>Promise.all([workshop.refetch(),detail.refetch()])}/>}
+    {importing&&<WorkshopImportDialog open initialMode="alu" orders={workshop.data?.references}
+      onExisting={id=>{setImporting(false);setParams({dossier:String(id)})}} onClose={()=>setImporting(false)} onImported={order=>{
       setImporting(false);workshop.refetch();if(order?.id)setParams({file:'review',dossier:String(order.id)});
     }}/>}
   </div>;

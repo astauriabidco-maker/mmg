@@ -16,7 +16,7 @@ function operators(t) {
   return shares?.length ? shares.join(', ') : [t.assigned_display_name || t.assigned_to, t.team, ...(t.participant_usernames || [])].filter(Boolean).join(' · ') || 'Sans affectation';
 }
 
-export default function BureauFile({order,onOpen,deliveries}) {
+export default function BureauFile({order,onOpen,deliveries,onControl}) {
   const {user}=useAuth();
   const [tab,setTab]=useState(0);
   const [second,setSecond]=useState(false);
@@ -33,7 +33,8 @@ export default function BureauFile({order,onOpen,deliveries}) {
     <div className="bureau-row"><div><h2>{order.reference} · AT-{order.id}</h2>
       <p>{order.client_name || 'Client non renseigné'} · {workshopStatusLabel(order.status)} · Révision {order.revision}</p>
       <p>Fin atelier {order.due_date?.slice(0,10).split('-').reverse().join('/') || 'non renseignée'} · Priorité {workshopPriorityLabel(order.priority)}</p></div>
-      <button className="bureau-primary" onClick={onOpen}>Gérer le dossier</button></div>
+      {order.status==='DRAFT' ? <button className="bureau-primary" onClick={onControl}>3 sur 3 · Contrôle Bureau</button>
+        : <button className="bureau-primary" onClick={onOpen}>Gérer le dossier</button>}</div>
     <div className="bureau-tabs">{sections.map((s,i)=><button key={s} aria-pressed={tab===i} onClick={()=>setTab(i)}>{s}</button>)}</div>
     {tab===0 && positions.map(p=><React.Fragment key={p.id}><div className="bureau-row position-line">
       <strong>{p.reference}</strong><span>Qté {p.quantity}</span><span>{[p.material,p.system_type,p.color].filter(Boolean).join(' · ')}</span>

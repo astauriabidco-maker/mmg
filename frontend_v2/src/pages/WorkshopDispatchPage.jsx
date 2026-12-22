@@ -700,7 +700,7 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
         {technicalOrder && <WorkshopTechnicalDocumentsDialog key={technicalOrder.id} order={technicalOrder} onClose={() => setTechnicalOrder(null)} />}
         {technicalRevisionOrder && <WorkshopTechnicalRevision order={technicalRevisionOrder} onClose={() => setTechnicalRevisionOrder(null)} onSaved={async () => { await refresh(); setFeedback('Révision technique enregistrée. Dossier à contrôler au bureau, sans autorisation de fabrication.'); }} />}
         {bureauOrder && <WorkshopBureauDialog key={bureauOrder.id} order={bureauOrder} onClose={() => setBureauOrder(null)} onSaved={bureauSaved} />}
-        {importOpen && <WorkshopImportDialog open={importOpen} onClose={() => setImportOpen(false)} onImported={order => { setImportOpen(false); if (order?.status === 'DRAFT') setBureauOrder(order); return refresh(); }} />}
+        {importOpen && <WorkshopImportDialog orders={bureauMode ? orders : []} open={importOpen} onClose={() => setImportOpen(false)} onImported={order => { setImportOpen(false); if (order?.status === 'DRAFT') setBureauOrder(order); return refresh(); }} />}
     </section>;
 }
 
