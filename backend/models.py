@@ -1023,6 +1023,8 @@ class ProductionLog(Base):
     order = relationship("Order", back_populates="logs")
 
 class Station(Base):
+    archived_at = Column(DateTime, nullable=True)
+    archived_by = Column(String(200), nullable=True)
     __tablename__ = "stations"
 
     id = Column(Integer, primary_key=True, index=True)

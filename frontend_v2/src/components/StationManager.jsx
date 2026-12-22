@@ -9,6 +9,19 @@ function stationWorkshop(station) {
 }
 
 export default function StationManager() {
+    const obsolete = ['ALU_CONTROLE','ALU_EMBALLAGE','PVC_SOUDURE','PVC_VITRAGE','PVC_CONTROLE','PVC_EMBALLAGE'];
+    const [retiring,setRetiring] = useState(false);
+    const [notice,setNotice] = useState('');
+    async function retire() {
+        if (!window.confirm("Archiver ces six anciens postes ALU et PVC ? Les opérations existantes et leurs affectations restent inchangées.")) return;
+        setRetiring(true);
+        try {
+            await api.post('/v2/config/stations/retire-defaults',obsolete);
+            setNotice('Six postes archivés. Historique conservé.');
+            await fetchStations();
+        } catch(e) {setNotice(String(e.response?.data?.detail || 'Archivage impossible. Actualisez la gamme.'));}
+        finally {setRetiring(false);}
+    }
     const [stations, setStations] = useState([]);
     const [ranges, setRanges] = useState([]);
     const [loadError, setLoadError] = useState(false);
@@ -150,6 +163,13 @@ export default function StationManager() {
                 </button>
             </div>
 
+            {notice && <p role="status">{notice}</p>}
+            {!editingStation && [...obsolete,'ALU_CONTROLES_EMBALLAGES','PVC_SOUDURE_BAVURE','PVC_VITRAGE_CONTROLE','PVC_COLIS_ACCESSOIRES'].every(code=>stations.some(s=>s.code===code)) &&
+            <section className="mb-4 rounded-xl border bg-white p-4">
+                <h3 className="font-bold">Anciens postes réapparus après personnalisation</h3>
+                <p>{stations.filter(s=>obsolete.includes(s.code)).map(s=>s.display_name).join(' · ')}</p>
+                <button className="wr-trigger" style={{background:'#066b9f',color:'white',padding:12,borderRadius:8}} disabled={retiring||loading} onClick={retire}>Archiver les six anciens postes</button>
+            </section>}
             {/* CREATE / EDIT FORM */}
             <div className={`bg-white p-6 rounded-2xl border ${editingStation ? 'border-indigo-200 bg-indigo-50/10' : 'border-slate-100'} shadow-sm mb-10`}>
                 <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-4 flex items-center gap-2">

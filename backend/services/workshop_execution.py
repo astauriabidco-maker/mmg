@@ -489,6 +489,7 @@ def route_candidate(snapshot, tasks):
     return bool(tasks) and all(
         value(t.status) == "PENDING" and not t.completed_quantity and
         not t.assigned_to and not t.team and not t.workshop_members and
+        not any(getattr(t, key, None) for key in ('scheduled_start','scheduled_end','issue_notes','estimated_minutes','autonomous_allowed')) and
         not snapshot["sessions"].get(t.id) and not snapshot["machine_cycles"].get(t.id) and
         not snapshot["lot_times"].get(t.id) and not snapshot["active_lots"].get(t.id) and
         t.id not in snapshot["worked_ids"] for t in tasks
@@ -499,7 +500,7 @@ def configured_route(snapshot, position, tasks):
     material = value(position.material)
     if position.position_type == "ACCESSORY" or material not in ("ALU", "PVC", "ACIER", "VOLET_ROULANT"):
         return {}
-    stations = [s for s in snapshot["stations"].values() if value(s.material) == material]
+    stations = [s for s in snapshot["stations"].values() if value(s.material) == material and not getattr(s, "archived_at", None)]
     configured = [{"code": s.code, "name": s.display_name, "optional": is_optional_sav(s.code)} for s in stations]
     return {"configured_route": configured,
             "route_changed": [s.code for s in stations if not is_optional_sav(s.code)] != [t.station for t in tasks]}
@@ -783,6 +784,7 @@ def resources(db, current_user):
         stations = [s for s in stations if value(s.material) == scoped]
     elif not is_dispatcher:
         stations = [s for s in stations if s.code in station_codes(user)]
+    stations = [s for s in stations if not s.archived_at]
     allowed_stations = {s.code for s in stations}
     return {"stations": [{"code": s.code, "display_name": s.display_name,
              "material": value(s.material), "order_index": s.order_index} for s in stations],
@@ -857,7 +859,7 @@ def create_workshop_order(db, payload, current_user):
         references.add(ref)
         stations = db.query(m.Station).filter(m.Station.material == material).order_by(
             m.Station.order_index, m.Station.id).all()
-        stations = [s for s in stations if not is_optional_sav(s.code)]
+        stations = [s for s in stations if not s.archived_at and not is_optional_sav(s.code)]
         if not stations:
             fail("Aucun parcours configuré pour ce matériau", 422)
         if position_type == "ACCESSORY":
@@ -1681,3 +1683,57 @@ def revise_transmitted_openings(db, batch_id, payload, current_user):
                   "previous_revision": old_revision, "revision": batch.revision}))
     db.flush()
     return serialize_workshop_order(db, batch)
+
+def apply_current_route(db, order_id, revision, positions, current_user):
+    user = actor(db, current_user)
+    if current_user.get("kiosk") or production_scope(user):
+        fail("Accès Bureau requis", 403)
+    require(db, user, "SALES_EDIT")
+    require(db, user, "PROD_EDIT")
+    batch = batch_by_id(db, order_id, lock=True)
+    if batch.status not in ("DRAFT", "TO_ASSIGN", "ASSIGNED", "IN_PROGRESS") or supervision.approval(batch).get("approved"):
+        fail("Dossier clôturé ou en attente de visa.")
+    selected = {p.id: p for p in batch.positions if p.id in positions}
+    if not selected or len(selected) != len(positions):
+        fail("Positions non reconnues.")
+    db.query(m.Station).order_by(m.Station.id).with_for_update().all()
+    db.query(m.Planning).filter(m.Planning.order_id.in_(list(selected))).with_for_update().all()
+    snap = _load_execution_snapshot(db, list(selected))
+    plans = []
+    for key, p in selected.items():
+        tasks = operations(db, key, snap)
+        route = configured_route(snap, p, tasks)
+        codes = [s["code"] for s in route.get("configured_route", []) if not s["optional"]]
+        if (value(p.material) not in ("ALU", "PVC") or not codes or not route["route_changed"]
+                or codes != positions[key] or not route_candidate(snap, tasks)
+                or not any(not supervision.delivery(code) for code in codes)):
+            fail("Parcours ou état modifié. Actualisez le dossier.")
+        obsolete = [t for t in tasks if t.station not in codes]
+        if obsolete and db.query(m.WorkshopEvent.id).filter(m.WorkshopEvent.task_id.in_([t.id for t in obsolete])).first():
+            fail("Une opération à remplacer possède un historique.")
+        plans.append((p, tasks, codes, obsolete))
+    touch(db, batch, revision, user.username)
+    for p, tasks, codes, obsolete in plans:
+        before = [{"id": t.id, "code": t.station, "priority": t.priority} for t in tasks]
+        keep = {t.station:t for t in tasks if t.station in codes}
+        for t in tasks:
+            t.workshop_sequence = None
+        db.flush()
+        for i, code in enumerate(codes):
+            t = keep.get(code)
+            if t is None:
+                t = m.Planning(order_id=p.id, station=code, priority=batch.priority, completed_quantity=0,
+                               workshop_quantity=p.quantity, status=m.PlanningStatus.PENDING)
+                db.add(t)
+                keep[code] = t
+            t.workshop_sequence = i
+        db.flush()
+        for t in obsolete:
+            db.delete(t)
+        db.add(m.WorkshopEvent(request_id="route-"+uuid4().hex, task_id=keep[codes[0]].id,
+              user_id=user.id, action="bureau-route", payload_hash=digest(codes),
+              response={"before":before, "after":codes, "position":p.position_reference,
+                        "revision":batch.revision, "by":user.username}))
+    db.flush()
+    return {"updated":len(plans), "revision":batch.revision}
+

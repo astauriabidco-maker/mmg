@@ -1,8 +1,11 @@
+import api from '../services/api';
 import React,{useRef,useState} from 'react';
 
 import './workshop-route.css';
 
-export default function WorkshopRoute({positions,personal=false,bureau=false}){
+export default function WorkshopRoute({positions,personal=false,bureau=false,order}){
+  const [busy,lock]=useState(false);
+  const [error,warn]=useState('');
   const dialog=useRef(null);
   const [picked,pick]=useState(null);
   const rows=positions.filter(p=>p.configured_route?.length && p.position_type!=='ACCESSORY');
@@ -10,6 +13,15 @@ export default function WorkshopRoute({positions,personal=false,bureau=false}){
   const row=rows.find(p=>p.id===picked)||rows[0];
   const changed=rows.some(p=>p.route_changed);
   const candidates=rows.filter(p=>p.route_changed && p.route_candidate);
+  const eligible=candidates.filter(p=>['ALU','PVC'].includes(p.material));
+  async function apply(){
+    if(busy||!window.confirm("Mettre à jour uniquement les positions "+eligible.map(p=>p.reference).join(', ')+" du dossier "+order.reference+" ? Les retenues restent en place. Aucun démarrage."))return;
+    lock(true);warn('');
+    try{
+      await api.post('/v2/workshop/orders/'+order.id+'/apply-route',{revision:order.revision,positions:Object.fromEntries(eligible.map(p=>[p.id,p.configured_route.filter(s=>!s.optional).map(s=>s.code)]))});
+      window.location.reload();
+    }catch(e){warn(String(e.response?.data?.detail||"Échec de la mise à jour. Actualisez la fiche."));lock(false)}
+  }
   const tasks=row.operations||[];
   const actual=new Set(tasks.map(t=>t.station));
   const configured=new Set(row.configured_route.map(t=>t.code));
@@ -27,6 +39,8 @@ export default function WorkshopRoute({positions,personal=false,bureau=false}){
       {personal?' Seules vos tâches affectées sont accessibles dans Mes fiches.':''}</p>
       {bureau&&changed&&<div className="wr-preview"><b>Aperçu · aucune modification appliquée</b>
         <div>Positions sans démarrage ni affectation à examiner · {candidates.map(p=>p.reference).join(', ')||'Aucune'}</div>
+        {order&&eligible.length>0&&<button type="button" disabled={busy} onClick={apply}>Valider la mise à jour · {eligible.length} position(s) ALU/PVC</button>}
+        {error&&<p role="alert">{error}</p>}
         <div>{row.route_candidate&&row.route_changed?'Les retenues du Bureau seront conservées.':'Position conservée en l’état.'}</div>
       </div>}
       <div className="wr-lists">

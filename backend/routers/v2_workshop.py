@@ -745,3 +745,15 @@ def reworks(db: Session = Depends(get_db), current_user: dict = Depends(operator
 async def rework_action(order_id: int, payload: ReworkAction, db: Session = Depends(get_db),
                         current_user: dict = Depends(operator_view)):
     return await mutate(db, lambda: service.quality.transition(db, order_id, payload.model_dump(), current_user))
+
+class RouteUpdate(BaseModel):
+    revision: StrictInt
+    positions: dict[int, list[str]]
+
+
+@router.post("/orders/{order_id}/apply-route")
+async def apply_route(order_id: int, payload: RouteUpdate, db: Session = Depends(get_db),
+                      current_user: dict = Depends(get_current_user)):
+    return await mutate(db, lambda: service.apply_current_route(
+        db, order_id, payload.revision, payload.positions, current_user))
+

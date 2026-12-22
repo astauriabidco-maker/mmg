@@ -135,9 +135,21 @@ def get_station_ranges():
     ]
 
 
+@router.post("/stations/retire-defaults")
+def retire_defaults(codes: List[str], db: Session = Depends(get_db),
+                    role: str = Depends(security.require_roles("ADMIN", "MANAGER")),
+                    current_user: dict = Depends(security.get_current_user)):
+    from ..services.station_retirement import retire
+    if current_user.get("kiosk"):
+        raise HTTPException(403, "Accès Bureau requis.")
+    result = retire(db, codes, current_user["sub"])
+    db.commit()
+    return result
+
+
 @router.get("/stations", response_model=List[schemas.Station])
 def get_stations(db: Session = Depends(get_db)):
-    return db.query(models.Station).order_by(models.Station.material, models.Station.order_index).all()
+    return db.query(models.Station).filter(models.Station.archived_at.is_(None)).order_by(models.Station.material, models.Station.order_index).all()
 
 @router.post("/stations", response_model=schemas.Station)
 def create_station(station: schemas.StationCreate, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
@@ -154,7 +166,7 @@ def create_station(station: schemas.StationCreate, db: Session = Depends(get_db)
 
 @router.put("/stations/{station_id}", response_model=schemas.Station)
 def update_station(station_id: int, station: schemas.StationBase, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
-    db_station = db.query(models.Station).filter(models.Station.id == station_id).first()
+    db_station = db.query(models.Station).filter(models.Station.id == station_id, models.Station.archived_at.is_(None)).first()
     if not db_station:
         raise HTTPException(404, "Station not found")
     
@@ -167,7 +179,7 @@ def update_station(station_id: int, station: schemas.StationBase, db: Session = 
 
 @router.delete("/stations/{station_id}")
 def delete_station(station_id: int, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
-    db_station = db.query(models.Station).filter(models.Station.id == station_id).first()
+    db_station = db.query(models.Station).filter(models.Station.id == station_id, models.Station.archived_at.is_(None)).first()
     if not db_station:
         raise HTTPException(404, "Station not found")
     
@@ -181,7 +193,7 @@ def reorder_stations(order_map: dict, db: Session = Depends(get_db), role: str =
     Expects { station_id: new_index, ... }
     """
     for s_id, idx in order_map.items():
-        db.query(models.Station).filter(models.Station.id == int(s_id)).update({"order_index": idx})
+        db.query(models.Station).filter(models.Station.id == int(s_id), models.Station.archived_at.is_(None)).update({"order_index": idx})
     db.commit()
     return {"status": "reordered"}
 
