@@ -203,7 +203,7 @@ export default function FleetOffice() {
         {revisions.map((c,i) => <article key={i}>
           <strong>{date(c.at)} · {c.actor} · {states[c.status]}</strong>
           <p>Assurance · {day(c.insurance)} · Entretien · {day(c.service)}</p>
-          {c.review_note && <p><b>Remise en service</b> · {c.resolved_damage} — {c.review_note}</p>}
+          {c.review_note && <p><b>Remise en service</b> · {c.resolved_damage && <>{c.resolved_damage} — </>}{c.review_note}</p>}
           <p>{c.note}</p>
         </article>)}
       </section>

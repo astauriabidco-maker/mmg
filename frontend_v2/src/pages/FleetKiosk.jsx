@@ -125,7 +125,7 @@ export default function FleetKiosk(){
  {step==='home'?<>
  {done&&<button className="available" onClick={()=>message('')}>{done} ×</button>}
  <div className="line"><h1>{names[filter]||'Quel véhicule souhaitez-vous utiliser ?'}</h1>
- {filter?<button onClick={()=>{show('');paginate(0)}}>Tous les véhicules</button>:<p>{cars.filter(c=>c.status==='available').length} disponibles sur {cars.length}</p>}
+ {filter?<button onClick={()=>{show('');paginate(0)}}>Tous les véhicules</button>:<p>Véhicules disponibles · {cars.filter(c=>c.status==='available').length} sur {cars.length}</p>}
  {visible.length>8&&<button onClick={()=>paginate((page+1)%Math.ceil(visible.length/8))}>Page {page+1} / {Math.ceil(visible.length/8)} →</button>}</div>
  {!visible.length&&<p>Aucun véhicule à afficher. Vérifiez le parc avec le Bureau.</p>}
  <div className="vehicles">{visible.slice(page*8,page*8+8).map((car,i)=>{
