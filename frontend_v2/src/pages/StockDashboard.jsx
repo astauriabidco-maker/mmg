@@ -7522,11 +7522,11 @@ function InventoryCountingGuide({
             <div className="flex flex-col gap-4 xl:flex-row xl:items-stretch xl:justify-between">
                 <div className="min-w-0 flex-1">
                     <p className="text-[10px] font-black uppercase tracking-[0.24em] text-blue-600">Comptage guidé</p>
-                    <h5 className="mt-1 text-lg font-black text-slate-950">Une référence, une quantité réelle, puis suivant.</h5>
+                    <h5 className="mt-1 text-lg font-black text-slate-950">Comptage par emplacement</h5>
                     <p className="mt-1 text-xs font-bold text-slate-500">
-                        Mode opérateur : le tableau complet reste dessous, le comptage se fait ici sans lire tout l’audit.
+                        Chargez une ligne ou scannez un article pour commencer.
                     </p>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-5">
+                    <div className="mt-3 grid gap-2 grid-cols-2 sm:grid-cols-3 2xl:grid-cols-5">
                         {stepItems.map(item => (
                             <div key={item.label} className="rounded-xl border border-slate-100 bg-slate-50 p-2.5">
                                 <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{item.label}</p>
@@ -7538,7 +7538,7 @@ function InventoryCountingGuide({
                     </div>
                 </div>
 
-                <div className="grid min-w-0 gap-3 lg:grid-cols-2 xl:w-[620px]">
+                <div className="grid min-w-0 gap-3 lg:grid-cols-2 xl:w-[54%]">
                     <div className="rounded-2xl border border-blue-100 bg-blue-50 p-4">
                         <p className="text-[10px] font-black uppercase tracking-widest text-blue-600">Prochaine action</p>
                         {nextLine ? (
@@ -8931,7 +8931,24 @@ function PhysicalInventoryView({
         || sessions[0]
         || initialSessions[0]
         || null;
-    const selectedLocationId = selectedSession?.location_id || lineForm.location_id;
+    const countLocations = React.useMemo(() => {
+        if (!selectedSession?.location_id) return internalLocations;
+        const ids = new Set([selectedSession.location_id]);
+        const children = new Map();
+        for (const location of locations) {
+            if (!children.has(location.parent_id)) children.set(location.parent_id, []);
+            children.get(location.parent_id).push(location.id);
+        }
+        for (const id of ids) for (const child of children.get(id) || []) ids.add(child);
+        return internalLocations.filter(location => ids.has(location.id));
+    }, [locations, selectedSession?.location_id]);
+    const defaultCountLocation = countLocations.length === 1 ? countLocations[0].id : '';
+    const selectedLocationId = countLocations.find(loc => String(loc.id) === String(lineForm.location_id))?.id || defaultCountLocation;
+    useEffect(() => {
+        setLineForm({ variant_id: '', location_id: '', counted_quantity: '', reason: '' });
+        setScanValue('');
+        setEvidenceFile(null);
+    }, [selectedSession?.id]);
     const stockVariants = products
         .filter(product => (product.product_type || 'stockable') !== 'service')
         .flatMap(product => (product.variants || []).map(variant => ({
@@ -9053,7 +9070,7 @@ function PhysicalInventoryView({
 
     const createSession = async (event) => {
         event.preventDefault();
-        if (!newSession.name.trim() || !newSession.location_id || busy) return;
+        if (!canCreateSession) return;
         setBusy(true);
         try {
             const payload = {
@@ -9177,7 +9194,7 @@ function PhysicalInventoryView({
             if (evidenceFile) {
                 alert("La saisie est conservée hors ligne. Le justificatif devra être joint après synchronisation.");
             }
-            setLineForm({ variant_id: '', location_id: selectedSession.location_id || '', counted_quantity: '', reason: '' });
+            setLineForm({ variant_id: '', location_id: defaultCountLocation, counted_quantity: '', reason: '' });
             setEvidenceFile(null);
             return;
         }
@@ -9195,7 +9212,7 @@ function PhysicalInventoryView({
                     attachment
                 );
             }
-            setLineForm({ variant_id: '', location_id: selectedSession.location_id || '', counted_quantity: '', reason: '' });
+            setLineForm({ variant_id: '', location_id: defaultCountLocation, counted_quantity: '', reason: '' });
             setEvidenceFile(null);
             setSyncError('');
             await refreshInventory();
@@ -9461,30 +9478,32 @@ function PhysicalInventoryView({
                     </div>
                 </div>
 
-                <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] min-h-[620px]">
+                <div className="grid grid-cols-1 xl:grid-cols-[360px_minmax(0,1fr)] min-h-[620px]">
                     <aside className="border-r border-slate-100 bg-slate-50/80 p-5 space-y-4">
                         <form ref={newSessionFormRef} onSubmit={createSession} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
                             <div>
                                 <p className="text-xs font-black uppercase tracking-widest text-blue-600">Compter une zone</p>
                                 <h4 className="mt-1 text-lg font-black text-slate-950">Nouvelle campagne</h4>
                                 <p className="mt-1 text-xs font-bold text-slate-500">
-                                    Choisissez d'abord le périmètre réel. Les réglages avancés restent optionnels.
+                                    Choisissez la zone où les équipes vont compter.
                                 </p>
                             </div>
-                            <input
+                            <label htmlFor="inventory-name" className="block text-sm font-bold">1. Nom de la campagne</label>
+                            <input id="inventory-name"
                                 value={newSession.name}
                                 onChange={event => setNewSession(prev => ({ ...prev, name: event.target.value }))}
                                 placeholder="Nom du comptage"
                                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500"
                                 disabled={!canValidate || busy}
                             />
-                            <select
+                            <label htmlFor="inventory-area" className="block text-sm font-bold">2. Zone à compter</label>
+                            <select id="inventory-area"
                                 value={newSession.location_id}
                                 onChange={event => setNewSession(prev => ({ ...prev, location_id: event.target.value }))}
                                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500"
                                 disabled={!canValidate || busy}
                             >
-                                <option value="">Choisir une zone physique à compter</option>
+                                <option value="">Choisir une zone</option>
                                 {inventoryReadyLocations.map(location => (
                                     <option key={location.id} value={location.id}>{getFullLocationName(location)}</option>
                                 ))}
@@ -9497,7 +9516,7 @@ function PhysicalInventoryView({
                                 <div className={`rounded-xl border px-3 py-2 text-[11px] font-black ${selectedNewSessionLocation ? 'border-amber-100 bg-amber-50 text-amber-700' : 'border-slate-100 bg-slate-50 text-slate-500'}`}>
                                     {selectedNewSessionLocation
                                         ? isInventoryReadyLocation(selectedNewSessionLocation)
-                                            ? `${getFullLocationName(selectedNewSessionLocation)} sera gelé jusqu'à validation ou annulation.`
+                                            ? `${getFullLocationName(selectedNewSessionLocation)} et ses sous-zones : mouvements bloqués dès le démarrage, jusqu’à validation ou annulation.`
                                             : "Cette zone doit être clarifiée avant comptage."
                                         : "Sélectionnez l'emplacement réel à isoler pour le comptage."}
                                 </div>
@@ -9609,7 +9628,7 @@ function PhysicalInventoryView({
                                 disabled={!canCreateSession}
                                 className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:bg-slate-300 text-white font-black text-sm"
                             >
-                                {newSession.location_id ? 'Créer la campagne' : 'Choisir une zone pour continuer'}
+                                {!newSession.name.trim() ? 'Saisir le nom de la campagne' : newSession.location_id ? 'Créer la campagne' : 'Choisir une zone'}
                             </button>
                         </form>
 
@@ -9717,7 +9736,9 @@ function PhysicalInventoryView({
                         </div>
                     </aside>
 
-                    <main className="p-6 space-y-5">
+                    <main className="min-w-0 p-4 space-y-4">
+                        <details>
+                            <summary className="cursor-pointer rounded-xl bg-slate-100 p-4 text-sm font-bold text-slate-800">Priorités de comptage et zones à vérifier</summary>
                         <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
                             <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-5">
                                 <div className="space-y-3">
@@ -9725,7 +9746,7 @@ function PhysicalInventoryView({
                                         <p className="text-[10px] uppercase font-black tracking-widest text-blue-600">Intelligence inventaire</p>
                                         <h4 className="text-lg font-black text-slate-950">Quoi compter maintenant</h4>
                                         <p className="mt-1 text-xs font-bold text-slate-500">
-                                            L’ontologie transforme les signaux stock en décision opérateur : zone prioritaire, raison, puis campagne ciblée.
+                                            Ces suggestions tiennent compte des mouvements récents et des écarts constatés.
                                         </p>
                                     </div>
                                     <div className="flex flex-wrap gap-2">
@@ -9847,15 +9868,21 @@ function PhysicalInventoryView({
                                 </div>
                             </div>
                         </section>
+                        </details>
                         {!selectedSession ? (
-                            <div className="h-full min-h-[420px] flex flex-col items-center justify-center text-center border-2 border-dashed border-slate-200 rounded-3xl">
+                            <div className="p-6 flex flex-col items-start gap-3 text-left border-2 border-dashed border-slate-200 rounded-3xl">
                                 <ClipboardCheck className="w-12 h-12 text-slate-300 mb-3" />
-                                <p className="font-black text-slate-600">Créez une campagne pour commencer le comptage.</p>
-                                <p className="text-sm text-slate-400 mt-1">Aucun stock n'est modifié avant validation.</p>
+                                <p className="font-black text-slate-600">Avant de commencer</p>
+                                <ol className="space-y-4 text-base text-slate-700">
+                                    <li><b>1. Choisissez la zone.</b> Vérifiez les rayons inclus avant de bloquer les mouvements.</li>
+                                    <li><b>2. Répartissez le travail.</b> Dans les paramètres avancés, choisissez les compteurs et le comptage à l’aveugle si nécessaire.</li>
+                                    <li><b>3. Comptez par emplacement.</b> Saisissez le total réellement présent, y compris zéro si le casier est vide.</li>
+                                </ol>
+                                <p className="rounded-lg bg-amber-50 p-3 text-sm font-bold text-amber-900">La validation des écarts peut modifier le stock immédiatement. Vérifiez le rapport avant de valider.</p>
                             </div>
                         ) : (
                             <>
-                                <div className="rounded-3xl border border-slate-200 bg-white p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                                <div className="rounded-3xl border border-slate-200 bg-white p-5 flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-4">
                                     <div>
                                         <p className="text-[10px] uppercase font-black tracking-widest text-slate-400">Campagne sélectionnée</p>
                                         <h4 className="text-xl font-black text-slate-900">{selectedSession.name}</h4>
@@ -10098,7 +10125,7 @@ function PhysicalInventoryView({
                                         busy={busy}
                                         onFocusLine={focusLine}
                                         onClear={() => {
-                                            setLineForm({ variant_id: '', location_id: selectedSession.location_id || '', counted_quantity: '', reason: '' });
+                                            setLineForm({ variant_id: '', location_id: defaultCountLocation, counted_quantity: '', reason: '' });
                                             setScanValue('');
                                             setEvidenceFile(null);
                                         }}
@@ -10112,9 +10139,9 @@ function PhysicalInventoryView({
                                                 <p className="text-[10px] uppercase font-black tracking-widest text-blue-600">Saisie rapide</p>
                                                 <h5 className="font-black text-slate-950">Scanner, contrôler, enregistrer</h5>
                                             </div>
-                                            <p className="text-xs font-bold text-slate-500">Entrée = sélectionner la référence · Ajouter = enregistrer le comptage</p>
+                                            <p className="text-xs font-bold text-slate-500">Entrée sélectionne la référence. Vérifiez le rayon avant d’enregistrer.</p>
                                         </div>
-                                        <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_1.5fr_1fr_160px_1fr_auto] gap-3 items-end">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
                                         <label className="space-y-1">
                                             <span className="text-[10px] uppercase font-black tracking-widest text-slate-500">Scan / recherche tablette</span>
                                             <input
@@ -10148,13 +10175,13 @@ function PhysicalInventoryView({
                                         <label className="space-y-1">
                                             <span className="text-[10px] uppercase font-black tracking-widest text-slate-500">Emplacement</span>
                                             <select
-                                                value={selectedSession.location_id || lineForm.location_id}
+                                                value={selectedLocationId}
                                                 onChange={event => setLineForm(prev => ({ ...prev, location_id: event.target.value }))}
                                                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500"
-                                                disabled={!canCount || busy || !!selectedSession.location_id}
+                                                disabled={!canCount || busy || countLocations.length === 1}
                                             >
-                                                <option value="">Choisir</option>
-                                                {internalLocations.map(location => (
+                                                <option value="">Choisir le rayon</option>
+                                                {countLocations.map(location => (
                                                     <option key={location.id} value={location.id}>{getFullLocationName(location)}</option>
                                                 ))}
                                             </select>
@@ -10185,16 +10212,16 @@ function PhysicalInventoryView({
                                             type="submit"
                                             disabled={!canSubmitCountLine}
                                             title={currentLineNeedsReason ? "Motif obligatoire pour enregistrer un écart" : undefined}
-                                            className="px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white font-black text-sm"
+                                            className="px-5 py-3 rounded-xl bg-[#066B9F] hover:bg-sky-900 disabled:bg-slate-300 text-white font-black text-sm"
                                         >
-                                            Ajouter
+                                            Enregistrer le comptage
                                         </button>
                                         {currentLineNeedsReason && (
-                                            <div className="lg:col-span-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-black text-amber-800">
+                                            <div className="col-span-full rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-black text-amber-800">
                                                 Écart détecté : renseignez le motif avant d’enregistrer. Le stock ne sera ajusté qu’après validation finale de la campagne.
                                             </div>
                                         )}
-                                        <label className="lg:col-span-6 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                        <label className="col-span-full rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                                             <span>
                                                 <span className="block text-[10px] uppercase font-black tracking-widest text-slate-500">Justificatif optionnel</span>
                                                 <span className="block text-[11px] font-bold text-slate-400">Photo, PDF ou texte · 10 Mo maximum</span>
@@ -10208,7 +10235,7 @@ function PhysicalInventoryView({
                                             />
                                         </label>
                                         {selectedVariant && selectedLocation && (
-                                            <div className="lg:col-span-6 grid grid-cols-3 gap-3 text-sm">
+                                            <div className="col-span-full grid grid-cols-3 gap-3 text-sm">
                                                 <div className="rounded-xl bg-white border border-slate-200 p-3">
                                                     <p className="text-[10px] uppercase font-black text-slate-400">Système</p>
                                                     <p className="text-xl font-black text-slate-900">{isBlindCounting ? '•••' : expectedQuantity.toLocaleString('fr-FR')}</p>

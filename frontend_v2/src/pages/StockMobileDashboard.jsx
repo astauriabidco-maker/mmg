@@ -68,7 +68,12 @@ const formatDate = (value) => value
     ? new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value))
     : '';
 
-const errorMessage = (error, fallback) => error?.response?.data?.detail || error?.message || fallback;
+const errorMessage = (error, fallback) => {
+    const detail = error?.response?.data?.detail;
+    if (typeof detail === 'string') return detail;
+    if (typeof detail?.message === 'string') return detail.message;
+    return detail ? fallback : error?.message || fallback;
+};
 
 function BottomNavigation({ view, setView, canCount, canPrepareWorkshop }) {
     const items = [
@@ -101,7 +106,7 @@ function BottomNavigation({ view, setView, canCount, canPrepareWorkshop }) {
     );
 }
 
-function ProductSearch({ variants, value, onChange, onSelect, autoFocus = false }) {
+function ProductSearch({ variants, value, onChange, onSelect, hideQuantity = false, autoFocus = false }) {
     const normalized = value.trim().toLowerCase();
     const results = normalized
         ? variants.filter((item) => item.searchText.includes(normalized)).slice(0, 20)
@@ -135,7 +140,7 @@ function ProductSearch({ variants, value, onChange, onSelect, autoFocus = false 
                             <p className="truncate text-xs font-semibold text-slate-500">{item.productName}</p>
                         </div>
                         <div className="text-right">
-                            <p className="text-lg font-black text-slate-950">{formatQty(item.physical)}</p>
+                            <p className="text-lg font-black text-slate-950">{hideQuantity ? '—' : formatQty(item.physical)}</p>
                             <p className="text-[10px] font-bold uppercase text-slate-400">{item.unit}</p>
                         </div>
                         <ChevronRight className="h-5 w-5 shrink-0 text-slate-300" />
@@ -618,6 +623,19 @@ export default function StockMobileDashboard() {
         onError: (error) => setNotice({ type: 'error', text: errorMessage(error, "Le mouvement n'a pas été enregistré.") }),
     });
 
+    const [countReason, setCountReason] = useState('');
+    const existingCount = selectedSession?.lines.find(line => line.variant_id === countItem?.id && line.location_id === Number(countLocationId));
+    const resetEntry = () => {
+        setCountQuantity('');
+        setCountReason('');
+        setNotice(null);
+    };
+    const chooseCountItem = item => {
+        resetEntry();
+        setCountItem(item);
+        const area = selectedSession?.location_id;
+        setCountLocationId(area && !internalLocations.some(loc => loc.parent_id === area) ? String(area) : '');
+    };
     const countMutation = useMutation({
         mutationFn: async () => {
             if (!online) throw new Error('Connexion requise pour enregistrer un comptage.');
@@ -626,6 +644,8 @@ export default function StockMobileDashboard() {
                 variant_id: countItem.id,
                 location_id: Number(countLocationId),
                 counted_quantity: Number(countQuantity),
+                expected_version: existingCount?.version ?? null,
+                reason: countReason.trim() || null,
                 notes: 'Comptage depuis PWA stock mobile',
             });
         },
@@ -636,7 +656,13 @@ export default function StockMobileDashboard() {
             setCountQuantity('');
             await queryClient.invalidateQueries({ queryKey: ['mobile-stock-inventory-sessions'] });
         },
-        onError: (error) => setNotice({ type: 'error', text: errorMessage(error, "Le comptage n'a pas été enregistré.") }),
+        onError: async (error) => {
+            if (error.response?.status === 409) {
+                setCountItem(null);
+                await sessionsQuery.refetch();
+            }
+            setNotice({type: 'error', text: errorMessage(error, "Le comptage n’a pas été enregistré.")});
+        },
     });
 
     const refreshWorkshop = async () => {
@@ -770,7 +796,11 @@ export default function StockMobileDashboard() {
     }, [variants, view, selectedPreparation]);
 
     useEffect(() => {
-        if (selectedSession?.location_id) setCountLocationId(String(selectedSession.location_id));
+        setCountItem(null);
+        setCountSearch('');
+        setCountLocationId('');
+        setCountReason('');
+        setCountQuantity('');
     }, [selectedSession?.id, selectedSession?.location_id]);
 
     const handleDetected = (code) => {
@@ -781,7 +811,7 @@ export default function StockMobileDashboard() {
                 scanPreparationItem(match);
             } else if (view === 'count' && selectedSession) {
                 setCountSearch(code);
-                setCountItem(match);
+                chooseCountItem(match);
             } else if (action && !action.item) {
                 setView('scan');
                 setSearch(code);
@@ -1054,9 +1084,12 @@ export default function StockMobileDashboard() {
                         search={countSearch}
                         setSearch={setCountSearch}
                         item={countItem}
-                        setItem={setCountItem}
+                        setItem={chooseCountItem}
+                        reason={countReason}
+                        setReason={setCountReason}
+                        existingCount={existingCount}
                         locationId={countLocationId}
-                        setLocationId={setCountLocationId}
+                        setLocationId={id => { resetEntry(); setCountLocationId(id); }}
                         quantity={countQuantity}
                         setQuantity={setCountQuantity}
                         onSubmit={() => countMutation.mutate()}
@@ -1322,6 +1355,7 @@ function InventoryMobile({
     setItem,
     locationId,
     setLocationId,
+    existingCount, reason, setReason,
     quantity,
     setQuantity,
     onSubmit,
@@ -1353,7 +1387,7 @@ function InventoryMobile({
                                     <ChevronRight className="h-5 w-5 text-slate-400" />
                                 </div>
                                 <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-100">
-                                    <div className="h-full bg-violet-600" style={{ width: `${session.lines.length ? Math.round((counted / session.lines.length) * 100) : 0}%` }} />
+                                    <div className="h-full bg-sky-600" style={{ width: `${session.lines.length ? Math.round((counted / session.lines.length) * 100) : 0}%` }} />
                                 </div>
                                 <p className="mt-2 text-xs font-bold text-slate-500">{counted} / {session.lines.length} lignes comptées</p>
                             </button>
@@ -1383,16 +1417,16 @@ function InventoryMobile({
         return new Set(collect(selectedSession.location_id));
     })();
     return (
-        <div className="space-y-4">
-            <button onClick={() => setSelectedSessionId(null)} className="flex items-center gap-2 text-sm font-black text-slate-600">
+        <div className="space-y-2">
+            <button onClick={() => setSelectedSessionId(null)} className="flex min-h-11 items-center gap-2 text-sm font-black text-slate-600">
                 <ChevronLeft className="h-5 w-5" /> Campagnes
             </button>
-            <section className="rounded-2xl bg-violet-700 p-5 text-white">
-                <p className="text-xs font-black uppercase text-violet-200">Comptage en cours</p>
+            <section className="rounded-xl bg-[#066B9F] px-4 py-2 text-white flex items-center justify-between gap-2">
+                <div>
                 <h2 className="mt-1 text-xl font-black">{selectedSession.name}</h2>
-                <p className="mt-1 text-sm font-semibold text-violet-100">{selectedSession.location?.name || 'Toutes zones'}</p>
-                <div className="mt-4 flex items-center justify-between text-xs font-bold">
-                    <span>{countedLines.length} / {selectedSession.lines.length} lignes</span>
+                <p className="mt-1 text-sm font-semibold text-sky-100">{selectedSession.location?.name || 'Toutes zones'}</p>
+                </div><div className="text-right text-sm font-bold">
+                    <span>{countedLines.length} / {selectedSession.lines.length} {selectedSession.lines.length > 1 ? 'lignes' : 'ligne'}</span>
                     {selectedSession.blind_counting && <span className="rounded-full bg-white/15 px-2 py-1">Comptage aveugle</span>}
                 </div>
             </section>
@@ -1402,20 +1436,20 @@ function InventoryMobile({
                     <button onClick={onScan} className="flex h-14 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 font-black text-white">
                         <Camera className="h-5 w-5" /> Scanner l'article
                     </button>
-                    <ProductSearch variants={variants} value={search} onChange={setSearch} onSelect={setItem} />
+                    <ProductSearch variants={variants} value={search} onChange={setSearch} onSelect={setItem} hideQuantity={selectedSession.blind_counting} />
                 </>
             ) : (
-                <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
+                <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
                     <div className="flex items-start justify-between gap-3">
                         <div>
-                            <p className="font-mono text-xs font-bold text-violet-700">{item.reference}</p>
+                            <p className="font-mono text-xs font-bold text-sky-700">{item.reference}</p>
                             <h3 className="mt-1 font-black text-slate-950">{item.productName}</h3>
                         </div>
-                        <button onClick={() => setItem(null)} className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100"><X className="h-4 w-4" /></button>
+                        <button aria-label="Changer d’article" onClick={() => setItem(null)} className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100"><X className="h-4 w-4" /></button>
                     </div>
                     <label className="block">
                         <span className="mb-1.5 block text-xs font-black uppercase text-slate-500">Emplacement compté</span>
-                        <select value={locationId} onChange={(event) => setLocationId(event.target.value)} className="h-14 w-full rounded-xl border border-slate-200 bg-white px-4 font-bold">
+                        <select value={locationId} onChange={(event) => setLocationId(event.target.value)} className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 font-bold">
                             <option value="">Choisir l'emplacement</option>
                             {locations
                                 .filter((location) => allowedLocationIds.has(location.id))
@@ -1431,17 +1465,23 @@ function InventoryMobile({
                             step="any"
                             value={quantity}
                             onChange={(event) => setQuantity(event.target.value)}
-                            className="h-20 w-full rounded-xl border-2 border-violet-200 text-center text-4xl font-black outline-none focus:border-violet-600"
+                            className="h-12 w-full rounded-xl border-2 border-sky-200 text-center text-3xl font-black outline-none focus:border-sky-600"
                             placeholder="0"
                         />
+                    </label>
+                    {existingCount?.counted_quantity != null && <p className="rounded-lg bg-amber-50 p-2 text-sm font-bold text-amber-900">
+                        Déjà compté{!selectedSession.blind_counting && ' · ' + formatQty(existingCount.counted_quantity)}. Saisissez le nouveau total.
+                    </p>}
+                    <label className="block text-sm font-bold">Motif ou observation
+                        <input className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3" value={reason} onChange={event => setReason(event.target.value)} placeholder="Ex. casse, retour, recomptage" />
                     </label>
                     <button
                         disabled={!online || !locationId || quantity === '' || Number(quantity) < 0 || pending}
                         onClick={onSubmit}
-                        className="flex h-14 w-full items-center justify-center gap-2 rounded-xl bg-violet-700 font-black text-white disabled:bg-slate-200 disabled:text-slate-400"
+                        className="flex h-14 w-full items-center justify-center gap-2 rounded-xl bg-[#066B9F] font-black text-white disabled:bg-slate-200 disabled:text-slate-400"
                     >
                         {pending ? <RefreshCw className="h-5 w-5 animate-spin" /> : <PackageCheck className="h-5 w-5" />}
-                        Enregistrer le comptage
+                        {existingCount?.counted_quantity != null ? 'Remplacer le comptage' : 'Enregistrer le comptage'}
                     </button>
                 </section>
             )}
@@ -1451,12 +1491,12 @@ function InventoryMobile({
                 <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
                     {countedLines.slice(-8).reverse().map((line) => (
                         <div key={line.id} className="flex items-center gap-3 px-4 py-3">
-                            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-50 text-emerald-700"><Check className="h-5 w-5" /></div>
+                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700"><Check className="h-5 w-5" /></div>
                             <div className="min-w-0 flex-1">
                                 <p className="truncate font-bold">{line.variant?.reference || `Variante #${line.variant_id}`}</p>
                                 <p className="text-xs text-slate-500">{line.location?.name}</p>
                             </div>
-                            <p className="text-lg font-black">{formatQty(line.counted_quantity)}</p>
+                            <p className="pr-12 text-lg font-black">{formatQty(line.counted_quantity)}</p>
                         </div>
                     ))}
                     {!countedLines.length && <p className="px-4 py-6 text-center text-sm font-semibold text-slate-500">Aucun comptage enregistré.</p>}
