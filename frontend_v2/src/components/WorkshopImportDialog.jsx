@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Upload, Trash2, FileCheck, AlertTriangle } from 'lucide-react';
 import './workshop-receipt.css';
+import './bureau-reception.css';
 import api from '../services/api';
 import { workshopMaterials } from '../utils/workshopCoordination';
 import WorkshopPrivateDocument from './WorkshopPrivateDocument';
@@ -50,18 +51,19 @@ function reviewPositions(rows) {
     });
 }
 
-function DocumentSlot({id, label, file, onFile, busy, inputRef}) {
+function DocumentSlot({id, label, file, onFile, busy, inputRef, guided}) {
     const issue = checkFile(file);
     return <div className="receipt-slot">
         <label htmlFor={id}>{label}</label>
-        <input ref={inputRef} id={id} type="file" accept=".pdf,application/pdf" disabled={busy} required
-            onChange={event => onFile(event.target.files?.[0] || null)} />
+        <input ref={inputRef} id={id} type="file" accept=".pdf,application/pdf" disabled={busy} required={!guided} hidden={guided && !!file}
+            onChange={event => {onFile(event.target.files?.[0] || null); if(guided)event.target.value="";}} />
         {issue ? <strong role="alert">{issue}</strong> : file ?
-            <span>Fichier sélectionné · {Math.ceil(file.size / 1024)} Ko</span> : <span>PDF obligatoire · 10 Mo maximum</span>}
+            <span>{guided ? file.name : 'Fichier sélectionné'} · {Math.ceil(file.size / 1024)} Ko</span> : <span>PDF obligatoire · 10 Mo maximum</span>}
+        {guided && file && <button className="br-change" type="button" disabled={busy} onClick={()=>document.getElementById(id)?.click()}>Remplacer</button>}
     </div>;
 }
 
-function PrivateVisual({ url }) {
+function PrivateVisual({ url, thumb=false }) {
     const host = useRef(null);
     const [blob, setBlob] = useState(null);
     const [error, setError] = useState('');
@@ -95,13 +97,13 @@ function PrivateVisual({ url }) {
             if (objectUrl) URL.revokeObjectURL(objectUrl);
         };
     }, [url]);
-    return <div ref={host} className="min-h-20 rounded-lg bg-slate-100 p-2">
-        {blob ? <img src={blob} alt="Croquis coté de la position" className="max-h-80 max-w-full mx-auto object-contain" />
+    return <div ref={host} className="min-h-20 rounded-lg bg-slate-100 p-2" aria-hidden={thumb||undefined}>
+        {blob ? <img src={blob} alt={thumb?"":"Croquis coté de la position"} className="max-h-80 max-w-full mx-auto object-contain" />
             : <p className="text-sm text-slate-500">{error || (url ? 'Chargement du visuel…' : 'Aucun visuel extrait')}</p>}
     </div>;
 }
 
-export default function WorkshopImportDialog({ open, onClose, onImported, orders = [], onExisting, initialMode = 'order' }) {
+export default function WorkshopImportDialog({ bureau=false, open, onClose, onImported, orders = [], onExisting, initialMode = 'order' }) {
     const [file, setFile] = useState(null);
     const [mode, setMode] = useState(initialMode);
     const pair = mode !== 'order';
@@ -214,13 +216,24 @@ export default function WorkshopImportDialog({ open, onClose, onImported, orders
         finally { if (!controller.signal.aborted) setBusy(false); }
     };
 
+    function selectPair(files){
+        if(busy)return;
+        if(files.length!==2)return setError('Choisissez deux PDF ensemble, ou utilisez les champs séparés.');
+        const [a,b]=files;
+        if(checkFile(a)||checkFile(b))return setError(checkFile(a)||checkFile(b));
+        const first=pvc?/croquis/i:/plan/i;
+        const second=pvc?/fab/i:/bon/i;
+        const reverse=(first.test(b.name)&&!first.test(a.name))||(second.test(a.name)&&!second.test(b.name));
+        setFile(reverse?b:a);setTicket(reverse?a:b);setError('');
+    }
+    const firstWarning=rows.findIndex(p=>p.warnings?.length);
     return <div className="fixed inset-0 z-[250] bg-slate-950/70 flex items-center justify-center p-4"
         onKeyDown={event => { if (event.key === 'Escape' && !busy && !event.target.closest('dialog')) onClose?.(); }}>
         <section role="dialog" aria-modal="true" aria-labelledby="workshop-import-title"
-            className="mmg-receipt bg-white rounded-2xl shadow-xl max-w-6xl w-full max-h-[94vh] flex flex-col overflow-hidden">
+            data-guided={bureau} className="mmg-receipt bg-white rounded-2xl shadow-xl max-w-6xl w-full max-h-[94vh] flex flex-col overflow-hidden">
             <header className="flex justify-between items-center p-5 border-b">
-                <div><h2 id="workshop-import-title" className="text-xl font-bold">Importer un dossier atelier</h2>
-                    <p className="text-sm text-slate-500">{preview ? '2 sur 3 · Vérifier les positions avant le contrôle Bureau' : '1 sur 3 · Choisir les documents'}</p></div>
+                <div><h2 id="workshop-import-title" className="text-xl font-bold">{bureau?'Importer un chantier':'Importer un dossier atelier'}</h2>
+                    {bureau?<ol className="br-steps">{['Documents','Analyse et vérification','Organisation','Contrôle et transmission'].map((title,i)=><li key={title} aria-current={i===(preview?1:0)?'step':undefined}>{i+1} · {title}</li>)}</ol>:<p className="text-sm text-slate-500">{preview ? '2 sur 3 · Vérifier les positions avant le contrôle Bureau' : '1 sur 3 · Choisir les documents'}</p>}</div>
                 <button type="button" aria-label="Fermer" disabled={busy} onClick={onClose} className="p-2 disabled:opacity-40"><X /></button>
             </header>
             <div ref={scroller} className="overflow-y-auto p-5 space-y-5">
@@ -239,11 +252,16 @@ export default function WorkshopImportDialog({ open, onClose, onImported, orders
                             </button>)}
                         </div>
                     </fieldset>
+                    {bureau&&pair&&<div className="br-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();selectPair([...e.dataTransfer.files])}}>
+                        <strong>Déposez les deux PDF ensemble</strong>
+                        <label className="br-browse">Choisir les PDF<input type="file" multiple accept=".pdf,application/pdf" disabled={busy} onChange={e=>{selectPair([...e.target.files]);e.target.value='';}}/></label>
+                        {file&&ticket?<><span>Vérifiez le rôle de chaque document avant l’analyse.</span><button type="button" disabled={busy} onClick={()=>{setFile(ticket);setTicket(file);setError('')}}>Inverser les PDF</button></>:<span>10 Mo par fichier · Sélection séparée possible ci-dessous</span>}
+                    </div>}
                     <div className="receipt-files" key={mode}>
-                        <DocumentSlot id="workshop-pdf" inputRef={fileInput} busy={busy} file={file}
+                        <DocumentSlot guided={bureau && pair} id="workshop-pdf" inputRef={fileInput} busy={busy} file={file}
                             label={pvc ? 'Croquis des châssis (PDF)' : pair ? 'Plan d’affaire (PDF)' : 'PDF de commande (10 Mo maximum)'}
                             onFile={value => { setFile(value); setError(''); }} />
-                        {pair && <DocumentSlot id="workshop-ticket" busy={busy} file={ticket}
+                        {pair && <DocumentSlot guided={bureau && pair} id="workshop-ticket" busy={busy} file={ticket}
                             label={pvc ? 'Fiche de fabrication (PDF)' : 'Bon d’atelier (PDF)'}
                             onFile={value => { setTicket(value); setError(''); }} />}
                     </div>
@@ -257,16 +275,17 @@ export default function WorkshopImportDialog({ open, onClose, onImported, orders
                         <strong>{rows.length} position{rows.length>1?'s':''} · {total} pièce{total>1?'s':''}</strong>
                         <span>{invalid.length} à corriger · {warningCount} avec avertissement</span>
                         {invalid.length > 0 && <button type="button" onClick={()=>jump(invalid[0])}>Voir la première erreur</button>}
+                        {bureau&&invalid.length===0&&firstWarning>=0&&<button type="button" onClick={()=>jump(firstWarning)}>Voir le premier avertissement</button>}
                     </div>
                     {existing && <div role="alert" className="receipt-conflict">
                         <span>Référence déjà enregistrée · AT-{existing.id}. Le dossier existant reste inchangé.</span>
                         {onExisting && <button type="button" onClick={() => onExisting(existing.id)} disabled={busy}>Ouvrir le dossier existant</button>}
                     </div>}
                     <h3 className="font-bold">Aller à une position</h3>
-                    <nav className="receipt-index" aria-label="Aller à une position">
+                    <nav className={bureau?'receipt-index br-cards':'receipt-index'} aria-label="Aller à une position">
                         {rows.map((p,i)=><button type="button" key={p.source_position_index} onClick={()=>jump(i)}
                             className={checks[i].length?'fix':p.warnings?.length?'warn':''}>
-                            {p.reference || 'N° '+(i+1)} · {checks[i].length?'À corriger':p.warnings?.length?'À vérifier':'Qté '+(p.quantity ?? '—')}
+                            {bureau?<><PrivateVisual thumb url={p.visual_url}/><span><b>Position {p.reference||i+1}</b><br/>{p.width && p.height ? p.width+' × '+p.height+' mm':'Dimensions à vérifier'}<br/>Qté {p.quantity??'—'} · {checks[i].length?'À corriger':p.warnings?.length?'À vérifier':'Voir la position'}</span></>:<span>{p.reference || 'N° '+(i+1)} · {checks[i].length?'À corriger':p.warnings?.length?'À vérifier':'Qté '+(p.quantity ?? '—')}</span>}
                         </button>)}
                     </nav>
                     {pair && <p>Les repères, cotes, matériaux et quantités viennent des deux PDF. Pour les modifier, chargez les documents corrigés.</p>}
@@ -292,6 +311,7 @@ export default function WorkshopImportDialog({ open, onClose, onImported, orders
                             </small>}
                         </div>
                     </div>
+                    {bureau&&<p>Le brouillon reste au Bureau. Après enregistrement, ouvrez le contrôle Bureau pour valider ou retenir les positions avant toute transmission.</p>}
                     <label className="block">Notes bureau<textarea maxLength={10000} className={inputClass} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></label>
 
                     {form.positions.map((position, index) => <article tabIndex={-1} ref={node=>{ if(node) cards.current.set(index,node); else cards.current.delete(index); }} key={position.source_position_index} className="border rounded-xl p-4 space-y-3">
@@ -342,3 +362,4 @@ export default function WorkshopImportDialog({ open, onClose, onImported, orders
         </section>
     </div>;
 }
+

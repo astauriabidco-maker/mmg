@@ -1,3 +1,4 @@
+import BureauMatrix from './BureauMatrix';
 import {hasRemainder} from '../utils/bureauQueues';
 import api from '../services/api';
 import {openPdfWithFeedback} from '../services/pdf';
@@ -125,11 +126,12 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
       <strong className="red">{p.technical_hold && "Blocage technique"}</strong>
       <button aria-expanded={expanded===p.id} onClick={()=>setExpanded(expanded===p.id?null:p.id)}>{expanded===p.id?'Refermer':p.visual_url?'Voir le croquis':'Caractéristiques'}</button>
     </div>{expanded===p.id && <WorkshopPositionCard position={p} order={order} day={workshopDay()} showOperations={false}/>}</React.Fragment>)}
-    {tab===1 && <><p>Temps opérateur {duration(order.active_seconds)} · dont lots partagés {duration(order.shared_lot_seconds)} · Machine {duration(order.machine_seconds)}</p>
+    {tab===1 && <BureauMatrix order={order} duration={duration} operators={operators} manage={order.status==='DRAFT'?onControl:onOpen}
+      position={p=>{setExpanded(p.id);setTab(0);}}><p>Temps opérateur {duration(order.active_seconds)} · dont lots partagés {duration(order.shared_lot_seconds)} · Machine {duration(order.machine_seconds)}</p>
       {!tasks.length && <p>Aucune opération.</p>}{tasks.map(({p,t})=><div key={t.id} className="bureau-row">
         <strong>{p.reference} · {t.station_name || t.station}</strong><span>{operators(t)}</span><span>Réalisé {t.completed_quantity}/{t.quantity} · Rebuts {t.scrap_quantity}</span>
         <span>Hors lot {duration(t.active_seconds)}</span>{t.status==='ISSUE' && <strong className="red">Bloqué · {t.issue_notes || 'Motif à consulter'}</strong>}
-      </div>)}</>}
+      </div>)}</BureauMatrix>}
     {tab===2 && <>{order.notes && <p>{order.notes}</p>}{!order.notes&&!notes.length&&<p>Aucune consigne renseignée.</p>}
       {notes.map(p=><div key={p.id} className="bureau-row"><strong>{p.reference}</strong><span style={{whiteSpace:'pre-wrap'}}>{[p.instructions,p.notes].filter(Boolean).join('\n')}</span></div>)}</>}
     {tab===3 && <div className="bf-detail">
@@ -168,3 +170,4 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
     </div>}<WorkshopPrivateDocument key={String(second)} sourceId={order.source_id} workshopTicket={!!sheet && second}/></> : <p>Aucun PDF source consultable.</p>)}
   </section>;
 }
+

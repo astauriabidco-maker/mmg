@@ -153,11 +153,11 @@ def get_logistics_queue(db: Session = Depends(get_db)):
     }
 
 @router.get("/dispatch-options")
-def dispatch_options(planned_date: date, db: Session = Depends(get_db), role: str = Depends(security.get_current_user_role)):
+def dispatch_options(planned_date: date, start_minute: Optional[int] = None, end_minute: Optional[int] = None, exclude_route_id: Optional[int] = None, db: Session = Depends(get_db), role: str = Depends(security.get_current_user_role)):
     if role not in ["ADMIN", "MANAGER"]:
         raise HTTPException(403, "Non autorisé")
     from ..services.logistics_fleet import candidates
-    return candidates(db, planned_date)
+    return candidates(db, planned_date, start_minute, end_minute, exclude_route_id)
 
 
 @router.post("/routes", response_model=schemas.DeliveryRouteResponse)
@@ -168,11 +168,11 @@ def create_route(route: schemas.DeliveryRouteCreate, db: Session = Depends(get_d
     if not route.driver_name.strip() or not route.vehicle.strip() or not route.note_ids:
         raise HTTPException(400, "Chauffeur, véhicule, date et au moins un BL sont requis.")
     driver_name, vehicle = route.driver_name, route.vehicle
-    if route.fleet_vehicle_id is not None or route.driver_user_id is not None:
+    if any(x is not None for x in (route.fleet_vehicle_id, route.driver_user_id, route.start_minute, route.end_minute)):
         if route.fleet_vehicle_id is None or route.driver_user_id is None:
             raise HTTPException(422, "Sélectionnez le véhicule et son conducteur.")
         from ..services.logistics_fleet import selected
-        driver_name, vehicle = selected(db, route.fleet_vehicle_id, route.driver_user_id, route.planned_date.date())
+        driver_name, vehicle = selected(db, route.fleet_vehicle_id, route.driver_user_id, route.planned_date.date(), route.start_minute, route.end_minute)
     notes = db.query(models.DeliveryNote).filter(models.DeliveryNote.id.in_(route.note_ids)).with_for_update().all()
     if len(notes) != len(set(route.note_ids)):
         raise HTTPException(404, "Un BL sélectionné est introuvable.")
@@ -188,6 +188,8 @@ def create_route(route: schemas.DeliveryRouteCreate, db: Session = Depends(get_d
         driver_name=driver_name,
         vehicle=vehicle,
         planned_date=route.planned_date,
+        fleet_vehicle_id=route.fleet_vehicle_id, driver_user_id=route.driver_user_id,
+        start_minute=route.start_minute, end_minute=route.end_minute,
         status="PLANNED"
     )
     db.add(new_route)
@@ -273,15 +275,43 @@ def mark_delivered(note_id: int, payload: Optional[schemas.DeliveryConfirmReques
     db.refresh(note)
     return note
 
+@router.post("/routes/{route_id}/reschedule", response_model=schemas.DeliveryRouteResponse)
+def reschedule(route_id: int, change: schemas.DeliveryRouteCreate, db: Session = Depends(get_db),
+               role: str = Depends(security.get_current_user_role)):
+    if role not in ["ADMIN", "MANAGER"]:
+        raise HTTPException(403, "Non autorisé")
+    route = db.query(models.DeliveryRoute).filter_by(id=route_id).with_for_update().first()
+    if not route or route.status != "PLANNED" or change.revision != (route.revision or 0):
+        raise HTTPException(409, "Tournée modifiée ou démarrée. Actualisez le planning.")
+    if not change.fleet_vehicle_id or not change.driver_user_id or change.start_minute is None:
+        raise HTTPException(422, "Véhicule, chauffeur et horaires requis.")
+    if sorted(change.note_ids) != sorted(note.id for note in route.notes):
+        raise HTTPException(409, "Les bons de cette tournée ont changé.")
+    from ..services.logistics_fleet import selected
+    route.driver_name, route.vehicle = selected(db, change.fleet_vehicle_id, change.driver_user_id,
+        change.planned_date.date(), change.start_minute, change.end_minute, route.id)
+    route.fleet_vehicle_id, route.driver_user_id = change.fleet_vehicle_id, change.driver_user_id
+    route.planned_date = change.planned_date
+    route.start_minute, route.end_minute = change.start_minute, change.end_minute
+    route.revision = (route.revision or 0) + 1
+    db.commit()
+    db.refresh(route)
+    return route
+
+
 @router.post("/routes/{route_id}/start")
 def start_route(route_id: int, db: Session = Depends(get_db)):
-    route = db.query(models.DeliveryRoute).filter(models.DeliveryRoute.id == route_id).first()
+    route = db.query(models.DeliveryRoute).filter(models.DeliveryRoute.id == route_id).with_for_update().first()
     if not route:
         raise HTTPException(404, "Tournée non trouvée")
     for note in sorted(route.notes, key=lambda n: n.order_id or 0):
         check_workshop_note(db, note)
     if route.status != "PLANNED":
         raise HTTPException(409, "Tournée déjà démarrée ou clôturée.")
+    if route.fleet_vehicle_id is not None:
+        from ..services.logistics_fleet import selected
+        selected(db, route.fleet_vehicle_id, route.driver_user_id, route.planned_date.date(),
+                 route.start_minute, route.end_minute, route.id, departing=True)
     route.status = "IN_TRANSIT"
     for note in route.notes:
         if note.status == "ASSIGNED":

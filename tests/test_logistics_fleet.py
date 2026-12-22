@@ -92,3 +92,26 @@ def test_orphan_return_queue_keeps_details(isolated_client):
  item=next(x for x in response.json()['items'] if x['note_id']==n)
  assert item['route_id'] is None and item['status']=='RETURNED' and item['delivery_notes']=='Colis endommagé fictif'
 
+
+def test_slots_and_reschedule(isolated_client):
+ c,f=isolated_client;v,d,_,n,_=seed(f)
+ def create(a,b,bl):
+  return c.post('/v2/logistics/routes',headers=auth(),json=dict(payload(v,d,bl),start_minute=a,end_minute=b))
+ assert create(720,720,n).status_code==422
+ assert create(720,None,n).status_code==422
+ first=create(480,720,n)
+ assert first.status_code==200,first.text
+ with f() as db:
+  note=m.DeliveryNote(reference="BL-TEST-2",client_name="Client fictif",delivery_address="Adresse",status="READY")
+  db.add(note);db.commit();n2=note.id
+ assert create(719,900,n2).status_code==409
+ second=create(720,900,n2)
+ assert second.status_code==200,second.text
+ url=f"/v2/logistics/routes/{second.json()['id']}/reschedule"
+ p=dict(payload(v,d,n2),start_minute=840,end_minute=930)
+ assert c.post(url,json={**p,'start_minute':600},headers=auth()).status_code==409
+ assert c.post(url,json=p,headers=auth()).status_code==200
+ assert c.post(url,json=p,headers=auth()).status_code==409
+ with f() as db:
+  db.get(Vehicle,v).status='maintenance';db.commit()
+ assert c.post(f"/v2/logistics/routes/{first.json()['id']}/start",headers=auth()).status_code==409

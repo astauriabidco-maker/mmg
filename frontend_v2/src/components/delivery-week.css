@@ -1,0 +1,21 @@
+.dw{margin:1rem 0;background:white;color:#163649;border-radius:12px;border:1px solid #bdcfde;overflow:hidden}
+.dw-tools{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.7rem}
+.dw button{min-height:44px;background:white;border:1px solid #afc8d8;border-radius:7px;padding:.5rem .75rem;color:#00558b;font-weight:700}
+.dw button:hover,.dw button[aria-pressed=true],.dw .dw-current{background:#066b9f;color:white}
+.dw-grid{display:grid;grid-template-columns:1.35fr repeat(7,minmax(0,1fr));border-top:1px solid #d5e1ec}
+.dw-grid>*{min-width:0;overflow-wrap:anywhere;padding:.35rem;display:flex;flex-direction:column;justify-content:center;gap:.3rem;border-left:1px solid #e1eaf2}
+.dw-grid>div>span{display:none}.dw-axis{background:#15394f;color:white;text-align:center}.dw-axis b{padding:.75rem .2rem}
+.dw-grid strong{background:#f4f9fd;padding:.6rem;font-size:.94rem}.dw-grid strong small{color:#ae2729}
+.dw button.dw-free{border:0;background:#f8fbfd;font-size:1.25rem}.dw button.dw-free:hover{background:#dbeef7;color:#00558b}
+.dw button.dw-trip{background:#e2f2ff;color:#004e79;border:0;border-left:4px solid #066b9f;text-align:left;padding:.45rem;font-size:.85rem;overflow-wrap:anywhere}
+.dw .dw-trip small{display:block;font-weight:500}.dw button.IN_TRANSIT{background:#d4f5ea;color:#005940;border-color:#028168}.dw button.COMPLETED{background:#e8eef2;color:#435468;border-color:#6c8390}.dw button.dw-held{background:#ffebea;color:#962224;border-color:#b22b33}
+.dw button.dw-trip:hover{outline:2px solid #066b9f}.dw>small,.dw>p{display:block;padding:.7rem}.dw-tools button[aria-pressed]:first-of-type{margin-left:auto}
+@media(max-width:900px){.dw-grid{display:block}.dw-axis{display:none}.dw-grid>div{flex-direction:row;align-items:center;justify-content:flex-start}.dw-grid>div>span{display:block}.dw-grid>div:not(:has(.dw-trip)){display:none}.dw-grid button{flex:1}}
+
+#root .logistics-workspace .dw .dw-tools button:is([aria-pressed=true],:hover){background:#066b9f!important;color:#fff!important;border-color:#066b9f!important}
+#root .logistics-workspace .dw .dw-free:hover{background:#dbeef7!important;color:#00558b!important}
+#root .logistics-workspace .dw .dw-trip:hover{background:#dbeef7!important;color:#10384e!important}
+#root .logistics-workspace .dw .dw-trip.dw-held{background:#ffebea!important;color:#962224!important;border-left-color:#b22b33!important}
+#root .logistics-workspace .dw .dw-trip.IN_TRANSIT{background:#d4f5ea!important;color:#005940!important;border-left-color:#028168!important}
+#root .logistics-workspace .dw .dw-trip.COMPLETED{background:#e8eef2!important;color:#435468!important;border-left-color:#6c8390!important}
+#root .logistics-workspace .dw .dw-trip small{color:inherit!important}

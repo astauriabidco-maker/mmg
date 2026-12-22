@@ -13,11 +13,13 @@ import {hasRemainder,workshopQueues,deliveryRows,fleetRows} from '../utils/burea
 import BureauPlanning from '../components/BureauPlanning';
 import './bureau.css';
 import BureauWorkshop from '../components/BureauWorkshop';
+import BureauReception from '../components/BureauReception';
+import {receptionRows} from '../utils/receptionRows';
 import BureauHome from '../components/BureauHome';
 
 const entries=[
   ['import','Importer un chantier',Inbox,'PDF atelier'],
-  ['review','Dossiers à valider',ClipboardList,'Brouillons à contrôler'],
+  ['review','Dossiers à traiter',ClipboardList,'Brouillons et retenues techniques'],
   ['planning','Planning de fabrication',CalendarDays,'Dossiers par échéance'],
   ['tracking','Suivi des ateliers',Factory,'Dossiers en cours'],
   ['alerts','Alertes et blocages',AlertTriangle,'Dossiers à examiner'],
@@ -37,6 +39,7 @@ function useSource(name,path,transform,enabled=true){
 }
 function queues(rows){
   const data=workshopQueues(rows);
+  data.review=receptionRows(rows);
   data.orders=new Map(rows.map(o=>[o.id,o]));
   data.byPosition=new Map(rows.flatMap(o=>(o.positions||[]).filter(p=>Number.isInteger(p.id)).map(p=>[p.id,o.id])));
   data.references = rows.map(({id,reference})=>({id,reference}));
@@ -110,6 +113,8 @@ export default function BureauPage(){
       <div className="bureau-row"><h1>{id?'Fiche chantier':selected?.title||'Piloter les chantiers'}</h1>
         {id||selected?<button onClick={back}>{id&&(selected||board)?'Retour à la liste':params.get('from')==='workshop'?'Atelier & Production':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
       {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile refresh={()=>Promise.all([delivery.refetch(),detail.refetch(),workshop.refetch()])} initialTab={['1','3','5'].includes(params.get('tab'))?Number(params.get('tab')):selected?.key==='quality'?3:selected?.key==='delivery'?5:0} onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>Number.isInteger(d.positionId)&&p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
+       :selected?.key==='review'&&selected.rows?<BureauReception rows={selected.rows} params={params} setParams={setParams}
+        open={(id,held)=>setParams({...Object.fromEntries(params),dossier:String(id),tab:held?'3':'0'})}/>
       :selected && ['planning','tracking'].includes(selected.key) && selected.rows ?
         <BureauPlanning key={selected.key} rows={selected.rows} orders={workshop.data.orders}
           tracking={selected.key==='tracking'} open={open} refresh={()=>workshop.refetch()}/>
@@ -126,9 +131,10 @@ export default function BureauPage(){
     </main></div>}
     {control && String(control.id)===id && <WorkshopBureauDialog key={id} order={control}
       onClose={()=>setControl(null)} onSaved={()=>Promise.all([workshop.refetch(),detail.refetch()])}/>}
-    {importing&&<WorkshopImportDialog open initialMode="alu" orders={workshop.data?.references}
+    {importing&&<WorkshopImportDialog bureau open initialMode="alu" orders={workshop.data?.references}
       onExisting={id=>{setImporting(false);setParams({dossier:String(id)})}} onClose={()=>setImporting(false)} onImported={order=>{
       setImporting(false);workshop.refetch();if(order?.id)setParams({file:'review',dossier:String(order.id)});
     }}/>}
   </>;
 }
+

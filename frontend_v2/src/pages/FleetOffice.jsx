@@ -5,6 +5,7 @@ import {userHasPermission,userHasAnyRole} from '../utils/roleNavigation';
 import api from '../services/api';
 import { Truck, Plus, RefreshCw, ArrowLeft, ArrowRight, Search } from 'lucide-react';
 import './logistics-workspace.css';
+import FleetSources from '../components/FleetSources';
 
 const states = {
   available: 'Disponible', maintenance: 'Entretien', blocked: 'Indisponible',
@@ -69,6 +70,7 @@ function Trip({ trip }) {
 export default function FleetOffice() {
   const {user}=useAuth();
   const office=userHasAnyRole(user,['ADMIN','MANAGER','SUPER_ADMIN'])&&userHasPermission(user,'SALES_EDIT');
+  const [tab, setTab] = useState('info');
   const [v, edit] = useState(null);
   const formHeading = React.useRef(null);
   const lastVehicle = React.useRef(null);
@@ -98,7 +100,7 @@ export default function FleetOffice() {
   });
   const { vehicles = [], users = [], trips = [], changes = [], resources = [] } = query.data || {};
   const change = patch => edit({ ...v, ...patch, dirty: true });
-  const choose = item => { if (item) lastVehicle.current = String(item.id ?? 'new'); save.reset(); edit(item); };
+  const choose = (item, next="info") => { setTab(next); if (item) lastVehicle.current = String(item.id ?? 'new'); save.reset(); edit(item); };
   const current = vehicles.find(item => item.id === v?.id);
   const alerts = vehicles.filter(item => item.pending_review || item.office_hold);
   useEffect(() => {
@@ -113,12 +115,15 @@ export default function FleetOffice() {
   const history = trips.filter(t => t.vehicle_id === v?.id);
   const revisions = changes.filter(c => c.vehicle_id === v?.id);
   const detail = save.error?.response?.data?.detail;
-  const shownVehicles = vehicles.filter(item => (!fleetStatus || (fleetStatus === 'unavailable' ? !['available', 'out'].includes(item.status) : item.status === fleetStatus)) && `${item.name} ${item.plate}`.toLowerCase().includes(fleetSearch.toLowerCase()));
+  const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
+  const until = new Date(Date.parse(today)+30*86400000).toISOString().slice(0,10);
+  const due = vehicles.flatMap(item=>['service','insurance'].filter(key=>item[key]&&item[key]<=until).map(key=>({date:item[key],key,item}))).sort((a,b)=>a.date.localeCompare(b.date));
+  const shownVehicles = vehicles.filter(item => (!fleetStatus || (fleetStatus==='alerts' ? alerts.includes(item) : fleetStatus === 'unavailable' ? !['available', 'out'].includes(item.status) : item.status === fleetStatus)) && `${item.name} ${item.plate}`.toLowerCase().includes(fleetSearch.toLowerCase()));
   return <div className="fo fleet-workspace">
     <header className="fo-top"><div><a className="fo-back" href={office?'/bureau':'/manager'}><ArrowLeft size={17}/>{office?'Mon Bureau':'Menu général'}</a><h1>Parc automobile</h1><p>Véhicules, conducteurs autorisés et historique des trajets.</p></div><div className="lg-actions">{!v && <button data-fleet-id="new" className="lg-button lg-primary" disabled={save.isPending || !query.data} onClick={() => choose(blank)}><Plus size={18}/>Ajouter un véhicule</button>}<button className="lg-button lg-secondary" disabled={query.isFetching} onClick={() => query.refetch()}><RefreshCw size={17}/>Actualiser</button></div></header>
-    <nav className="lg-tabs" aria-label="Navigation du parc"><a href="/manager?view=logistics&amp;logisticsMenu=ship"><Truck size={18}/>Logistique &amp; Expédition</a><a href="/parc" aria-current="page">Parc automobile</a><a href="/parc-auto">Ouvrir la borne</a></nav>
-    {!v && <div className="lg-summary" aria-label="Synthèse du parc">{[['Tous les véhicules', '', vehicles.length], ['Disponibles', 'available', vehicles.filter(i => i.status==='available').length], ['En sortie', 'out', vehicles.filter(i => i.status==='out').length], ['Indisponibles', 'unavailable', vehicles.filter(i => !['available','out'].includes(i.status)).length]].map(([label, value, count]) => <button key={label} aria-pressed={fleetStatus===value} disabled={!query.data} onClick={() => filterFleet(value)}><strong>{query.data ? count : '—'}</strong><span>{label}</span></button>)}</div>}
-    <div className="fo-apps"><span>Applications à installer</span><a href="/parc-auto?installation=1">Installer MMG Auto<ArrowRight size={15}/></a><a href="/atelier?installation=1">Installer MMG Atelier<ArrowRight size={15}/></a></div>
+    <nav className="lg-tabs" aria-label="Navigation du parc"><a href="/manager?view=logistics&amp;logisticsMenu=ship"><Truck size={18}/>Logistique &amp; Expédition</a><a href="/manager?view=logistics&amp;logisticsMenu=routes">Planning des tournées</a><a href="/parc" aria-current="page">Parc automobile</a><a href="/parc-auto">Ouvrir la borne</a></nav>
+    {!v && <div className="lg-summary park-stats" aria-label="Synthèse du parc">{[['Tous les véhicules', '', vehicles.length], ['Disponibles', 'available', vehicles.filter(i => i.status==='available').length], ['En sortie', 'out', vehicles.filter(i => i.status==='out').length], ['Signalements','alerts',alerts.length],['Indisponibles', 'unavailable', vehicles.filter(i => !['available','out'].includes(i.status)).length]].map(([label, value, count]) => <button key={label} aria-pressed={fleetStatus===value} disabled={!query.data} onClick={() => filterFleet(value)}><strong>{query.data ? count : '—'}</strong><span>{label}</span></button>)}</div>}
+    {!v && <details className="park-install"><summary>Installer une application</summary><div className="fo-apps"><span>Applications à installer</span><a href="/parc-auto?installation=1">Installer MMG Auto<ArrowRight size={15}/></a><a href="/atelier?installation=1">Installer MMG Atelier<ArrowRight size={15}/></a></div></details>}
     {revisionsQuery.isError && <p role="alert">Suivi automatique interrompu. Actualisez le parc.</p>}
     {alerts.filter(item => !v || item.id === v.id).map(item => <div role="alert" key={item.id} className={item.status === "available" ? "fo-alert fo-info fo-row" : "fo-alert fo-row"}>
       <div><strong>{item.name} · {item.plate} — {item.status === 'available' ? 'Anomalie signalée · Disponible' : item.status === 'out' ? (item.office_hold || item.unsafe ? 'Indisponible au retour' : 'Signalement en cours de trajet') : 'Départ suspendu'}</strong>
@@ -128,19 +133,26 @@ export default function FleetOffice() {
     {query.isLoading && <p>Chargement du parc…</p>}
     {query.isError && <p role="alert">Impossible de charger le parc.</p>}
     {save.isSuccess && <p role="status">Véhicule enregistré.</p>}
-    {!v && <section className="lg-content"><div className="lg-toolbar"><label className="lg-search"><Search size={18}/><input aria-label="Rechercher un véhicule" placeholder="Nom ou immatriculation…" value={fleetSearch} onChange={e => searchFleet(e.target.value)}/></label><select aria-label="Filtrer les véhicules" value={fleetStatus} onChange={e => filterFleet(e.target.value)}><option value="">Tous les véhicules</option>{Object.entries(states).map(([value,label]) => <option key={value} value={value}>{label}</option>)}<option value="unavailable">Tous les indisponibles</option></select></div>
+    {!v && due.length>0 && <div className="park-due"><strong>Échéances à 30 jours</strong>
+      {due.map(({date,key,item})=><button type="button" className={date<=today?'urgent':''} key={key+item.id} onClick={()=>choose(item)}>{item.name} · {key==='insurance'?'Assurance':'Entretien'} · {day(date)}</button>)}</div>}
+    {!v && <section className="lg-content"><div className="lg-toolbar"><label className="lg-search"><Search size={18}/><input aria-label="Rechercher un véhicule" placeholder="Nom ou immatriculation…" value={fleetSearch} onChange={e => searchFleet(e.target.value)}/></label><select aria-label="Filtrer les véhicules" value={fleetStatus} onChange={e => filterFleet(e.target.value)}><option value="">Tous les véhicules</option>{Object.entries(states).map(([value,label]) => <option key={value} value={value}>{label}</option>)}<option value="alerts">Signalements</option><option value="unavailable">Tous les indisponibles</option></select></div>
       <div role="table" aria-label="Véhicules du parc"><div role="row" className="fo-vehicle-row lg-table-head">{['Véhicule','État','Relevés','Échéances','Action'].map(label => <span role="columnheader" key={label}>{label}</span>)}</div>
       {shownVehicles.map(item => <div role="row" className="fo-vehicle-row" key={item.id}>
         <div role="cell" data-label="Véhicule"><h2>{item.name}</h2><span className="fo-plate">{item.plate}</span></div>
         <div role="cell" data-label="État"><span className={`lg-status lg-status-${item.status}`}>{states[item.status]}</span>{item.pending_review && <small>Signalement à examiner</small>}</div>
         <div role="cell" data-label="Relevés"><strong>{Number(item.km).toLocaleString('fr-FR')} km</strong><small>Carburant · {item.fuel} %</small></div>
         <div role="cell" data-label="Échéances"><Deadline label="Assurance" value={item.insurance}/><Deadline label="Entretien" value={item.service}/></div>
-        <div role="cell" className="lg-row-actions"><button data-fleet-id={item.id} className="lg-button lg-soft" disabled={save.isPending} onClick={() => choose(item)}>Fiche et trajets<ArrowRight size={16}/></button></div>
+        <div role="cell" className="lg-row-actions"><button data-fleet-id={item.id} className="lg-button lg-soft" disabled={save.isPending} onClick={() => choose(item)}>Fiche et trajets<ArrowRight size={16}/></button>{office && <button className="lg-button lg-primary" onClick={()=>choose(item,'cost')}>Entretien</button>}</div>
       </div>)}</div>
       {query.isSuccess && !shownVehicles.length && <div className="lg-empty"><Truck size={28}/><h2>{vehicles.length ? 'Aucun véhicule pour ce filtre' : 'Aucun véhicule enregistré'}</h2><p>{vehicles.length ? 'Modifiez la recherche ou l’état sélectionné.' : 'Ajoutez le premier véhicule, puis ses conducteurs autorisés.'}</p></div>}
       <footer className="lg-list-footer"><span>{shownVehicles.length} véhicule(s)</span>{Boolean(fleetSearch || fleetStatus) && <button className="lg-text-button" onClick={() => { searchFleet(''); filterFleet(''); }}>Réinitialiser les filtres</button>}</footer>
     </section>}
-    {v && <form onSubmit={e => {
+    {v?.id && <div className="park-tabs">
+      <button disabled={save.isPending} onClick={()=>choose(null)}><ArrowLeft size={17}/> Parc</button>
+      { [['info','Fiche véhicule'],['trips','Trajets et constats'],['log','Historique'],...(office?[['cost','Entretien et dépenses']]:[])].map(([key,l])=>
+        <button key={key} aria-pressed={tab===key} onClick={()=>setTab(key)}>{l}</button>) }
+    </div>}
+    {v && tab==='info' && <form onSubmit={e => {
       e.preventDefault();
       if (locked) return;
       const body = Object.fromEntries(Object.keys(blank).map(k => [k, v[k] ?? blank[k]]));
@@ -202,14 +214,15 @@ export default function FleetOffice() {
       </fieldset>
       {save.isError && <p role="alert">{typeof detail === 'string' ? detail : 'Enregistrement impossible. Vérifiez la fiche et les autorisations.'}</p>}
     </form>}
+    {office && tab==='cost' && current && <FleetSources key={current.id} vehicle={current} history={history} />}
     {v?.id && <>
-      <section>
-        <h2>Historique des trajets et contrôles</h2>
+      <section hidden={tab!=='trips'}>
+        <h2>{current?.name} · Historique des trajets et contrôles</h2>
         {!history.length && <p>Aucun trajet enregistré.</p>}
         {history.map(t => <Trip key={t.id} trip={t} />)}
       </section>
-      <section>
-        <h2>Historique des modifications · assurance et entretien</h2>
+      <section hidden={tab!=='log'}>
+        <h2>{current?.name} · Historique des modifications · assurance et entretien</h2>
         {!revisions.length && <p>Aucune modification enregistrée.</p>}
         {revisions.map((c,i) => <article key={i}>
           <strong>{date(c.at)} · {c.actor} · {states[c.status]}</strong>
@@ -222,3 +235,4 @@ export default function FleetOffice() {
     </>}
   </div>;
 }
+

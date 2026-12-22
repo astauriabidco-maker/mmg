@@ -1,0 +1,21 @@
+.fleet-sources{color:#14354a;margin:1.3rem 0;font:clamp(15px,1.08vw,24px)/1.4 Inter,Arial,sans-serif}
+.fleet-sources *{box-sizing:border-box}.fleet-sources .fs-top,.fs-entry,.fs-band div,.fs-done{display:flex;align-items:center;gap:.65em}
+.fs-top{flex-wrap:wrap;margin-bottom:1em}.fleet-sources h2{margin:0 auto 0 0;font-size:1.65em;letter-spacing:-.03em}.fleet-sources .fs-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1em}
+.fs-columns article{min-width:0;background:white;overflow:hidden;border:1px solid #bfd2df;border-radius:.85em;padding:0 1.15em .7em}
+.fs-band{margin:0 -1.15em;background:#113950;color:white;padding:1em 1.15em}.fs-band div{font-weight:bold}.fs-band strong{display:block;font-size:1.9em;margin:.1em 0}.fs-band small{color:#d8eaf5;font-size:.92em}
+.fleet-sources h3{margin:1em 0 .45em;font-size:1.06em}.fleet-sources button,.fleet-sources input{border:1px solid #a9bfce;border-radius:.5em;background:white;min-height:44px;padding:.6em .8em;color:#10384d;font:inherit}.fleet-sources button{font-weight:bold;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:.35em;color:#016298}.fleet-sources svg{width:1.2em;height:1.2em}.fs-columns input{width:100%;margin-bottom:.55em}.fleet-sources button:hover{background:#e5f4fc}.fs-entry{min-height:5.25em;border-top:1px solid #d5e0e9;padding:.65em 0}.fs-entry>div{flex:1;overflow-wrap:anywhere}.fs-entry small{display:block;color:#526b7c;font-size:.85em;margin-top:.25em}.fs-entry strong{white-space:nowrap}.fs-done{color:#00634e;padding:.4em .6em;border-radius:.45em;background:#ddf6ee;font-weight:bold}.fs-confirm{background:#edf6fb;padding:1em;border-radius:.65em;margin-top:1em;overflow-wrap:anywhere}.fs-confirm h3{margin:0}.fleet-sources .fs-submit{color:white;background:#066b9f;margin-right:.5em}.fleet-sources .fs-submit:hover{background:#005180}.fleet-sources [role=alert]{color:#a32229}.fleet-sources [role=status]{color:#00634e}.fleet-sources>p{font-size:.92em;color:#465e70}
+@media(max-width:1180px){.fs-columns article{padding-inline:.8em}.fs-band{margin-inline:-.8em;padding:.9em}.fs-entry{gap:.4em}.fs-entry button{font-size:.92em;padding-inline:.6em}}
+@media(max-width:930px){.fleet-sources .fs-columns{grid-template-columns:1fr}.fs-entry{flex-wrap:wrap}.fs-entry>div{min-width:50%}.fs-top b{width:100%}}
+@media(min-width:931px) and (max-height:820px){.fleet-sources .fs-entry{min-height:4.25em;padding-block:.42em}.fleet-sources .fs-band{padding-block:.75em}.fleet-sources h3{margin-top:.65em}.fleet-sources [role=status]{margin-block:.45em}.fleet-sources>p{margin-top:.55em}}
+.fleet-workspace .park-stats{grid-template-columns:repeat(5,minmax(0,1fr))}
+.park-tabs,.park-due{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+.park-tabs button,.park-due button{display:inline-flex;align-items:center;gap:8px;background:white;border:1px solid #b1c8d8;color:#075d8d;font-weight:650;min-height:44px;padding:8px 14px;border-radius:8px}
+.park-tabs button[aria-pressed=true],.park-tabs button:hover{background:#066b9f;color:white}.park-due button{background:#fff5df;color:#87410c;border-color:#efcf90}.park-due button.urgent{background:#ffebea;color:#a62329;border-color:#edb3b0}
+.fleet-workspace .fs-top input[type=month]{width:auto;margin:0}
+.fleet-workspace .fo-vehicle-row .lg-row-actions{flex-wrap:wrap;gap:6px}
+.fleet-workspace .fo-vehicle-row .lg-row-actions button{width:100%}
+.fleet-workspace .park-install{padding:5px 0;background:none;border:0}
+@media(max-width:850px){.fleet-workspace .park-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.fj{margin-bottom:20px}.fj-head,.fj-fields{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.fj-head{background:#e8f4fa;border-radius:10px;padding:14px}.fj-head div{flex:1;min-width:130px}.fj-head strong,.fj-head small{display:block}.fj-head strong{font-size:1.26em}.fj p{font-size:.92em;margin:12px 0}.fj-fields label{flex:1 1 200px;min-width:0}.fj-fields{margin:12px 0}.fj-file{position:relative;display:block;cursor:pointer;border:1px solid #a9bfce;border-radius:7px;padding:10px}.fj-file input{opacity:0;position:absolute;inset:0;cursor:pointer}.fj-file:focus-within{outline:2px solid #066b9f}.fleet-workspace .fs-columns article{min-width:0}
+

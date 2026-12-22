@@ -397,3 +397,179 @@ def confirm(x:Report,x_fleet_token:str=Header(),db=db_dep):
         plate=v.plate,severe=x.severe,photos=list(shots.values()),views=shots,signature=signature)
     save(db)
     return dict(status=v.status,kind=kind)
+
+
+# Maintenance: an explicit link prevents matching two vehicles by a similar name.
+from ..fleet_links import FleetSource
+from ..services import workshop_execution as execution
+
+
+class FleetBinding(BaseModel):
+    source_id: StrictInt
+    month: date
+
+
+def fleet_source_query(db, identity, vehicle_id, kind, month):
+    actor = office_user(identity, db)
+    security.assert_permission(db, identity, "SALES_EDIT")
+    ensure(month.day == 1, "Sélectionnez le premier jour du mois.", 422)
+    ensure(db.get(Vehicle, vehicle_id), "Véhicule introuvable.", 404)
+    end = (month + timedelta(days=32)).replace(day=1)
+    if kind == "activity":
+        worker = db.query(m.User).filter_by(username=actor).one()
+        execution.require(db, worker, "planning:assign", "PROD_EDIT")
+        model, key = m.WorkshopInternalActivity, FleetSource.activity_id
+        def boundary(day):
+            return datetime.combine(day, datetime.min.time(), ZoneInfo("Europe/Paris")).astimezone(timezone.utc).replace(tzinfo=None)
+        query = db.query(model).filter(model.status == "COMPLETED", model.category == "vehicles",
+            model.completed_at >= boundary(month), model.completed_at < boundary(end))
+    else:
+        security.assert_permission(db, identity, "purchases.invoice.manage")
+        model, key = m.SupplierInvoice, FleetSource.invoice_id
+        query = db.query(model).filter(model.status.in_(("TO_PAY", "PARTIAL", "PAID")),
+            model.issue_date >= datetime.combine(month, datetime.min.time()),
+            model.issue_date < datetime.combine(end, datetime.min.time()), model.total_amount.isnot(None))
+    return actor, query, model, key
+
+
+@router.get("/office/{vehicle_id}/sources/{kind}")
+def fleet_sources(vehicle_id: int, kind: Literal["activity", "invoice"], month: date,
+                  identity=Depends(security.get_current_user), db=db_dep):
+    _, query, model, key = fleet_source_query(db, identity, vehicle_id, kind, month)
+    query = query.add_entity(FleetSource).outerjoin(FleetSource, key == model.id).filter(
+        (FleetSource.id.is_(None)) | (FleetSource.vehicle_id == vehicle_id))
+    results = []
+    if kind == "activity":
+        query = query.add_entity(m.User).outerjoin(m.User, m.User.id == model.assignee_id)
+        for task, link, person in query.order_by(model.completed_at.desc()).all():
+            results.append(dict(id=task.id, linked=bool(link), name=task.title,
+                day=task.completed_at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Paris")).date(),
+                person=label(person) if person else "Salarié non renseigné", elapsed_ms=task.elapsed_ms))
+    else:
+        for bill, link in query.order_by(model.issue_date.desc()).all():
+            results.append(dict(id=bill.id, linked=bool(link), name=bill.supplier,
+                day=bill.issue_date.date(), reference=bill.supplier_reference or bill.reference,
+                amount_cents=int(bill.total_amount * 100)))
+    return results
+
+
+@router.post("/office/{vehicle_id}/sources/{kind}")
+def bind_fleet_source(vehicle_id: int, kind: Literal["activity", "invoice"], body: FleetBinding,
+                      identity=Depends(security.get_current_user), db=db_dep):
+    actor, query, model, key = fleet_source_query(db, identity, vehicle_id, kind, body.month)
+    source = query.filter(model.id == body.source_id).with_for_update().first()
+    ensure(source, "Source indisponible pour cette période. Actualisez la liste.", 409)
+    ensure(not db.query(FleetSource.id).filter(key == source.id).first(),
+           "Déjà rattaché à un véhicule. Actualisez la liste.", 409)
+    if kind == "invoice":
+        for ref in (source.supplier_reference, source.reference):
+            if ref:
+                ensure(not db.query(FleetEntry.id).filter_by(receipt_key=ref_key(source.supplier or "", ref)).first(),
+                       "Ce justificatif est déjà enregistré comme dépense.")
+    db.add(FleetSource(vehicle_id=vehicle_id, actor=actor, linked_at=now(), **{key.key: source.id}))
+    save(db)
+    return {"linked": True}
+
+
+from uuid import UUID
+from sqlalchemy.orm import defer
+from ..fleet_links import FleetEntry
+
+
+class EntryForm(BaseModel):
+    request_id: UUID
+    kind: Literal["Entretien", "Réparation", "Carburant", "Péage", "Assurance", "Autre"]
+    title: str = Field(min_length=1, max_length=120)
+    vendor: str = Field(min_length=1, max_length=120)
+    day: date
+    cents: StrictInt = Field(ge=0, le=99999999)
+    planned: StrictBool
+    reference: str = Field(default="", max_length=80)
+
+
+def expense_auth(identity, db, vehicle_id):
+    actor = office_user(identity, db)
+    security.assert_permission(db, identity, "SALES_EDIT")
+    security.assert_permission(db, identity, "purchases.invoice.manage")
+    ensure(db.get(Vehicle, vehicle_id), "Véhicule introuvable.", 404)
+    return actor
+
+
+def ref_key(vendor, ref):
+    return digest(' '.join(vendor.casefold().split())+'|'+''.join(ref.casefold().split()))
+
+
+def check_receipt(db, vendor, ref):
+    ensure(ref.strip(), "Indiquez le numéro du justificatif.", 422)
+    key = ref_key(vendor, ref)
+    rows = db.query(m.SupplierInvoice.supplier, m.SupplierInvoice.reference,
+                    m.SupplierInvoice.supplier_reference).filter(m.SupplierInvoice.status != "CANCELLED")
+    ensure(not any(key == ref_key(name or '', value) for name, a, b in rows for value in (a,b) if value),
+           "Facture existante. Utilisez le rattachement depuis Achats.")
+    return key
+
+
+@router.get("/office/{vehicle_id}/entries")
+def entries(vehicle_id: int, month: date, identity=Depends(security.get_current_user), db=db_dep):
+    expense_auth(identity, db, vehicle_id)
+    rows = db.query(FleetEntry, FleetEntry.attachment.isnot(None)).options(defer(FleetEntry.attachment)).filter(
+        FleetEntry.vehicle_id == vehicle_id).order_by(FleetEntry.id.desc())
+    return [dict(**row.data, id=row.id, state=row.state, has_file=has_file)
+            for row, has_file in rows if row.state == "PLANNED" or row.data["day"][:7] == month.isoformat()[:7]]
+
+
+@router.post("/office/{vehicle_id}/entries")
+def create_entry(vehicle_id: int, form: EntryForm, identity=Depends(security.get_current_user), db=db_dep):
+    actor = expense_auth(identity, db, vehicle_id)
+    ensure(form.title.strip() and form.vendor.strip(), "Complétez la description et le prestataire.", 422)
+    ensure(form.planned or form.day <= datetime.now(ZoneInfo("Europe/Paris")).date(), "Date future.", 422)
+    key = None if form.planned else check_receipt(db, form.vendor, form.reference)
+    db.add(FleetEntry(vehicle_id=vehicle_id, actor=actor, created_at=now(), request_id=str(form.request_id),
+                      data=form.model_dump(mode="json",exclude={"request_id","planned"}),
+                      state="PLANNED" if form.planned else "EXPENSE", receipt_key=key))
+    save(db)
+    return {"ok": True}
+
+
+class CloseForm(BaseModel):
+    day: date
+    km: StrictInt = Field(ge=0, le=9999999)
+
+
+@router.post("/office/{vehicle_id}/entries/{entry_id}/complete")
+def finish_entry(vehicle_id:int, entry_id:int, form:CloseForm, identity=Depends(security.get_current_user), db=db_dep):
+    actor = expense_auth(identity, db, vehicle_id)
+    row = db.query(FleetEntry).filter_by(id=entry_id,vehicle_id=vehicle_id).with_for_update().first()
+    ensure(row and row.state=="PLANNED","Intervention déjà terminée ou introuvable.")
+    ensure(form.day<=datetime.now(ZoneInfo("Europe/Paris")).date(),"Date future.",422)
+    row.data={**row.data,"planned_day":row.data["day"],"day":form.day.isoformat(),"km":form.km,"closed_by":actor}
+    row.state="DONE"
+    save(db)
+    return {"ok":True}
+
+
+@router.post("/office/{vehicle_id}/entries/{entry_id}/receipt")
+async def attach_ticket(vehicle_id:int,entry_id:int,request:Request,identity=Depends(security.get_current_user),db=db_dep):
+    expense_auth(identity,db,vehicle_id)
+    content=bytearray()
+    async for chunk in request.stream():
+        ensure(len(content)+len(chunk)<=4000000,"Fichier trop volumineux (4 Mo maximum).",413)
+        content.extend(chunk)
+    ensure(content.startswith((b'%PDF-',b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n')),"Fichier PDF, JPEG ou PNG requis.",422)
+    row=db.query(FleetEntry).filter_by(id=entry_id,vehicle_id=vehicle_id).with_for_update().first()
+    ensure(row and row.state=="EXPENSE" and not row.attachment,"Justificatif déjà renseigné ou dépense absente.")
+    row.attachment=bytes(content)
+    save(db)
+    return {"ok":True}
+
+
+@router.get("/office/{vehicle_id}/entries/{entry_id}/receipt")
+def receipt(vehicle_id:int,entry_id:int,identity=Depends(security.get_current_user),db=db_dep):
+    expense_auth(identity,db,vehicle_id)
+    row=db.query(FleetEntry).filter_by(id=entry_id,vehicle_id=vehicle_id).first()
+    ensure(row and row.attachment,"Justificatif absent.",404)
+    ext="pdf" if row.attachment.startswith(b"%PDF-") else "png" if row.attachment.startswith(b"\x89PNG") else "jpg"
+    return Response(content=row.attachment,media_type="application/octet-stream",headers={
+        "Content-Disposition":f'attachment; filename="justificatif-{entry_id}.{ext}"',
+        "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+
