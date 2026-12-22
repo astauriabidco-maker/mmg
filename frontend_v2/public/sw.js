@@ -1,24 +1,24 @@
-const CACHE_NAME = 'mmg-pwa-shell-v6';
+const CACHE_NAME = 'mmg-pwa-shell-v7';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
     '/manifest.webmanifest',
     '/auto.html',
     '/auto.webmanifest',
-    '/icons/mmg-auto.svg',
-    '/icons/mmg-auto-192.png',
-    '/icons/mmg-auto-512.png',
-    '/icons/mmg-auto-maskable-512.png',
+    '/icons/mmg-auto.svg?v=2',
+    '/icons/mmg-auto-192.png?v=2',
+    '/icons/mmg-auto-512.png?v=2',
+    '/icons/mmg-auto-maskable-512.png?v=2',
     '/atelier.html',
     '/atelier.webmanifest',
     '/icons/mmg-icon.svg',
     '/icons/mmg-icon-192.png',
     '/icons/mmg-icon-512.png',
     '/icons/mmg-icon-maskable-512.png',
-    '/icons/mmg-atelier.svg',
-    '/icons/mmg-atelier-192.png',
-    '/icons/mmg-atelier-512.png',
-    '/icons/mmg-atelier-maskable-512.png',
+    '/icons/mmg-atelier.svg?v=2',
+    '/icons/mmg-atelier-192.png?v=2',
+    '/icons/mmg-atelier-512.png?v=2',
+    '/icons/mmg-atelier-maskable-512.png?v=2',
 ];
 
 self.addEventListener('install', (event) => {

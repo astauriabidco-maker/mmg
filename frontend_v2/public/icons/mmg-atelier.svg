@@ -1,6 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
   <title id="title">MMG Atelier</title>
-  <rect width="512" height="512" rx="112" fill="#E9F0F5"/>
-  <path fill="#952826" d="M112 233 256 84 400 233H336L256 150l-80 83zM112 269h64l80 83 80-83h64L256 418z"/>
-  <circle cx="256" cy="256" r="39" fill="#066B9F"/>
+  <rect width="512" height="512" rx="112" fill="#fff"/>
+  <g id="logo">
+    <!-- Symbole et lettrage de la marque MMG Make Metal, disposés sur deux lignes. -->
+    <g transform="translate(256 138) scale(1.76)">
+      <path fill="#A32022" d="M-33-4 0-38 33-4H18L0-23-18-4ZM-33 4H-18L0 23 18 4H33L0 38Z"/>
+      <circle r="9" fill="#06669D"/>
+    </g>
+    <g transform="translate(53 232)">
+      <path fill="#06669D" d="M0 74 53 0H85L86 46 120 0H153V40L133 68 132 20 92 74H66V20L26 74ZM134 74 187 0H219V46L254 0H286V74H267V20L227 74H200V20L160 74Z"/>
+      <path fill="#A32022" d="M372 0 362 16H324Q314 16 314 26V50Q314 59 324 59H356Q366 59 366 51V46H346L356 32H386V60Q386 74 371 74H315Q293 74 293 55V20Q293 0 315 0Z"/>
+      <path fill="#06669D" d="M374 0H384L374 16H364ZM386 0H395L385 16H376ZM397 0H406L396 16H387Z"/>
+    </g>
+    <!-- ATELIER en tracés pour un rendu identique hors ligne. -->
+    <g transform="translate(89 341)" fill="#143649" fill-rule="evenodd">
+      <path d="M0 54 19 0H34L53 54H40L37 44H16L13 54ZM19 34H34L26.5 11Z"/>
+      <path d="M54 0H98V11H82V54H70V11H54Z"/>
+      <path d="M108 0H146V11H120V21H144V32H120V43H147V54H108Z"/>
+      <path d="M159 0H171V43H196V54H159Z"/>
+      <path d="M207 0H219V54H207Z"/>
+      <path d="M234 0H272V11H246V21H270V32H246V43H273V54H234Z"/>
+      <path d="M286 54V0H309Q330 0 330 18Q330 30 319 34L333 54H318L306 36H298V54ZM298 11V25H309Q318 25 318 18T309 11Z"/>
+    </g>
+  </g>
 </svg>
