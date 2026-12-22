@@ -1,3 +1,4 @@
+import WorkshopTeam from './WorkshopTeam';
 import { OrderList, WorkFilters } from './WorkshopWorkList';
 import WorkshopBoard from './WorkshopBoard';
 import React, { useEffect, useRef, useState } from 'react';
@@ -46,13 +47,24 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         : [['ALL','Toutes'],['assign','À répartir'],['blocked','Blocages']];
     if(matchingOrders.some(order=>orderGuidance(order).kind==='visa'))focusOptions.splice(-1,0,['visa','À viser']);
     const selected=orders.find(order=>order.id===selectedId);
-    const operators=teamRows(visibleOrders,resources?.operators||[],team);
-    function open(order, position = null) {
+    const supervisorTeam = Boolean(renderToolbar && guided);
+    const [fromTeam,setFromTeam] = useState(false);
+    const teamTrigger = useRef(null);
+    const tracking = supervisorTeam && pane === 'team';
+    const operators = teamRows(tracking ? matchingOrders : visibleOrders,resources?.operators||[],team);
+    function backToTeam() {
+        if (!dirty && !busy) setSelectedId(null);
+        setPane('team');
+        requestAnimationFrame(()=>teamTrigger.current?.focus());
+    }
+    function open(order, position = null, showIssue = false) {
         if(busy)return;
         if((selectedId!==order.id || position != null && targetPositionId!==position) && dirty && !window.confirm('Des modifications ne sont pas enregistrées. Changer de dossier et les abandonner ?'))return;
         if(selectedId!==order.id || position != null && targetPositionId!==position)setDrafts({});
         const positionId = position ?? (dirty && selectedId === order.id ? targetPositionId : orderGuidance(order).targetPositionId);
-        setInspect(position===null && ((hasBlock(order) && (focus==='blocked'||pane==='team')) || ['blocked','visa'].includes(orderGuidance(order).kind)));
+        setFromTeam(tracking);
+        if (tracking) teamTrigger.current = document.activeElement;
+        setInspect(showIssue || position===null && ((hasBlock(order) && (focus==='blocked'||pane==='team')) || ['blocked','visa'].includes(orderGuidance(order).kind)));
         setSelectedId(order.id);
         setTargetPositionId(positionId);
         setPane('dispatch');
@@ -61,6 +73,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
     function navigate(value) {
         if (renderToolbar && guided && value !== pane && pane !== 'dispatch') {
             setFocus(value === 'team' ? 'ALL' : 'assign');
+            if (value === 'team') { setQuery(''); setScope('OPEN'); }
         }
         setPane(value);
     }
@@ -78,18 +91,19 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
             </article>}
     const layoutControls = <div className="mmg-workshop-layout" role="group" aria-label="Affichage des commandes">{['kanban','liste'].map(value=><Button key={value} variant={layout===value?'primary':'secondary'} aria-pressed={layout===value} onClick={()=>setLayout(value)}>{value==='kanban'?'Kanban':'Liste'}</Button>)}</div>;
     const detailHeading = <>
-        <Button variant="quiet" onClick={()=>navigate('received')}>Retour aux commandes</Button>
+        {fromTeam ? <Button variant="quiet" disabled={busy} onClick={backToTeam}>Retour à mon équipe</Button>
+            : <Button variant="quiet" onClick={()=>navigate('received')}>Retour aux commandes</Button>}
         <h3 ref={heading} tabIndex={-1}>{selected?`Répartition · ${renderToolbar && selected.commercial_reference && selected.commercial_reference !== selected.reference ? selected.commercial_reference + " · " : ""}${selected.reference}`:'Choisir une commande'}</h3>
     </>;
-    const navigation = (!guided || pane !== 'dispatch') && <nav className="mmg-coordination-nav" aria-label="Organisation de mon atelier">{tabs.map(([value,label,Icon])=><button type="button" key={value} aria-label={label} aria-pressed={pane===value||(value==='received'&&pane==='dispatch')} className={pane===value||(value==='received'&&pane==='dispatch')?'is-current':''} onClick={()=>navigate(value)}><Icon size={20} aria-hidden="true"/><span>{value==='received'?'Commandes':'Équipes'}</span>{value==='team'&&blocked.length>0&&<span className="mmg-coordination-count">{blocked.length} blocage(s)</span>}</button>)}{pane==='received'&&!guided&&layoutControls}{pane==='received'&&viewToggle}</nav>;
-    return <div className="mmg-coordination">
+    const navigation = (!guided || pane !== 'dispatch') && <nav className="mmg-coordination-nav" aria-label="Organisation de mon atelier">{tabs.map(([value,label,Icon])=><button type="button" key={value} aria-label={label} aria-pressed={pane===value||(value==='received'&&pane==='dispatch')} className={pane===value||(value==='received'&&pane==='dispatch')?'is-current':''} onClick={()=>navigate(value)}><Icon size={20} aria-hidden="true"/><span>{value==='received'?'Commandes':'Équipes'}</span>{value==='team'&&!tracking&&blocked.length>0&&<span className="mmg-coordination-count">{blocked.length} blocage(s)</span>}</button>)}{pane==='received'&&!guided&&layoutControls}{pane==='received'&&viewToggle}</nav>;
+    return <div className="mmg-coordination" data-team={tracking || undefined}>
 
         {renderToolbar ? renderToolbar(pane === 'dispatch' ?
             <div className="mmg-chief-detail-heading">{detailHeading}
                 {dirty && <span role="status">Choix non enregistrés</span>}
             </div> : navigation) : navigation}
         {!canAssign&&<p role="status" className="mmg-coordination-notice">Consultation uniquement : vous ne disposez pas du droit de répartir les tâches.</p>}
-        {(!guided || pane !== 'dispatch') && <div className="mmg-coordination-filters">
+        {!tracking && (!guided || pane !== 'dispatch') && <div className="mmg-coordination-filters">
             <label><span>Rechercher un dossier ou une position</span><input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder={renderToolbar ? "Dossier ou position…" : "Référence du devis, position…"} /></label>
             <details className="mmg-coordination-extra-filters" open={pane==='team'||undefined}><summary>{renderToolbar ? <>Filtres<span className="sr-only"> complémentaires</span></> : "Filtres complémentaires"}</summary><div><label>Équipe des tâches<select value={team} onChange={event=>setTeam(event.target.value)}><option value="ALL">Toutes les équipes</option>{teams.map(name=><option key={name}>{name}</option>)}</select></label>
             <label>Dossiers<select value={scope} onChange={event=>setScope(event.target.value)}><option value="OPEN">Dossiers ouverts</option><option value="ALL">Inclure l’historique</option></select></label>{!hidePersonalTasks && <Link className="mmg-coordination-link" to="/workshop/tasks" onClick={event=>{if(dirty&&!window.confirm('Des modifications ne sont pas enregistrées. Ouvrir vos tâches et les abandonner ?'))event.preventDefault();}}>Mes tâches personnelles <ArrowRight size={16} aria-hidden="true" /></Link>}{guided && pane === 'received' && layoutControls}</div></details>
@@ -97,7 +111,7 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
         {supervisorList ? <div className="mmg-coordination-focus ws-focus">
             <WorkFilters value={focus} onChange={setFocus} options={focusOptions.map(([id,label]) =>
                 [id,label,focusCount(id)])} />
-        </div> : pane!=='dispatch'&&<div className="mmg-coordination-focus" role="group" aria-label="Travail à traiter">{focusOptions.map(([value,label])=><button type="button" key={value} aria-pressed={focus===value} onClick={()=>setFocus(value)}>{label} <span>{focusCount(value)}</span></button>)}</div>}
+        </div> : !tracking && pane!=='dispatch'&&<div className="mmg-coordination-focus" role="group" aria-label="Travail à traiter">{focusOptions.map(([value,label])=><button type="button" key={value} aria-pressed={focus===value} onClick={()=>setFocus(value)}>{label} <span>{focusCount(value)}</span></button>)}</div>}
         {loading&&<p role="status">Chargement des dossiers de l’atelier…</p>}
         {!loading&&stale&&<p role="alert" className="mmg-coordination-notice">Informations non actualisées. Rechargez les données avant toute affectation.</p>}
         {pane!=='team'&&(pane!=='dispatch'||!selected)&&<section aria-label={pane==='received'?'Commandes reçues du bureau':'Choisir une commande à répartir'} className="mmg-coordination-register">
@@ -109,7 +123,11 @@ export default function WorkshopCoordination({orders,resources,user,canAssign,st
                 ? <OrderList orders={visibleOrders} open={open} renderOrder={renderOrder} loading={loading} canAssign={canAssign} />
                 : <div className="mmg-coordination-order-grid">{visibleOrders.map(order => renderOrder(order))}</div>}
         </section>}
-        {pane==='team'&&<section aria-label="Coordination des équipes" className="mmg-coordination-register">
+        {supervisorTeam && (tracking || (pane==='dispatch' && fromTeam)) && <div hidden={!tracking}>
+            <WorkshopTeam operators={operators} blocked={blocked} user={user} teams={teams} team={team} onTeam={setTeam}
+                open={open} pending={loading || resourcesPending} unavailable={!resources} stale={stale} />
+        </div>}
+        {!supervisorTeam && pane==='team'&&<section aria-label="Coordination des équipes" className="mmg-coordination-register">
             <div className="mmg-coordination-section-heading"><h3>Qui fait quoi</h3><span>État des tâches affectées</span></div>
             <p className="mmg-coordination-explanation">« Sans tâche active » indique l’absence de chronomètre opérateur en cours ; cela ne confirme pas la présence ou la disponibilité de la personne.</p>
             {resourcesPending&&<p role="status">Chargement des équipes et des postes habilités…</p>}
