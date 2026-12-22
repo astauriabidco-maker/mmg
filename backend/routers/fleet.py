@@ -103,6 +103,16 @@ def drivers(vehicle_id:int,kind:Kind,db=db_dep):
     return [dict(id=u.id,name=label(u)) for u in db.query(m.User).filter(
         m.User.id.in_(allowed(db,v,kind))).order_by(m.User.username) if eligible(u)]
 
+def needs_review(v):
+    return bool(v.data.get("damage") or v.data.get("pending_review") or
+                v.status in ("incident","review"))
+
+
+@router.get("/office/revisions")
+def revisions(db=db_dep,actor=Depends(office)):
+    return [[i,r] for i,r in db.query(Vehicle.id,Vehicle.revision).order_by(Vehicle.id)]
+
+
 @router.get("/office")
 def dashboard(db=db_dep,actor=Depends(office)):
     fleet=db.query(Vehicle).order_by(Vehicle.id).all()
@@ -115,7 +125,7 @@ def dashboard(db=db_dep,actor=Depends(office)):
                 reason=c.payload["reason"],start=c.completed.isoformat()+"Z",
                 end=c.completed.isoformat()+"Z" if c.kind=="incident" else None,
                 departure=c.payload,arrival=None)
-    return dict(vehicles=[{**public(v),**v.data,"revision":v.revision} for v in fleet],
+    return dict(vehicles=[{**public(v),**v.data,"revision":v.revision,"pending_review":needs_review(v)} for v in fleet],
         users=[dict(id=u.id,name=label(u),pin=eligible(u)) for u in db.query(m.User).filter_by(is_active=True)],
         resources=[dict(id=r.id,name=r.name) for r in db.query(m.PlanningResource).filter_by(
             resource_type="VEHICLE",is_active=True) if r.id not in {v.resource_id for v in fleet}],
@@ -137,6 +147,7 @@ class Form(Reading):
     insurance:date
     service:date|Literal[""]=""
     note:str=Field(max_length=1000)
+    review_note:str=Field(default="",max_length=1000)
     drivers:list[StrictInt]
 
 @router.post("/vehicles")
@@ -159,10 +170,16 @@ def edit(f:Form,actor=Depends(office),db=db_dep):
             db.flush()
         v=Vehicle(resource_id=r.id)
         db.add(v)
+    pending=f.id is not None and needs_review(v)
+    release=pending and f.status=="available"
+    if release:
+        ensure(f.review_note.strip(),"Indiquez le contrôle effectué avant la remise en service.",422)
     v.plate=plate
     v.status=f.status
     prior=v.data or {}
-    v.data=f.model_dump(mode="json",exclude={"id","revision","plate","status","resource_id"})
+    v.data=f.model_dump(mode="json",exclude={"id","revision","plate","status","resource_id","review_note"})
+    if pending and not release:
+        v.data["pending_review"]=True
     if prior.get("damage") and f.status!="available":
         v.data["damage"]=prior["damage"]
     try:
@@ -170,7 +187,10 @@ def edit(f:Form,actor=Depends(office),db=db_dep):
     except IntegrityError:
         db.rollback()
         raise HTTPException(409,"Véhicule ou ressource déjà enregistré.")
-    db.add(Change(vehicle_id=v.id,actor=actor,at=now(),snapshot={**v.data,**public(v)}))
+    snapshot={**v.data,**public(v)}
+    if release:
+        snapshot.update(review_note=f.review_note.strip(),resolved_damage=prior.get("damage",""))
+    db.add(Change(vehicle_id=v.id,actor=actor,at=now(),snapshot=snapshot))
     save(db)
     return public(v)
 
