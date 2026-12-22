@@ -12,6 +12,8 @@ html[data-mmg-theme] #root .operator-reference :is(button,input,select,textarea)
 .operator-reference .operator-page-header{display:flex;align-items:center;gap:18px;padding-bottom:14px;border-bottom:1px solid var(--op-line);flex-shrink:0}
 .operator-reference .operator-identity{flex:0 1 270px}
 html[data-mmg-theme] #root .operator-reference h1{font-size:24px;line-height:1.2;font-weight:850;margin:0}
+.operator-reference .operator-mmg-logo{display:inline-block;width:3.6em;height:auto;vertical-align:middle;border-radius:4px;background:white}
+.operator-reference.mmg-operator-kiosk .operator-identity p:first-of-type{color:var(--op-accent);font-weight:700}
 .operator-reference h1 span{font-weight:500}
 .operator-reference .operator-identity p{font-size:13px;margin:3px 0 0;color:var(--op-muted)}
 .operator-reference .operator-reference-search{display:flex;gap:8px;flex:1;max-width:680px;margin-inline:auto}

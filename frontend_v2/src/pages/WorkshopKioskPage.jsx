@@ -105,6 +105,7 @@ export default function WorkshopKioskPage() {
         }
     };
     if (installationOnly) return <main className="mmg-atelier-install-page"><section className="mmg-kiosk-welcome">
+        <img className="mmg-kiosk-step-logo" src={mmgLogo} alt="MMG" width="528" height="179" />
         <h1>Installer MMG Atelier</h1>
         <p>Installez l’application sur le PC de l’atelier. Elle s’ouvrira ensuite sur le choix de votre atelier, puis de votre nom et de votre PIN.</p>
         <AtelierInstall />
@@ -114,7 +115,7 @@ export default function WorkshopKioskPage() {
     const visible = operators.filter(operator => operator.display_name.toLocaleLowerCase('fr').includes(query));
     return <main className="mmg-kiosk-home" data-workshop={workshop?.code}>
         <header className="mmg-kiosk-welcome">
-            {workshop ? <h1>Bienvenue à l’atelier</h1> : <h1 className="mmg-kiosk-brand">
+            {workshop ? <h1><span className="sr-only">Bienvenue à l’atelier </span><img className="mmg-kiosk-step-logo" src={mmgLogo} alt="MMG" width="528" height="179" /></h1> : <h1 className="mmg-kiosk-brand">
                 <span>Bienvenue chez</span>{' '}
                 <img src={mmgLogo} alt="MMG" width="528" height="179" />
             </h1>}
@@ -143,16 +144,17 @@ export default function WorkshopKioskPage() {
             </div>}
             {!loadingNames && !namesError && operators.length > 0 && visible.length === 0 && <p>Aucun nom ne correspond à votre recherche.</p>}
         </section> : <form className="mmg-kiosk-pin" onSubmit={submit} aria-label="Accès à mes tâches">
-            <button type="button" className="mmg-kiosk-change" onClick={changeOperator}><ArrowLeft aria-hidden="true" />Changer d’opérateur</button>
-            <h2>{selected.display_name}</h2>
-            <p className="mmg-kiosk-workshop-label">Atelier {workshop.label}</p>
-            <p>Saisissez votre PIN personnel.</p>
-            {error && <Alert tone="error" description={error} />}
-            <label htmlFor="kiosk-pin">PIN personnel</label>
-            <input id="kiosk-pin" autoFocus type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} autoComplete="off" value={pin} disabled={pending} onChange={event => { setPin(event.target.value.replace(/[^0-9]/g, '').slice(0, 4)); setError(''); }} />
+            <div className="mmg-kiosk-pin-identity">
+                <button type="button" className="mmg-kiosk-change" onClick={changeOperator}><ArrowLeft aria-hidden="true" />Changer d’opérateur</button>
+                <h2>{selected.display_name}</h2>
+                <p className="mmg-kiosk-workshop-label">Atelier {workshop.label}</p>
+                {error && <Alert tone="error" description={error} />}
+                <label htmlFor="kiosk-pin">PIN personnel</label>
+                <input id="kiosk-pin" autoFocus type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} autoComplete="off" value={pin} disabled={pending} onChange={event => { setPin(event.target.value.replace(/[^0-9]/g, '').slice(0, 4)); setError(''); }} />
+            </div>
             <div className="mmg-kiosk-keypad" aria-label="Clavier PIN">
                 {[1,2,3,4,5,6,7,8,9].map(n => <button disabled={pending || pin.length === 4} type="button" key={n} onClick={() => { setPin(p => p + n); setError(''); }}>{n}</button>)}
-                <button type="button" disabled={pending} onClick={() => setPin('')}>Effacer</button>
+                <button type="button" className="mmg-kiosk-clear" disabled={pending} onClick={() => setPin('')}>Effacer</button>
                 <button type="button" disabled={pending || pin.length === 4} onClick={() => setPin(p => p + '0')}>0</button>
                 <button type="button" aria-label="Effacer le dernier chiffre" disabled={pending} onClick={() => setPin(p => p.slice(0,-1))}><Delete aria-hidden="true" /></button>
             </div>
