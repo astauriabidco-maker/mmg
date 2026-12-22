@@ -122,11 +122,12 @@ export default function FleetOffice() {
 `}</style>
     <div className="fo-row">
       <a href="/manager">← Bureau</a>
+      <a href="/manager?view=logistics&amp;logisticsMenu=ship">Logistique &amp; Expédition</a>
       <h1 style={{ marginRight: 'auto' }}>Parc automobile</h1>
       <a href="/parc-auto">Ouvrir la borne</a>
       <a href="/parc-auto?installation=1">Installer MMG Auto</a>
       <a href="/atelier?installation=1">Installer MMG Atelier</a>
-      {!v && <button disabled={save.isPending || !query.data} onClick={() => choose(blank)}>+ Véhicule</button>}
+      {!v && <button disabled={save.isPending || !query.data} onClick={() => choose(blank)}>Ajouter un véhicule</button>}
       <button className="fo-secondary" disabled={query.isFetching} onClick={() => query.refetch()}>Actualiser</button>
     </div>
     {revisionsQuery.isError && <p role="alert">Suivi automatique interrompu. Actualisez le parc.</p>}

@@ -6,7 +6,7 @@ from ..services import workshop_execution as workshop, workshop_supervision as s
 from ..services.document_issuer import current_issuer
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, date
 import os
 
 from ..database import get_db
@@ -151,6 +151,14 @@ def get_logistics_queue(db: Session = Depends(get_db)):
         "items": items,
     }
 
+@router.get("/dispatch-options")
+def dispatch_options(planned_date: date, db: Session = Depends(get_db), role: str = Depends(security.get_current_user_role)):
+    if role not in ["ADMIN", "MANAGER"]:
+        raise HTTPException(403, "Non autorisé")
+    from ..services.logistics_fleet import candidates
+    return candidates(db, planned_date)
+
+
 @router.post("/routes", response_model=schemas.DeliveryRouteResponse)
 def create_route(route: schemas.DeliveryRouteCreate, db: Session = Depends(get_db), role: str = Depends(security.get_current_user_role)):
     if role not in ["ADMIN", "MANAGER"]:
@@ -158,6 +166,12 @@ def create_route(route: schemas.DeliveryRouteCreate, db: Session = Depends(get_d
 
     if not route.driver_name.strip() or not route.vehicle.strip() or not route.note_ids:
         raise HTTPException(400, "Chauffeur, véhicule, date et au moins un BL sont requis.")
+    driver_name, vehicle = route.driver_name, route.vehicle
+    if route.fleet_vehicle_id is not None or route.driver_user_id is not None:
+        if route.fleet_vehicle_id is None or route.driver_user_id is None:
+            raise HTTPException(422, "Sélectionnez le véhicule et son conducteur.")
+        from ..services.logistics_fleet import selected
+        driver_name, vehicle = selected(db, route.fleet_vehicle_id, route.driver_user_id, route.planned_date.date())
     notes = db.query(models.DeliveryNote).filter(models.DeliveryNote.id.in_(route.note_ids)).with_for_update().all()
     if len(notes) != len(set(route.note_ids)):
         raise HTTPException(404, "Un BL sélectionné est introuvable.")
@@ -170,8 +184,8 @@ def create_route(route: schemas.DeliveryRouteCreate, db: Session = Depends(get_d
 
     new_route = models.DeliveryRoute(
         reference=generate_route_ref(db),
-        driver_name=route.driver_name,
-        vehicle=route.vehicle,
+        driver_name=driver_name,
+        vehicle=vehicle,
         planned_date=route.planned_date,
         status="PLANNED"
     )

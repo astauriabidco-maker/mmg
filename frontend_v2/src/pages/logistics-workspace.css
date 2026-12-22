@@ -1,0 +1,23 @@
+.logistics-workspace { color: #172c35; }
+.logistics-workspace :is(button,a,input,select,textarea,summary):focus-visible { outline: 3px solid #1559ad; outline-offset: 3px; }
+.logistics-workspace :is(input,textarea) { caret-color: #1559ad; }
+.logistics-workspace ::selection { background: #dceaff; color: #172c35; }
+.logistics-workspace .font-black { font-weight: 650; }
+.logistics-workspace .rounded-3xl { border-radius: 12px; box-shadow: none; }
+.logistics-workspace .text-3xl { font-size: 1.5rem; line-height: 1.3; }
+.logistics-workspace .text-slate-400 { color: #536370; }
+.logistics-workspace .text-\[10px\] { font-size: .75rem; letter-spacing: .025em; }
+.logistics-workspace button:disabled { opacity: .5; cursor: not-allowed; }
+.logistics-workspace .logistics-counts > div { padding: .65rem .85rem; border-radius: 8px; }
+.logistics-workspace .logistics-counts p { margin: 0; }
+.logistics-workspace .logistics-counts p:last-child { display: none; }
+.logistics-workspace .logistics-counts .text-3xl { font-variant-numeric: tabular-nums; font-size: 1.3rem; }
+.logistics-help { color: #435662; font-size: .875rem; }
+.logistics-help summary { cursor: pointer; padding: .4rem 0; width: fit-content; }
+.logistics-help p { max-width: 75ch; margin: .5rem 0; }
+@media (max-width: 640px) {
+ .logistics-workspace > div, .logistics-workspace > div > div { padding-left: 1rem; padding-right: 1rem; }
+ .logistics-workspace :is(button,select,input) { min-height: 44px; }
+ .logistics-workspace :is(select,input,textarea) { min-width: 0; max-width: 100%; }
+ .logistics-workspace .logistics-counts { padding-left: 0; padding-right: 0; }
+}
