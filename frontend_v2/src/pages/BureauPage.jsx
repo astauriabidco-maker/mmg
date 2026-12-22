@@ -34,7 +34,21 @@ function queues(rows){
   const data=workshopQueues(rows);
   const dates=new Map(rows.map(o=>[o.id,o.due_date||'9999']));
   data.planning.sort((a,b)=>dates.get(a.id).localeCompare(dates.get(b.id)));
+  data.visuals = new Map(rows.map(o=>[o.id,{
+    revision:o.revision,
+    positions:new Map(o.positions.map(p=>[p.id,{
+      visual_url:p.visual_url, details_visual_url:p.details_visual_url, operator_sheet:p.operator_sheet
+    }]))
+  }]));
   return data;
+}
+// Only the list carries the approved visual endpoints. Never use a raw import URL.
+function withApprovedVisuals(order,visuals) {
+  const snapshot = visuals?.get(order.id);
+  const approved = snapshot?.revision === order.revision ? snapshot?.positions : null;
+  return {...order,positions:order.positions.map(p=>({
+    ...p,visual_url:null,details_visual_url:null,operator_sheet:null,...approved?.get(p.id)
+  }))};
 }
 function state(q){return q.isError?'Indisponible':'Chargement…'}
 
@@ -68,7 +82,7 @@ export default function BureauPage(){
     <main>
       <div className="bureau-row"><h1>{id?'Fiche chantier':selected?.title||'Piloter les chantiers'}</h1>
         {id||selected?<button onClick={back}>{id&&selected?'Retour à la liste':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
-      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile key={id} order={detail.data} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
+      {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
       :selected?<section className="bureau-panel">
         <div className="bureau-row"><h2>{selected.label} {selected.rows && '· '+selected.rows.length}</h2>
           <Link className="bureau-primary" to={links[selected.key]||dispatch}>{selected.key==='fleet'?'Gérer le parc':selected.key==='delivery'?'Ouvrir la logistique':'Commandes atelier'}</Link></div>
