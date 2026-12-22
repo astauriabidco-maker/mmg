@@ -16,10 +16,12 @@ def test_workshop_delivery(isolated_client):
                                 created_by="demo", client_name="Démo", status="DONE")
         p = m.Order(reference="TEST-A1", position_reference="A1", workshop_batch=batch, quantity=3,
                     material=m.MaterialType.PVC, sale_order=sale)
+        db.add(m.Order(reference="TEST-B2", position_reference="B2", workshop_batch=batch, quantity=2,
+                       material=m.MaterialType.PVC, sale_order=sale))
         db.add(p)
         db.commit()
         bid = batch.id
-        path = f"/v2/logistics/workshop/{bid}/{p.id}"
+        path = f"/v2/logistics/workshop/{bid}"
 
     def auth(role):
         token = security.create_access_token({"sub": "test-bl-"+role, "role": role})
@@ -34,12 +36,22 @@ def test_workshop_delivery(isolated_client):
     preview = client.get(path, headers=headers)
     assert preview.status_code == 200, preview.text
     data = preview.json()
+    lines = data.pop("lines")
+    assert len(lines) == 2
+    data["quantities"] = {r["id"]: r["quantity"] for r in lines}
+    raw = client.post(path + "/preview", headers=headers, json=data)
+    assert raw.status_code == 200
+    preview_text = PdfReader(BytesIO(raw.content)).pages[0].extract_text()
+    assert all(t in preview_text for t in ("Brouillon", "A1", "B2"))
     assert data["delivery_address"] == "Rue test"
     with factory() as db:
         assert db.query(m.DeliveryNote).count() == 0
     assert client.post(path, headers=headers, json=dict(data, expected_revision=20)).status_code == 409
     assert client.post(path, headers=headers, json=dict(data, delivery_address=" ")).status_code == 422
     assert client.post(path, headers=auth("OPERATOR"), json=data).status_code == 403
+    data["quantities"][lines[0]["id"]] += 1
+    assert client.post(path, headers=headers, json=data).status_code == 409
+    data["quantities"][lines[0]["id"]] = 1
     result = client.post(path, headers=headers, json=dict(data, delivery_address="Adresse corrigée"))
     assert result.status_code == 201, result.text
     assert client.post(path, headers=headers, json=data).status_code == 409
@@ -58,8 +70,30 @@ def test_workshop_delivery(isolated_client):
         note = db.query(m.DeliveryNote).one()
         assert note.delivery_address == "Adresse corrigée" and note.status == "READY"
         assert not note.route_id and not note.signed_at
+    rest = client.get(path, headers=headers).json()
+    assert rest["delivery_address"] == "Adresse corrigée"
+    remaining = rest.pop("lines")
+    assert len(remaining) == 1 and remaining[0]["quantity"] == lines[0]["quantity"] - 1
+    rest["quantities"] = {remaining[0]["id"]: remaining[0]["quantity"]}
+    assert client.post(path, headers=headers, json=rest).status_code == 201
+    assert client.get(path, headers=headers).status_code == 409
+    with factory() as db:
         db.get(m.WorkshopBatch, bid).bureau_review = {}
         db.commit()
     route = dict(driver_name="Test", vehicle="Test", planned_date="2027-01-21T00:00:00", note_ids=[nid])
     assert client.post("/v2/logistics/routes", headers=headers, json=route).status_code == 409
     assert client.post(f"/v2/logistics/notes/{nid}/deliver", headers=headers).status_code == 409
+
+    with factory() as db:
+        db.get(m.WorkshopBatch, bid).bureau_review = {"workshop_visa": {"approved": True}}
+        db.commit()
+        last = db.query(m.DeliveryNote).order_by(m.DeliveryNote.id.desc()).first().id
+    for note_id in (nid, last):
+        sent = client.post("/v2/logistics/routes", headers=headers, json=dict(route, note_ids=[note_id]))
+        assert sent.is_success, sent.text
+        rid = sent.json()["id"]
+        assert client.post(f"/v2/logistics/routes/{rid}/start", headers=headers).is_success
+        assert client.post(f"/v2/logistics/notes/{note_id}/deliver", headers=headers).is_success
+        with factory() as db:
+            assert db.query(m.SaleOrder).filter_by(reference="V-TEST").one().status == (
+                "DELIVERED" if note_id == last else "IN_PRODUCTION")

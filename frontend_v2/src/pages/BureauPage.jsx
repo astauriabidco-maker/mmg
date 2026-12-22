@@ -8,7 +8,7 @@ import logo from '../assets/mmg-make-metal.webp';
 import WorkshopBureauDialog from '../components/WorkshopBureauDialog';
 import BureauFile from '../components/BureauFile';
 import WorkshopImportDialog from '../components/WorkshopImportDialog';
-import {workshopQueues,deliveryRows,fleetRows} from '../utils/bureauQueues';
+import {hasRemainder,workshopQueues,deliveryRows,fleetRows} from '../utils/bureauQueues';
 import BureauPlanning from '../components/BureauPlanning';
 import './bureau.css';
 
@@ -67,6 +67,14 @@ export default function BureauPage(){
   const fleet=useSource('fleet','/fleet/office',fleetRows);
   const detail=useSource('file','/v2/workshop/orders/'+id+'?bureau=true',o=>o,!!id);
   const sources=[workshop,delivery,fleet,...(id?[detail]:[])];
+  const drafts=[];
+  if(delivery.data&&!delivery.isError&&workshop.data&&!workshop.isError){
+    for(const o of workshop.data.orders.values()){
+      if(!o.visa?.approved||o.visa.rework||o.positions.some(p=>p.technical_hold)||['DRAFT','CANCELLED'].includes(o.status))continue;
+      if(hasRemainder(o,delivery.data))drafts.push({id:'draft-'+o.id,positionId:o.positions[0].id,
+        title:o.reference,detail:'Livraisons à préparer · Brouillon à valider',tone:'orange'});
+    }
+  }
   const tiles=entries.map(([key,title,Icon,label])=>{
     const source=key==='delivery'?delivery:key==='fleet'?fleet:workshop;
     const rows=source.isError?null:key==='delivery'?source.data?.filter(d=>d.active):key==='fleet'?source.data:source.data?.[key];

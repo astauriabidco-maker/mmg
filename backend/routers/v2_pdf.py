@@ -567,9 +567,45 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db), curr
     if not note:
         raise HTTPException(status_code=404, detail="Delivery note not found")
 
-    position = note.order if note.reference.startswith("BL-AT-") else None
+    if note.workshop_manifest and note.status not in {"DELIVERED", "CANCELLED"}:
+        from .v2_logistics import check_workshop_note
+        check_workshop_note(db, note)
+    return render_delivery_note(note, db)
+
+
+def workshop_thumbnail(db, line):
+    from ..services.workshop_execution import atelier_visual_selection
+    from ..services.workshop_pdf_import import render_atelier_crop, render_technical_crop, resolve_preview
+    from .v2_workshop_imports import source_visual_path
+    from .v2_workshop import AtelierCrop
+    from PIL import Image
+    position = db.get(models.Order, line["id"])
+    if not position:
+        return "—"
+    try:
+        selection = atelier_visual_selection(position)
+        if not selection:
+            return "—"
+        source_id, index, margins = selection
+        if "rect" in margins:
+            image = render_technical_crop(resolve_preview(source_id)["source_path"], margins)
+        else:
+            image = render_atelier_crop(source_visual_path(source_id, index), AtelierCrop.model_validate(margins).model_dump())
+        with Image.open(BytesIO(image)) as raw:
+            raw.thumbnail((180, 180))
+            thumb = BytesIO()
+            raw.save(thumb, "PNG")
+        thumb.seek(0)
+        return RLImage(thumb, width=54, height=54, kind="proportional")
+    except (HTTPException, OSError, ValueError, KeyError):
+        return "—"
+
+
+def render_delivery_note(note, db):
+    manifest = note.workshop_manifest
+    position = note.order if not manifest and note.reference.startswith("BL-AT-") else None
     reservations = []
-    if note.sale_order_id and not position:
+    if note.sale_order_id and not position and not manifest:
         reservations = (
             db.query(models.StockReservation)
             .options(
@@ -601,10 +637,10 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db), curr
     status_label = "Livré" if note.status == "DELIVERED" else note.status
     date_value = note.signed_at or note.sale_order.signed_at if note.sale_order else note.signed_at
 
-    if position:
-        source_reference = position.workshop_batch.reference
+    if position or manifest:
+        source_reference = manifest["reference"] if manifest else position.workshop_batch.reference
         date_value = note.signed_at
-        status_label = {"READY": "À planifier", "ASSIGNED": "Planifié", "IN_TRANSIT": "En route",
+        status_label = {"DRAFT": "Brouillon non validé", "READY": "À planifier", "ASSIGNED": "Planifié", "IN_TRANSIT": "En route",
                         "RETURNED": "Retour", "ISSUE": "Incident"}.get(note.status, status_label)
     header_data = [
         [
@@ -629,7 +665,7 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db), curr
     elements.append(Spacer(1, 26))
 
     elements.append(Paragraph(f"BON DE LIVRAISON N° {escape(note.reference)}", title_style))
-    elements.append(Paragraph("Ouvrage fabriqué en atelier" if position else "Reçu de remise client généré depuis une sortie stock validée.", muted_style))
+    elements.append(Paragraph("Ouvrage fabriqué en atelier" if position or manifest else "Reçu de remise client généré depuis une sortie stock validée.", muted_style))
     elements.append(Spacer(1, 18))
 
     client_info = (
@@ -641,8 +677,8 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db), curr
     meta_info = (
         "<b>Traçabilité</b><br/>"
         f"Devis / ordre: {escape(source_reference or '-')}<br/>"
-        f"{'Date de signature' if position else 'Date de sortie'}: {date_value.strftime('%d/%m/%Y %H:%M') if date_value else '-'}<br/>"
-        f"Origine: {'Atelier' if position else 'Sortie client'}"
+        f"{'Date de signature' if position or manifest else 'Date de sortie'}: {date_value.strftime('%d/%m/%Y %H:%M') if date_value else '-'}<br/>"
+        f"Origine: {'Atelier' if position or manifest else 'Sortie client'}"
     )
     info_table = Table([[Paragraph(client_info, normal_style), Paragraph(meta_info, normal_style)]], colWidths=[260, 240])
     info_table.setStyle(TableStyle([
@@ -660,6 +696,12 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db), curr
 
     table_data = [["Réf.", "Désignation", "Qté livrée", "Unité", "Réservation"]]
     delivered_lines = 0
+    if manifest:
+        table_data = [["Croquis", "Position", "Ouvrage", "Quantité", "Unité"]]
+        for row in manifest["lines"]:
+            table_data.append([workshop_thumbnail(db, row), Paragraph(escape(row["reference"]), small_style),
+                               Paragraph(escape(row["label"]), normal_style), str(row["quantity"]), "u"])
+        delivered_lines = len(manifest["lines"])
     if position:
         dims = f"{position.width:g} × {position.height:g} mm" if position.width and position.height else ""
         label = " · ".join(filter(None, [getattr(position.material, "value", None),
@@ -704,7 +746,7 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db), curr
     if delivered_lines == 0:
         table_data.append(["-", "Aucune ligne stock rattachée", "-", "-", "-"])
 
-    lines_table = Table(table_data, colWidths=[80, 210, 70, 45, 100] if position else [90, 245, 70, 45, 100], repeatRows=1)
+    lines_table = Table(table_data, colWidths=[75, 85, 220, 75, 50] if manifest else [80, 210, 70, 45, 100] if position else [90, 245, 70, 45, 100], repeatRows=1)
     lines_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
@@ -759,7 +801,8 @@ def generate_delivery_note_pdf(note_id: int, db: Session = Depends(get_db), curr
         ("LEFTPADDING", (0, 0), (-1, -1), 12),
         ("RIGHTPADDING", (0, 0), (-1, -1), 12),
     ]))
-    elements.append(signature_table)
+    if note.status != "DRAFT":
+        elements.append(signature_table)
 
     doc.build(elements)
 

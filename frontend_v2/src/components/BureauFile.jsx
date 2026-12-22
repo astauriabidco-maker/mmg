@@ -1,3 +1,4 @@
+import {hasRemainder} from '../utils/bureauQueues';
 import api from '../services/api';
 import {openPdfWithFeedback} from '../services/pdf';
 import React,{useState} from 'react';
@@ -18,65 +19,75 @@ function operators(t) {
   return shares?.length ? shares.join(', ') : [t.assigned_display_name || t.assigned_to, t.team, ...(t.participant_usernames || [])].filter(Boolean).join(' · ') || 'Sans affectation';
 }
 
-function DeliveryForm({order,available,refresh}) {
+function DeliveryForm({order,refresh}) {
   const [draft,setDraft]=useState(null);
+  const [partial,setPartial]=useState(false);
   const [busy,setBusy]=useState(false);
-  const [message,setMessage]=useState('');
   const [error,setError]=useState('');
-  const [choosing,setChoosing]=useState(false);
-  const path=id=>'/v2/logistics/workshop/'+order.id+'/'+id;
-  const position=available.find(p=>p.id===draft?.id);
-  const stale=draft&&(!position||draft.expected_revision!==order.revision);
-  function failed(e) {
-    const detail=e.response?.data?.detail;
-    setError(typeof detail==='string'?detail:'Vérifiez les bons existants et actualisez le dossier avant de réessayer.');
-  }
-  async function prepare(p) {
-    setBusy(true);setError('');setMessage('');
-    try {
-      const {data}=await api.get(path(p.id));
-      setDraft({...data,id:p.id});setChoosing(false);
-    } catch(e){failed(e)} finally {setBusy(false)}
-  }
-  async function create(event) {
-    event.preventDefault();
-    if (busy||stale||!draft) return;
+  const [done,setDone]=useState('');
+  const [page,setPage]=useState(0);
+  const path='/v2/logistics/workshop/'+order.id;
+  React.useEffect(()=>{
+    const abort=new AbortController();
+    api.get(path,{signal:abort.signal}).then(({data})=>{
+      if(!abort.signal.aborted)setDraft({...data,quantities:Object.fromEntries(data.lines.map(r=>[r.id,r.quantity]))});
+    }).catch(e=>{if(!abort.signal.aborted)setError(e.response?.data?.detail||'Brouillon indisponible.')});
+    return ()=>abort.abort();
+  },[path]);
+  if(done)return <p role="status">{done} · À planifier</p>;
+  if(!draft)return <p role="status">{error||'Préparation du bon…'}</p>;
+  const {lines,...payload}=draft;
+  const total=lines.reduce((n,r)=>n+r.quantity,0);
+  const count=lines.reduce((n,r)=>n+Number(draft.quantities[r.id]),0);
+  const invalid=order.revision!==draft.expected_revision||!count||lines.some(r=>{
+    const v=draft.quantities[r.id];return !Number.isInteger(v)||v<0||v>r.quantity;
+  });
+  async function send(preview) {
+    if(busy||invalid)return;
     setBusy(true);setError('');
     try {
-      const {id,...payload}=draft;
-      const {data}=await api.post(path(id),payload);
-      setMessage(data.reference+' créé · À planifier');setDraft(null);
-      await refresh();
-    } catch(e){failed(e)} finally {setBusy(false)}
+      if(preview){
+        const {data}=await api.post(path+'/preview',payload,{responseType:'blob'});
+        const url=URL.createObjectURL(data);
+        const link=document.createElement('a');link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.click();
+        setTimeout(()=>URL.revokeObjectURL(url),60000);
+      }else{
+        const {data}=await api.post(path,payload);
+        setDone(data.reference+' créé');
+        await refresh();
+      }
+    }catch(e){
+      const detail=e.response?.data?.detail;
+      setError(typeof detail==='string'?detail:'Vérifiez les bons existants et actualisez le dossier.');
+    }finally{setBusy(false)}
   }
-  const field=(key,label,max,required=true)=><label>{label}
-    <input required={required} maxLength={max} value={draft[key]||''} disabled={busy}
-      onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>;
-  return <section className="bl-prepare" aria-label="Préparation de livraison">
-    {message&&<p role="status">{message}</p>}
-    {error&&<p role="alert">{error}</p>}
-    {!draft&&!choosing&&available.length>0&&<div className="bureau-row">
-      <button className="bureau-primary" disabled={busy} onClick={()=>available.length===1?prepare(available[0]):setChoosing(true)}>Préparer un bon de livraison</button>
-      <span>Un bon par position, pour toute sa quantité.</span>
-    </div>}
-    {choosing&&<><h3>Quelle position faut-il livrer ?</h3><div className="bureau-tabs">
-      {available.map(p=><button key={p.id} disabled={busy} onClick={()=>prepare(p)}>{p.reference} · Qté {p.quantity} · {p.material}</button>)}
-      <button disabled={busy} onClick={()=>{setChoosing(false);setError('')}}>Annuler</button></div></>}
-    {draft&&<form onSubmit={create}>
-      {stale?<p role="alert">La fiche a changé. Annulez puis vérifiez les bons existants.</p>:<>
-        <h3>Bon de livraison · {order.reference} · Position {position.reference}</h3>
-        <p>{[position.material,position.system_type,position.color,position.width&&position.height&&position.width+' × '+position.height+' mm','Quantité '+position.quantity].filter(Boolean).join(' · ')}</p>
-        <div className="bl-fields">{field('client_name','Destinataire',180)}{field('delivery_address','Adresse de livraison',450)}{field('contact_phone','Téléphone (facultatif)',50,false)}</div>
-        <p>Vérifiez l’adresse de livraison, qui peut différer de la facturation. Le bon sera ajouté aux livraisons à planifier.</p>
-      </>}
-      <div className="bureau-row">
-        <button type="button" disabled={busy} onClick={()=>{setDraft(null);setError('')}}>Annuler</button>
-        {!stale&&<button className="bureau-primary" disabled={busy||!draft.delivery_address?.trim()||!draft.client_name?.trim()} type="submit">Créer le bon de livraison</button>}
+  const field=(key,label,max)=><label>{label}<input disabled={busy} maxLength={max} value={draft[key]||''}
+    onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>;
+  return <section className="bl-prepare" aria-label="Bon à valider">
+    <div className="bl-box">
+      <div className="bureau-row"><h3>Brouillon · {order.reference} · {count} / {total} pièces</h3>
+        <button disabled={busy} onClick={()=>{
+          if(partial)setDraft({...draft,quantities:Object.fromEntries(lines.map(r=>[r.id,r.quantity]))});
+          setPartial(!partial);
+        }}>{partial?'Reprendre toutes les quantités':'Préparer une livraison partielle'}</button>
       </div>
-    </form>}
+      <div className="bl-positions">{lines.slice(page*4,page*4+4).map(r=><div key={r.id} className="bl-line">
+        <b>{r.reference}</b><span>{r.label}</span>
+        {partial?<label>À livrer <input type="number" disabled={busy} min="0" max={r.quantity} step="1" aria-label={'Quantité '+r.reference}
+          value={draft.quantities[r.id]} onChange={e=>setDraft({...draft,quantities:{...draft.quantities,[r.id]:e.target.value===''?'':Number(e.target.value)}})}/> / {r.quantity}</label>:<b>Qté {r.quantity}</b>}
+      </div>)}</div>
+      {lines.length>4&&<div className="bureau-tabs"><button disabled={!page} onClick={()=>setPage(page-1)}>Précédent</button>
+        {page+1} / {Math.ceil(lines.length/4)}<button disabled={(page+1)*4>=lines.length} onClick={()=>setPage(page+1)}>Suivant</button></div>}
+      <div className="bl-fields">{field('client_name','Destinataire',180)}{field('delivery_address','Adresse de livraison',450)}{field('contact_phone','Téléphone (facultatif)',50)}</div>
+      <p>{order.revision!==draft.expected_revision?'Dossier modifié. Fermez puis rouvrez Livraisons.':invalid?'Vérifiez les quantités de chaque page.':(total-count)+' pièce(s) en reliquat · Vérifiez le destinataire et l’adresse avant validation.'}</p>
+      {error&&<p role="alert">{error}</p>}
+      <div className="bureau-row">
+        <button disabled={busy||invalid} onClick={()=>send(true)}>Afficher le PDF</button>
+        <button className="bureau-primary" disabled={busy||invalid||!draft.delivery_address?.trim()||!draft.client_name?.trim()} onClick={()=>send(false)}>Valider le bon de livraison</button>
+      </div>
+    </div>
   </section>;
 }
-
 export default function BureauFile({order,refresh,onOpen,deliveries,onControl,initialTab=0}) {
   const {user}=useAuth();
   const [tab,setTab]=useState(initialTab);
@@ -92,7 +103,8 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
     approved?'Visa accordé':order.status==='AWAITING_VISA'?'Visa requis':order.status==='DRAFT'?'Brouillon':'Sans visa';
   const issues=deliveries?.filter(d=>['ISSUE','RETURNED'].includes(d.status)).length;
   const missing=deliveries?.some(d=>d.status==='DELIVERED'&&(!d.proof||!d.signed));
-  const shipping=!deliveries?'Indisponible':!deliveries.length?'Aucun bon lié':issues?'Incident ou retour':missing?'Preuve à vérifier':
+  const pending=approved&&deliveries&&hasRemainder(order,deliveries);
+  const shipping=pending?(deliveries.length?'Reliquat à préparer':'Brouillon à valider'):!deliveries?'Indisponible':!deliveries.length?'Aucun bon lié':issues?'Incident ou retour':missing?'Preuve à vérifier':
     deliveries.filter(d=>d.status==='DELIVERED').length+' / '+deliveries.length+' bons livrés';
   const date=v=>v?.slice(0,10).split('-').reverse().join('/');
   const checks=review?.quality_checks||[];
@@ -134,19 +146,20 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
       <div className="bureau-tabs"><button onClick={()=>setTab(5)}>Consulter les livraisons</button></div>
     </div>}
     {tab===5 && <div className="bf-detail">
-      <div className="bureau-row"><h3>{shipping}</h3><button onClick={()=>setTab(3)}>Contrôle · {quality}</button>
+      <div className="bureau-row bl-heading"><h3>{shipping}</h3><button onClick={()=>setTab(3)}>Contrôle · {quality}</button>
         <Link className="bureau-primary" to="/manager?view=logistics&logisticsMenu=ship">Ouvrir la logistique</Link></div>
       {!approved&&<p className="orange">Visa atelier à vérifier avant toute expédition.</p>}
-      {approved&&!held.length&&deliveries&&['ADMIN','MANAGER'].includes(user.role)&&
-        <DeliveryForm order={order} refresh={refresh} available={positions.filter(p=>p.quantity>0&&!deliveries.some(d=>d.positionId===p.id))}/>}
+      {pending&&!held.length&&['ADMIN','MANAGER'].includes(user.role)&&
+        <DeliveryForm key={deliveries.map(d=>d.id).join('-')} order={order} refresh={refresh}/>}
       {!deliveries?<p>Logistique indisponible.</p>:deliveries.length?deliveries.map(d=><div key={d.id} className="bureau-row">
-        <strong>{d.title}<br/>Position {positions.find(p=>p.id===d.positionId)?.reference}</strong>
+        <strong>{d.title}<br/>{d.lines?.length?d.lines.map(l=>l.reference+' × '+l.quantity).join(' · '):'Position '+positions.find(p=>p.id===d.positionId)?.reference}</strong>
         <span className={d.tone}><b>{{READY:'Prêt',ASSIGNED:'Planifié',IN_TRANSIT:'En route',DELIVERED:'Livré',ISSUE:'Incident',RETURNED:'Retour'}[d.status]||'À vérifier'}</b><br/>{d.detail}</span>
         <span>{date(d.planned)||'Date à préciser'}<br/>{d.driver||'Chauffeur à préciser'}</span>
         <span>{d.signed?'Signé le '+date(d.signed):'Signature non datée'}<br/>{d.proof?'Justificatif référencé':'Justificatif absent'}</span>
+        {d.status==='READY'&&approved&&<Link className="bureau-primary" to={'/manager?view=logistics&logisticsMenu=ship&bon='+d.id}>Planifier la livraison</Link>}
         {d.title?.startsWith('BL-AT-')&&<button onClick={()=>openPdfWithFeedback('/v2/pdf/delivery-note/'+d.id)}>Voir le PDF</button>}
         {Number.isInteger(d.saleId)&&userHasPermission(user,'SALES_VIEW')&&<Link to={'/sales/'+d.saleId}>Commande commerciale</Link>}
-      </div>):<p>Aucun bon de livraison directement lié aux positions de ce dossier. Vérifiez les bons existants en logistique.</p>}
+      </div>):pending?null:<p>Aucun bon de livraison directement lié aux positions de ce dossier. Vérifiez les bons existants en logistique.</p>}
       {!!deliveries?.length&&<p>Seuls les bons liés aux positions figurent ici. Vérifiez les réserves et les justificatifs dans la logistique avant clôture.</p>}
     </div>}
     {tab===4 && (pdf ? <>{sheet && <div className="bureau-tabs">

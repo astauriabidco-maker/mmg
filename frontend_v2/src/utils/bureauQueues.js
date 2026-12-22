@@ -53,7 +53,7 @@ export function deliveryRows(payload) {
       if (n.blockers?.includes('ADDRESS_MISSING')) flags.push('Adresse manquante');
       if (n.status === 'DELIVERED' && !n.signature_path) flags.push('Signature non jointe');
       if (n.status === 'RETURNED') flags.push('Retour');
-      return {id:n.note_id,saleId:n.sale_order_id,positionId:n.order_id,status:n.status,planned:n.planned_date,driver:n.driver_name,signed:n.signed_at,proof:!!n.signature_path,active:n.next_action !== "CLOSE" || (n.status === "DELIVERED" && !n.signature_path),title:n.reference,
+      return {id:n.note_id,saleId:n.sale_order_id,lines:n.workshop_lines,positionId:n.order_id,status:n.status,planned:n.planned_date,driver:n.driver_name,signed:n.signed_at,proof:!!n.signature_path,active:n.next_action !== "CLOSE" || (n.status === "DELIVERED" && !n.signature_path),title:n.reference,
         detail:[actions[n.next_action],...flags,n.route_reference].filter(Boolean).join(' · ') || n.status,
         tone:n.priority === 'CRITICAL' || flags.length ? 'red' : n.priority === 'URGENT' || n.next_action === 'ARCHIVE_PROOF' ? 'orange' : ''};
     });
@@ -68,4 +68,13 @@ export function fleetRows(payload) {
       detail:[states[v.status] || v.status,alert].filter(Boolean).join(' · '),
       tone:hold || ['blocked','incident'].includes(v.status) ? 'red' : v.pending_review || v.status === 'review' ? 'orange' : ''};
   });
+}
+
+export function hasRemainder(order,notes) {
+  const used=new Map();
+  for(const note of notes){
+    if(note.lines?.length)for(const l of note.lines)used.set(l.id,(used.get(l.id)||0)+l.quantity);
+    else used.set(note.positionId,Infinity);
+  }
+  return order.positions.some(p=>p.quantity>(used.get(p.id)||0));
 }

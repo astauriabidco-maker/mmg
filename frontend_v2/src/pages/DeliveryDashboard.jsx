@@ -79,6 +79,17 @@ export default function DeliveryDashboard() {
         fetchData();
     }, []);
 
+    const requestedNote = searchParams.get('bon');
+    const openedNote = React.useRef(null);
+    useEffect(() => {
+        if (!requestedNote || openedNote.current === requestedNote) return;
+        const note = readyNotes.find(n => String(n.id) === requestedNote);
+        if (!note) return;
+        openedNote.current = requestedNote;
+        setNewRouteData(prev => ({ ...prev, note_ids: [note.id] }));
+        setShowNewRouteModal(true);
+    }, [requestedNote, readyNotes]);
+
     const fetchData = async () => {
         setIsLoading(true);
         try {

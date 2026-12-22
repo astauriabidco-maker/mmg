@@ -1520,12 +1520,8 @@ def create_final_invoice(
         raise HTTPException(status_code=400, detail="La facture finale nécessite une livraison client validée.")
 
     production_orders = db.query(models.Order).filter(models.Order.sale_order_id == sale.id).all()
-    delivered_ids = {
-        note.order_id for note in db.query(models.DeliveryNote).filter(
-            models.DeliveryNote.sale_order_id == sale.id,
-            models.DeliveryNote.status == "DELIVERED",
-        ).all()
-    }
+    from ..services.workshop_delivery import delivered_ids as completed_orders
+    delivered_ids = completed_orders(db, sale.id, production_orders)
     if production_orders and any(order.id not in delivered_ids for order in production_orders):
         raise HTTPException(409, "La facture finale nécessite la livraison de tous les ouvrages.")
 

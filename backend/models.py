@@ -2737,6 +2737,7 @@ class DeliveryRoute(Base):
     notes = relationship("DeliveryNote", back_populates="route")
 
 class DeliveryNote(Base):
+    workshop_manifest = Column(JSON(none_as_null=True), nullable=True)
     __tablename__ = "delivery_notes"
     issuer_snapshot = Column(JSON(none_as_null=True), nullable=True)
     id = Column(Integer, primary_key=True, index=True)
