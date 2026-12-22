@@ -1,3 +1,4 @@
+import { useKioskInactivity } from '../utils/useKioskInactivity';
 import React, { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { People, WorkFilters, WorkList } from './WorkshopWorkList';
@@ -432,27 +433,13 @@ export function InternalActivitiesOperator({ embedded = false, workshop, onDraft
     const personalBoard = embedded && workshop === 'PLIAGE';
     const StationIcon = selected?.station_code === 'PLIAGE_COUPE' ? Scissors : Layers;
     const Heading = embedded ? 'h2' : 'h1';
-    const clockLock = useRef(false);
-    clockLock.current = writer.locked;
     useEffect(() => { onDraftChange?.({ dirty: Boolean(reasonAction), busy: writer.locked }); }, [reasonAction, writer.locked, onDraftChange]);
 
-    useEffect(() => {
-        if (!user?.kiosk) return undefined;
-        let lastActivity = Date.now();
-        const activity = () => { lastActivity = Date.now(); };
-        const events = ['pointerdown', 'keydown', 'wheel'];
-        for (const event of events) window.addEventListener(event, activity);
-        const timer = window.setInterval(() => {
-            if (!clockLock.current && Date.now() - lastActivity >= 90000) {
-                logout();
-                navigate('/atelier', { replace: true });
-            }
-        }, 1000);
-        return () => {
-            window.clearInterval(timer);
-            for (const event of events) window.removeEventListener(event, activity);
-        };
-    }, [user?.username, user?.kiosk, navigate, logout]);
+    useKioskInactivity(user, () => {
+        if (writer.locked) return;
+        logout();
+        navigate('/atelier', { replace: true });
+    });
 
     const can = permission => userHasPermission(user, permission);
     function act(action, reason) {
