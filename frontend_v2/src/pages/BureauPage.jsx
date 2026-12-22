@@ -72,12 +72,12 @@ export default function BureauPage(){
     for(const o of workshop.data.orders.values()){
       if(!o.visa?.approved||o.visa.rework||o.positions.some(p=>p.technical_hold)||['DRAFT','CANCELLED'].includes(o.status))continue;
       if(hasRemainder(o,delivery.data))drafts.push({id:'draft-'+o.id,positionId:o.positions[0].id,
-        title:o.reference,detail:'Livraisons à préparer · Brouillon à valider',tone:'orange'});
+        title:o.reference,detail:'Livraisons à préparer · Brouillon à valider',tone:''});
     }
   }
   const tiles=entries.map(([key,title,Icon,label])=>{
     const source=key==='delivery'?delivery:key==='fleet'?fleet:workshop;
-    const rows=source.isError?null:key==='delivery'?source.data?.filter(d=>d.active):key==='fleet'?source.data:source.data?.[key];
+    const rows=source.isError?null:key==='delivery'?source.data?.filter(d=>d.active).concat(drafts):key==='fleet'?source.data:source.data?.[key];
     const sorted=rows && [...rows].sort((a,b)=>rank[a.tone]-rank[b.tone]);
     const urgent=sorted?.filter(r=>r.tone).length;
     return {key,title,Icon,label,rows:sorted,urgent,source};

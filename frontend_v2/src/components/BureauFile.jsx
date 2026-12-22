@@ -79,7 +79,7 @@ function DeliveryForm({order,refresh}) {
       {lines.length>4&&<div className="bureau-tabs"><button disabled={!page} onClick={()=>setPage(page-1)}>Précédent</button>
         {page+1} / {Math.ceil(lines.length/4)}<button disabled={(page+1)*4>=lines.length} onClick={()=>setPage(page+1)}>Suivant</button></div>}
       <div className="bl-fields">{field('client_name','Destinataire',180)}{field('delivery_address','Adresse de livraison',450)}{field('contact_phone','Téléphone (facultatif)',50)}</div>
-      <p>{order.revision!==draft.expected_revision?'Dossier modifié. Fermez puis rouvrez Livraisons.':invalid?'Vérifiez les quantités de chaque page.':(total-count)+' pièce(s) en reliquat · Vérifiez le destinataire et l’adresse avant validation.'}</p>
+      <p>{order.revision!==draft.expected_revision?'Dossier modifié. Fermez puis rouvrez Livraisons.':invalid?'Vérifiez les quantités de chaque page.':(total===count?'Livraison complète':(total-count)+(total-count===1?' pièce restante':' pièces restantes'))+' · Vérifiez le destinataire et l’adresse avant validation.'}</p>
       {error&&<p role="alert">{error}</p>}
       <div className="bureau-row">
         <button disabled={busy||invalid} onClick={()=>send(true)}>Afficher le PDF</button>
@@ -157,7 +157,7 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
         <span>{date(d.planned)||'Date à préciser'}<br/>{d.driver||'Chauffeur à préciser'}</span>
         <span>{d.signed?'Signé le '+date(d.signed):'Signature non datée'}<br/>{d.proof?'Justificatif référencé':'Justificatif absent'}</span>
         {d.status==='READY'&&approved&&<Link className="bureau-primary" to={'/manager?view=logistics&logisticsMenu=ship&bon='+d.id}>Planifier la livraison</Link>}
-        {d.title?.startsWith('BL-AT-')&&<button onClick={()=>openPdfWithFeedback('/v2/pdf/delivery-note/'+d.id)}>Voir le PDF</button>}
+        {d.title?.startsWith('BL-AT-')&&(approved||d.status==='DELIVERED')&&<button onClick={()=>openPdfWithFeedback('/v2/pdf/delivery-note/'+d.id)}>Voir le PDF</button>}
         {Number.isInteger(d.saleId)&&userHasPermission(user,'SALES_VIEW')&&<Link to={'/sales/'+d.saleId}>Commande commerciale</Link>}
       </div>):pending?null:<p>Aucun bon de livraison directement lié aux positions de ce dossier. Vérifiez les bons existants en logistique.</p>}
       {!!deliveries?.length&&<p>Seuls les bons liés aux positions figurent ici. Vérifiez les réserves et les justificatifs dans la logistique avant clôture.</p>}
