@@ -19,6 +19,9 @@ DEFAULT_STATIONS = [
 
 
 def seed_default_stations(db: Session, verbose: bool = False):
+    # Bootstrap a fresh installation only. A missing station may be a deliberate edit.
+    if db.query(models.Station.id).first() is not None:
+        return 0
     created = 0
     for code, name, mat, idx in DEFAULT_STATIONS:
         exists = db.query(models.Station).filter(models.Station.code == code).first()
