@@ -384,8 +384,9 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
     const canViewAtelier = ['PROD_VIEW', 'PROD_EDIT', 'planning:assign'].some(permission => userHasPermission(user, permission));
     const bureauId = canEdit && new URLSearchParams(window.location.search).get('bureauId');
     const fromBureau = bureauId && /^[1-9]\d*$/.test(bureauId);
-    const [workspace, setWorkspace] = useState(fromBureau ? 'bureau' : null);
-    const [materialFilter,setMaterial]=useState('ALL');
+    const folding = canEdit && canAssign && !fromBureau && new URLSearchParams(window.location.search).get('activite') === 'PLIAGE';
+    const [workspace, setWorkspace] = useState(folding ? 'atelier' : fromBureau ? 'bureau' : null);
+    const [materialFilter,setMaterial]=useState(folding ? 'PLIAGE' : 'ALL');
     const [guideRequested, setGuideRequested] = useState(true);
     const [coordinationBusy,setCoordinationBusy]=useState(false);
     const [bureauLayout,setBureauLayout]=useState('liste');

@@ -9,6 +9,7 @@ import WorkshopBureauDialog from '../components/WorkshopBureauDialog';
 import BureauFile from '../components/BureauFile';
 import WorkshopImportDialog from '../components/WorkshopImportDialog';
 import {workshopQueues,deliveryRows,fleetRows} from '../utils/bureauQueues';
+import BureauPlanning from '../components/BureauPlanning';
 import './bureau.css';
 
 const entries=[
@@ -33,8 +34,7 @@ function useSource(name,path,transform,enabled=true){
 }
 function queues(rows){
   const data=workshopQueues(rows);
-  const dates=new Map(rows.map(o=>[o.id,o.due_date||'9999']));
-  data.planning.sort((a,b)=>dates.get(a.id).localeCompare(dates.get(b.id)));
+  data.orders=new Map(rows.map(o=>[o.id,o]));
   data.references = rows.map(({id,reference})=>({id,reference}));
   data.visuals = new Map(rows.map(o=>[o.id,{
     revision:o.revision,
@@ -76,7 +76,7 @@ export default function BureauPage(){
   const selected=tiles.find(t=>t.key===params.get('file')&&t.key!=='import');
   const alert=tiles.find(t=>t.key==='alerts').rows?.[0];
   const open=id=>setParams({...Object.fromEntries(params),dossier:String(id)});
-  const back=()=>setParams(id&&selected?{file:selected.key}:{});
+  const back=()=>{const next=new URLSearchParams(params);next.delete('dossier');setParams(id&&selected?next:{});};
   const refresh=()=>sources.forEach(q=>q.refetch());
   return <div className="office-mmg">
     <header><img src={logo} alt="MMG"/><button onClick={()=>setParams({})}>Accueil Bureau</button>
@@ -86,6 +86,9 @@ export default function BureauPage(){
       <div className="bureau-row"><h1>{id?'Fiche chantier':selected?.title||'Piloter les chantiers'}</h1>
         {id||selected?<button onClick={back}>{id&&selected?'Retour à la liste':'Retour à l’accueil'}</button>:<Link to={dispatch}>Toutes les commandes</Link>}</div>
       {id ? detail.isError||!detail.data?<p role="status">{state(detail)}</p>:<BureauFile onControl={()=>setControl(detail.data)} key={id} order={withApprovedVisuals(detail.data,workshop.isError?null:workshop.data?.visuals)} deliveries={delivery.isError?null:delivery.data?.filter(d=>detail.data.positions.some(p=>p.id===d.positionId))} onOpen={()=>navigate(dispatch+'&bureauId='+id)}/>
+      :selected && ['planning','tracking'].includes(selected.key) && selected.rows ?
+        <BureauPlanning key={selected.key} rows={selected.rows} orders={workshop.data.orders}
+          tracking={selected.key==='tracking'} open={open} refresh={()=>workshop.refetch()}/>
       :selected?<section className="bureau-panel">
         <div className="bureau-row"><h2>{selected.label} {selected.rows && '· '+selected.rows.length}</h2>
           <Link className="bureau-primary" to={links[selected.key]||dispatch}>{selected.key==='fleet'?'Gérer le parc':selected.key==='delivery'?'Ouvrir la logistique':'Commandes atelier'}</Link></div>
