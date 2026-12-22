@@ -20,7 +20,7 @@ import {
 import api, { API_BASE_URL } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import './logistics-workspace.css';
-import { logisticsError, routePayload } from '../utils/logistics';
+import { logisticsError, routePayload, mergeLogisticsNotes } from '../utils/logistics';
 
 const LOGISTICS_VIEWS = {
     ship: { label: 'À expédier', eyebrow: 'File opérationnelle', icon: Package },
@@ -163,12 +163,7 @@ export default function DeliveryDashboard() {
         return () => { document.body.style.overflow = previousOverflow; dialog.removeEventListener('keydown', handleKey); if (opener?.isConnected) opener.focus(); };
     }, [showNewRouteModal, Boolean(editingNote), Boolean(inspectingNote)]);
 
-    const allNotes = useMemo(() => {
-        const byId = new Map();
-        readyNotes.forEach(note => byId.set(note.id, note));
-        routes.forEach(route => (route.notes || []).forEach(note => byId.set(note.id, { ...note, route })));
-        return Array.from(byId.values()).sort((a, b) => String(a.reference || '').localeCompare(String(b.reference || '')));
-    }, [readyNotes, routes]);
+    const allNotes = useMemo(() => mergeLogisticsNotes(readyNotes, routes, queue.items || []), [readyNotes, routes, queue]);
 
     const queueItems = queue.items || [];
     const queueSummary = queue.summary || {};

@@ -84,3 +84,11 @@ def test_renamed_vehicle_and_driver_still_conflict(isolated_client):
  option=c.get('/v2/logistics/dispatch-options?planned_date=2090-05-12',headers=auth()).json()['vehicles'][0]
  assert not option['available'] and not option['drivers'][0]['available']
 
+def test_orphan_return_queue_keeps_details(isolated_client):
+ c,f=isolated_client;v,d,_,n,_=seed(f)
+ with f() as db:
+  note=db.get(m.DeliveryNote,n);note.status='RETURNED';note.delivery_notes='Colis endommagé fictif';db.commit()
+ response=c.get('/v2/logistics/queue',headers=auth());assert response.status_code==200
+ item=next(x for x in response.json()['items'] if x['note_id']==n)
+ assert item['route_id'] is None and item['status']=='RETURNED' and item['delivery_notes']=='Colis endommagé fictif'
+

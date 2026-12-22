@@ -85,6 +85,7 @@ def _serialize_queue_item(note: models.DeliveryNote) -> dict:
         "client_name": note.client_name,
         "delivery_address": note.delivery_address,
         "contact_phone": note.contact_phone,
+        "delivery_notes": note.delivery_notes,
         "status": status,
         "route_id": route.id if route else None,
         "route_reference": route.reference if route else None,
