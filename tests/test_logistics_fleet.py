@@ -70,7 +70,19 @@ def test_route_lifecycle_and_current_availability(isolated_client):
  with f() as db:db.get(Vehicle,v).status='available';db.commit()
  created=c.post('/v2/logistics/routes',json=payload(v,d,n),headers=auth());assert created.status_code==200
  route_id=created.json()['id']
- assert c.post(f'/v2/logistics/routes/{route_id}/start',headers=auth()).status_code==200
+ from backend.services import workshop_dispatch_auto as auto
+ from unittest.mock import patch
+ assert c.post(f'/v2/logistics/routes/{route_id}/start',headers=auth()).status_code==409
+ with f() as db:
+  r=db.get(m.DeliveryRoute,route_id)
+  assert auto.job(db,r).assignee_id==d
+  with patch.object(auto,'today',return_value=r.planned_date.date()):
+   auto.depart(db,r,db.get(Vehicle,v),db.get(m.User,d))
+  db.commit()
+  assert auto.job(db,r).status=='IN_PROGRESS'
+  auto.returned(db,r.id)
+  db.commit()
+  assert auto.job(db,r).status=='COMPLETED'
  assert c.post(f'/v2/logistics/routes/{route_id}/start',headers=auth()).status_code==409
  assert c.post(f'/v2/logistics/notes/{n}/deliver',headers=auth()).status_code==200
  with f() as db:assert db.get(m.DeliveryRoute,route_id).status=='COMPLETED'

@@ -238,6 +238,8 @@ app.include_router(fleet.router)
 app.include_router(workshop_kiosk.router)
 app.include_router(password_recovery.router)
 app.include_router(v2_workshop.router)
+from .routers import workshop_subcontract
+app.include_router(workshop_subcontract.router)
 app.include_router(workshop_internal_activities.router)
 app.include_router(v2_workshop_imports.router)
 app.include_router(v2_schedule.router)

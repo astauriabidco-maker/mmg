@@ -79,8 +79,11 @@ def freeze(db, batch):
                            "quality_revision": config["revision"]}
 
 
-def validate_checks(batch, payload, result):
-    rules = (batch.bureau_review or {}).get("quality_checks")
+def validate_checks(batch, payload, result, rules=None):
+    if rules is None:
+        rules = (batch.bureau_review or {}).get("quality_checks")
+    if rules == []:
+        w.fail("Aucun contrôle configuré pour cet atelier.", 422)
     required = {r["id"] for r in rules if r["required"]} if rules else w.supervision.CHECKS
     allowed = {r["id"] for r in rules} if rules else required
     marks = payload.get("checks") or []
@@ -122,7 +125,7 @@ def assign(db, tasks, payload, result):
 
 
 def pending_for(db, username):
-    for batch in db.query(m.WorkshopBatch).filter_by(status=w.supervision.WAITING):
+    for batch in db.query(m.WorkshopBatch).filter(m.WorkshopBatch.status.in_((w.supervision.WAITING, "IN_PROGRESS"))):
         job = w.supervision.approval(batch).get("rework") or {}
         if job.get("operator") == username and job.get("state"):
             yield batch, job
@@ -158,7 +161,7 @@ def transition(db, order_id, payload, current_user):
             w.fail("Identifiant déjà utilisé")
         return previous.response
     job = dict(w.supervision.approval(batch).get("rework") or {})
-    if (batch.status != w.supervision.WAITING or job.get("operator") != user.username or
+    if (batch.status not in (w.supervision.WAITING, "IN_PROGRESS") or job.get("operator") != user.username or
             not eligible(db, user, job_tasks(db, batch, job))):
         w.fail("Reprise inaccessible", 403)
     now = w.utcnow()
@@ -178,7 +181,7 @@ def transition(db, order_id, payload, current_user):
         job.update(state="SUBMITTED", correction=note, ended_at=w.iso(now),
                    seconds=max(0, int((now-start).total_seconds())))
     w.touch(db, batch, payload["expected_revision"], user.username)
-    w.supervision.set_approval(batch, {"rework":job})
+    w.supervision.set_approval(batch, {**w.supervision.approval(batch), "rework": job})
     result = dict(job, action="rework_"+action, by=user.username, at=w.iso(now),
                   revision=batch.revision, note=job.get("correction",job["note"]))
     db.add(m.WorkshopEvent(request_id=payload["request_id"], task_id=job["task_ids"][0],

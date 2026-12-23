@@ -1,3 +1,4 @@
+import WorkshopSubcontract from './WorkshopSubcontract';
 import BureauMatrix from './BureauMatrix';
 import {hasRemainder} from '../utils/bureauQueues';
 import api from '../services/api';
@@ -98,13 +99,17 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
   const tasks=positions.flatMap(p=>p.operations.map(t=>({p,t})));
   const review=order.bureau_review;
   const visa=review?.workshop_visa || order.visa || {};
+  const signedByPosition=visa.position_visas||{};
+  const visaCount=Object.keys(signedByPosition).length;
   const redo=visa.rework;
   const approved=!!visa.approved&&!redo;
   const quality=redo?({RUNNING:'Reprise en cours',SUBMITTED:'Reprise à vérifier'}[redo.state]||'Reprise demandée'):
-    approved?'Visa accordé':order.status==='AWAITING_VISA'?'Visa requis':order.status==='DRAFT'?'Brouillon':'Sans visa';
+    approved?'Visa accordé':visaCount?'Visa partiel · '+visaCount+' / '+positions.length:order.status==='AWAITING_VISA'?'Visa requis':order.status==='DRAFT'?'Brouillon':'Sans visa';
   const issues=deliveries?.filter(d=>['ISSUE','RETURNED'].includes(d.status)).length;
-  const missing=deliveries?.some(d=>d.status==='DELIVERED'&&(!d.proof||!d.signed));
-  const pending=approved&&deliveries&&hasRemainder(order,deliveries);
+  const missing=deliveries?.some(d=>d.status==='DELIVERED'&&(!d.proof||!d.signed&&!d.receipt));
+  const readyPositions=positions.filter(p=>(approved||signedByPosition[p.id])&&!p.technical_hold);
+  const covered=d=>d.lines?.length?d.lines.every(l=>readyPositions.some(p=>p.id===l.id)):approved;
+  const pending=deliveries&&hasRemainder({...order,positions:readyPositions},deliveries);
   const shipping=pending?(deliveries.length?'Reliquat à préparer':'Brouillon à valider'):!deliveries?'Indisponible':!deliveries.length?'Aucun bon lié':issues?'Incident ou retour':missing?'Preuve à vérifier':
     deliveries.filter(d=>d.status==='DELIVERED').length+' / '+deliveries.length+' bons livrés';
   const date=v=>v?.slice(0,10).split('-').reverse().join('/');
@@ -121,6 +126,7 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
     <div className="bureau-row"><div><h2>{order.reference} · AT-{order.id}</h2>
       <p>{order.client_name || 'Client non renseigné'} · {workshopStatusLabel(order.status)} · Révision {order.revision}</p>
       <p>Fin atelier {order.due_date?.slice(0,10).split('-').reverse().join('/') || 'non renseignée'} · Priorité {workshopPriorityLabel(order.priority)}</p></div>
+      {!['DRAFT','CANCELLED'].includes(order.status)&&<WorkshopSubcontract orderId={order.id} onChange={refresh}/>}
       {order.status==='DRAFT' ? <button className="bureau-primary" onClick={onControl}>3 sur 3 · Contrôle Bureau</button>
         : <button className="bureau-primary" onClick={onOpen}>Gérer le dossier</button>}</div>
     <div className="bureau-tabs">{sections.map((s,i)=><button key={s} aria-pressed={tab===i} data-attention={i===3?!!redo||order.status==='AWAITING_VISA':i===5&&!!(issues||missing)} onClick={()=>setTab(i)}>{s}{i===3&&<small>{quality}</small>}{i===5&&<small>{shipping}</small>}</button>)}</div>
@@ -143,8 +149,15 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
         {order.status!=='DRAFT'&&<button className="bureau-primary" onClick={onOpen}>Ouvrir le dossier atelier</button>}</div>
       {redo&&<><p><strong>{redo.positions?.join(', ')} · {redo.stations?.join(', ')}</strong> {redo.quantity && ' · Quantité par position '+redo.quantity} {redo.operator && ' · '+redo.operator}</p>
         <p>Motif · {redo.note}</p>{redo.correction&&<p>Correction signalée · {redo.correction}</p>}</>}
-      {(approved||redo)&&<p>{[(redo||visa).by,date((redo||visa).at),approved&&visa.note].filter(Boolean).join(' · ')}</p>}
-      {checks.length>0&&<ul>{checks.map(c=><li key={c.id}><b>{c.label}</b>
+      {visaCount>0&&positions.map(p=>{
+        const signature=signedByPosition[p.id];
+        return <div key={p.id} className="bureau-row"><strong>{p.reference} · {p.material}</strong>
+          {signature?<div><strong>{signature.bureau?'Remplacement Bureau':'Visa atelier'} · {signature.by} · {date(signature.at)}</strong>
+            <p>{signature.note}</p><small>{checks.filter(c=>signature.checks?.includes(c.id)).map(c=>c.label).join(' · ')}</small>
+          </div>:<span>Visa en attente</span>}</div>;
+      })}
+      {(approved&&!visaCount||redo)&&<p>{[(redo||visa).by,date((redo||visa).at),approved&&visa.note].filter(Boolean).join(' · ')}</p>}
+      {!visaCount&&checks.length>0&&<ul>{checks.map(c=><li key={c.id}><b>{c.label}</b>
         {approved?(visa.checks?.includes(c.id)?'✓ Validé':'Non coché'):(c.required?'Obligatoire':'Facultatif')}{c.photo?' · Photo requise':''}</li>)}</ul>}
       <p>{order.bureau_blockers?.length || 0} point(s) de contrôle en attente · {held.length} position(s) sous blocage technique</p>
       {held.map(p=><div className="bureau-row" key={p.id}>
@@ -158,15 +171,15 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
       <div className="bureau-row bl-heading"><h3>{shipping}</h3><button onClick={()=>setTab(3)}>Contrôle · {quality}</button>
         <Link className="bureau-primary" to="/manager?view=logistics&logisticsMenu=ship">Ouvrir la logistique</Link></div>
       {!approved&&<p className="orange">Visa atelier à vérifier avant toute expédition.</p>}
-      {pending&&!held.length&&['ADMIN','MANAGER'].includes(user.role)&&
+      {pending&&['ADMIN','MANAGER'].includes(user.role)&&
         <DeliveryForm key={deliveries.map(d=>d.id).join('-')} order={order} refresh={refresh}/>}
       {!deliveries?<p>Logistique indisponible.</p>:deliveries.length?deliveries.map(d=><div key={d.id} className="bureau-row">
         <strong>{d.title}<br/>{d.lines?.length?d.lines.map(l=>l.reference+' × '+l.quantity).join(' · '):'Position '+positions.find(p=>p.id===d.positionId)?.reference}</strong>
         <span className={d.tone}><b>{{READY:'Prêt',ASSIGNED:'Planifié',IN_TRANSIT:'En route',DELIVERED:'Livré',ISSUE:'Incident',RETURNED:'Retour'}[d.status]||'À vérifier'}</b><br/>{d.detail}</span>
-        <span>{date(d.planned)||'Date à préciser'}<br/>{d.driver||'Chauffeur à préciser'}</span>
-        <span>{d.signed?'Signé le '+date(d.signed):'Signature non datée'}<br/>{d.proof?'Justificatif référencé':'Justificatif absent'}</span>
-        {d.status==='READY'&&approved&&<Link className="bureau-primary" to={'/manager?view=logistics&logisticsMenu=ship&bon='+d.id}>Planifier la livraison</Link>}
-        {d.title?.startsWith('BL-AT-')&&(approved||d.status==='DELIVERED')&&<button onClick={()=>openPdfWithFeedback('/v2/pdf/delivery-note/'+d.id)}>Voir le PDF</button>}
+        <span>{date(d.planned)||'Date à préciser'}<br/>{d.pickup?'Enlèvement externe':d.driver||'Chauffeur à préciser'}</span>
+        <span>{d.receipt?'Réception · '+d.receipt.proof:d.signed?'Signé le '+date(d.signed):'Signature non datée'}<br/>{d.proof?'Justificatif référencé':'Justificatif absent'}</span>
+        {d.status==='READY'&&covered(d)&&<Link className="bureau-primary" to={'/manager?view=logistics&logisticsMenu=ship&bon='+d.id}>Planifier la livraison</Link>}
+        {d.title?.startsWith('BL-AT-')&&(covered(d)||d.status==='DELIVERED')&&<button onClick={()=>openPdfWithFeedback('/v2/pdf/delivery-note/'+d.id)}>Voir le PDF</button>}
         {Number.isInteger(d.saleId)&&userHasPermission(user,'SALES_VIEW')&&<Link to={'/sales/'+d.saleId}>Commande commerciale</Link>}
       </div>):pending?null:<p>Aucun bon de livraison directement lié aux positions de ce dossier. Vérifiez les bons existants en logistique.</p>}
       {!!deliveries?.length&&<p>Seuls les bons liés aux positions figurent ici. Vérifiez les réserves et les justificatifs dans la logistique avant clôture.</p>}

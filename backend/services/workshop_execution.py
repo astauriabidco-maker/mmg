@@ -26,6 +26,7 @@ from .workshop_bureau import assess_exceptions, bureau_blockers, completed_excep
 from . import workshop_supervision as supervision, workshop_quality as quality
 from .workshop_materials import WORKSHOP_MATERIALS
 from .workshop_route_plan import plan_route
+from . import workshop_subcontract as subcontract
 
 
 def fail(detail, status=409):
@@ -212,6 +213,7 @@ def _load_execution_snapshot(db, position_ids):
     from .workshop_lots import lot_snapshot
     lots, shared_sessions, lot_times = lot_snapshot(db, [task.id for task in tasks])
     return {
+        "subcontract": subcontract.withheld_by_task(db, [t.id for t in tasks]),
         "active_lots": lots, "shared_sessions": shared_sessions, "lot_times": lot_times,
         "route_events": {key for key, in db.query(m.WorkshopEvent.task_id).filter(
             m.WorkshopEvent.task_id.in_([t.id for t in tasks])).distinct()},
@@ -247,7 +249,7 @@ def available_quantity(db, task, snapshot=None):
             m.Planning.workshop_sequence < task.workshop_sequence,
         ).order_by(m.Planning.workshop_sequence.desc()).first()
     upstream = previous.completed_quantity if previous else task.order.quantity
-    return max(0, upstream - task.completed_quantity)
+    return max(0, upstream - task.completed_quantity - subcontract.withheld(db, task, snapshot))
 
 
 def next_operation(db, task, snapshot):
@@ -270,7 +272,7 @@ def next_operation(db, task, snapshot):
         "team": following.team,
         "status": value(following.status),
         **({"split_assignment": True} if has_quantity_shares(following) else {}),
-        "available_quantity": max(0, task.completed_quantity - following.completed_quantity),
+        "available_quantity": available_quantity(db, following, snapshot),
     }
 
 
@@ -305,7 +307,7 @@ def serialize_task(db, task, now=None, snapshot=None):
     station = (snapshot["stations"].get(task.station) if snapshot is not None
                else db.query(m.Station).filter_by(code=task.station).first())
     is_delivery = supervision.delivery(task.station, station.display_name if station else "")
-    visa_pending = is_delivery and not supervision.approval(task.order.workshop_batch).get("approved") and value(task.status) != "DONE"
+    visa_pending = is_delivery and task.order_id not in supervision.approved_position_ids(db, task.order.workshop_batch) and value(task.status) != "DONE"
     available = 0 if visa_pending else available_quantity(db, task, snapshot)
     active_operator = None
     if active:
@@ -364,6 +366,7 @@ def serialize_task(db, task, now=None, snapshot=None):
             "status": status, "assigned_to": task.assigned_to, "team": task.team,
             "priority": task.priority, "quantity": task.order.quantity,
             "completed_quantity": task.completed_quantity, "available_quantity": available,
+            **({"subcontract_pending": held} if (held := subcontract.withheld(db, task, snapshot)) else {}),
             "next_operation": next_operation(db, task, snapshot),
             "active_seconds": seconds, "estimated_minutes": task.estimated_minutes,
             "autonomous_allowed": bool(task.autonomous_allowed),
@@ -503,7 +506,7 @@ def configured_route(snapshot, position, tasks):
     material = value(position.material)
     if position.position_type == "ACCESSORY" or material not in WORKSHOP_MATERIALS:
         return {}
-    stations = [s for s in snapshot["stations"].values() if value(s.material) == material and not getattr(s, "archived_at", None)]
+    stations = [s for s in snapshot["stations"].values() if value(s.material) == material and not getattr(s, "archived_at", None) and not supervision.delivery(s.code, s.display_name)]
     configured = [{"code": s.code, "name": s.display_name, "optional": is_optional_sav(s.code)} for s in stations]
     return {"configured_route": configured,
             "route_changed": [s.code for s in stations if not is_optional_sav(s.code)] != [t.station for t in tasks]}
@@ -511,15 +514,33 @@ def configured_route(snapshot, position, tasks):
 
 def bureau_route(batch, snapshot, position):
     tasks = snapshot["operations"].get(position.id, [])
+    if any(t.id in snapshot.get("subcontract", {}) for t in tasks):
+        return {"route_candidate": False, "route_reason": "Sous-traitance en cours."}
     route = configured_route(snapshot, position, tasks)
     return plan_route(batch, tasks, snapshot, route.get("configured_route", []),
-                      supervision.approval(batch).get("approved"), supervision.delivery, digest)
+                      position.id in supervision.approved_position_ids(None, batch), supervision.delivery, digest)
 
 
 def historical_station(code):
     label = (code or "").partition("_")[2]
     return {"CONTROLE": "Contrôle", "EMBALLAGE": "Emballage", "SOUDURE": "Soudure",
             "VITRAGE": "Vitrage", "LIVRAISON_ENLEVEMENT": "Livraison / Enlèvement"}.get(label, code)
+
+
+def shipping_progress(db, batch, positions):
+    """Minimal counts, only on the supervisor's visible positions."""
+    totals = {}
+    if supervision.approval(batch):
+        ids = [p.id for p in batch.positions]
+        for n in db.query(m.DeliveryNote).filter(m.DeliveryNote.order_id.in_(ids),
+                                                m.DeliveryNote.status != "CANCELLED"):
+            manifest = n.workshop_manifest or {}
+            for line in manifest.get("lines", []):
+                if line["id"] in positions:
+                    mode = "Enlèvement externe" if manifest.get("pickup") else "Livraison MMG" if n.route_id else "Bon préparé"
+                    key = (mode, n.status)
+                    totals[key] = totals.get(key, 0) + line["quantity"]
+    return [dict(mode=m, status=s, quantity=q) for (m, s), q in totals.items()]
 
 
 def atelier_order(db, batch, snapshot=None, position_rows=None):
@@ -535,10 +556,11 @@ def atelier_order(db, batch, snapshot=None, position_rows=None):
     ]
     public_keys = ("id", "status", "priority", "due_date", "revision", "updated_at", "updated_by",
                    "active_seconds", "shared_lot_seconds", "machine_seconds", "state", "bureau_control_required")
-    visa = supervision.approval(batch) if len(position_rows) == len(batch.positions) else {}
-    return {"quality_checks": (batch.bureau_review or {}).get("quality_checks") if len(position_rows) == len(batch.positions) else None,
+    visa = supervision.visible_approval(batch, position_rows)
+    return {"quality_checks": supervision._rules(batch, position_rows),
             "visa": visa, "whole_order": len(position_rows) == len(batch.positions),
             **{key: order[key] for key in public_keys}, "reference": workshop_reference(batch), "internal_reference": f"AT-{batch.id}",
+            "shipping": shipping_progress(db, batch, positions),
             "positions": technical_positions, "bureau_blocker_count": len(order["bureau_blockers"]),
             "has_source_visuals": any(atelier_visual_source(position) for position in position_rows)}
 
@@ -651,7 +673,12 @@ def list_scoped_orders(db, material):
         order = atelier_order(db, batch, snapshot, position_rows=positions[batch.id])
         tasks = [task for position in order["positions"] for task in position["operations"]]
         if tasks:
-            if batch.status == supervision.WAITING:
+            if order["visa"].get("approved") and all(t["status"] == "DONE" for t in tasks):
+                order["status"] = "DONE"
+            elif batch.status == supervision.WAITING or (not order["visa"].get("approved") and
+                    any(p["operations"] and all(t.get("delivery") or t["status"] == "DONE"
+                        for t in p["operations"]) and str(p["id"]) not in order["visa"].get("position_visas", {})
+                        for p in order["positions"])):
                 order["status"] = supervision.WAITING
             elif all(task["status"] == "DONE" for task in tasks):
                 order["status"] = batch.status
@@ -867,7 +894,7 @@ def create_workshop_order(db, payload, current_user):
         references.add(ref)
         stations = db.query(m.Station).filter(m.Station.material == material).order_by(
             m.Station.order_index, m.Station.id).all()
-        stations = [s for s in stations if not s.archived_at and not is_optional_sav(s.code)]
+        stations = [s for s in stations if not s.archived_at and not is_optional_sav(s.code) and not supervision.delivery(s.code, s.display_name)]
         if not stations:
             fail("Aucun parcours configuré pour ce matériau", 422)
         if position_type == "ACCESSORY":
@@ -1621,7 +1648,7 @@ def review_released_visuals(db, batch_id, payload, current_user):
     touch(db, batch, payload["expected_revision"], username=user.username)
     review["positions"] = list(rows.values())
     batch.bureau_review = {**envelope, "review": review}
-    supervision.before_revision(db, batch)
+    supervision.before_revision(db, batch, ids)
     first_task = next((task for position in batch.positions for task in operations(db, position.id)), None)
     if first_task:
         db.add(m.WorkshopEvent(request_id="atelier-visual-" + uuid4().hex, task_id=first_task.id,
@@ -1639,6 +1666,9 @@ def revise_transmitted_openings(db, batch_id, payload, current_user):
     if batch.status != "TO_ASSIGN":
         fail("Révision réservée aux dossiers transmis encore à répartir, avant tout travail atelier")
     reason = payload["reason"].strip()
+    if db.query(subcontract.Job.id).filter(subcontract.Job.batch_id == batch.id,
+                                                subcontract.Job.state != "REFUSED").first():
+        fail("Une prestation externe est rattachée à ce dossier.")
     if len(reason) < 10:
         fail("Précisez le motif de la révision technique", 422)
     by_id = {position.id: position for position in batch.positions}

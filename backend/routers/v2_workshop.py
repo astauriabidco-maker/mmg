@@ -689,6 +689,7 @@ async def finish_station_lot(anchor_id: int, action: Literal["report", "pause", 
 class SupervisionDecision(Action):
     expected_revision: StrictInt = Field(ge=1)
     action: Literal["transfer", "remove", "pause", "resolve", "hold", "send", "approve", "rework", "corrected"]
+    position_ids: list[StrictInt] | None = Field(default=None, min_length=1, max_length=1000)
     task_ids: list[StrictInt] = Field(default_factory=list, max_length=1000)
     operator: str | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=2000)

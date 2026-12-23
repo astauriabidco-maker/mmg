@@ -308,3 +308,37 @@ def test_close_without_hold(pair):
     assert not dashboard["vehicles"][0]["pending_review"]
     assert dashboard["changes"][0]["review_action"]=="close"
     login(c,pin)
+
+def test_mmg_dispatch_two_stops_one_timer(pair, monkeypatch, tmp_path):
+    from backend.services import workshop_dispatch_auto as auto
+    from datetime import datetime
+    monkeypatch.chdir(tmp_path)
+    c, pin = pair
+    with next_session(c) as db:
+        route = m.DeliveryRoute(reference='REC-TOUR', driver_name='Test', vehicle='Fourgon test',
+            planned_date=datetime.combine(auto.today(), datetime.min.time()), fleet_vehicle_id=1,
+            driver_user_id=1, status='PLANNED')
+        db.add(route)
+        db.flush()
+        for i in [1,2]:
+            db.add(m.DeliveryNote(reference=f'BL-DEMO-{i}',client_name='Client fictif',status='ASSIGNED',
+                                  delivery_address='Rue fictive',route_id=route.id))
+        db.flush()
+        auto.plan(db,route)
+        db.commit()
+        assert 'Rue fictive' not in auto.job(db,route).instructions
+    a,p=login(c,pin)
+    result=c.post('/fleet/confirm',headers=a,json=dict(report,photos=photos(c,p),reason='Livraison',route_id=1))
+    assert result.status_code==200,result.text[:100]
+    a,p=login(c,pin,'return')
+    sig=dict(signature=bitmap('PNG'))
+    assert c.post('/fleet/stops/3',headers=a,json=sig).status_code==403
+    for i in [1,2]:
+        received=c.post(f'/fleet/stops/{i}',headers=a,json=sig)
+        assert received.status_code==200,received.text[:110]
+        assert c.post(f'/fleet/stops/{i}',headers=a,json=sig).status_code==403
+    assert c.post('/fleet/confirm',headers=a,json=dict(report,photos=photos(c,p),km=140)).is_success
+    with next_session(c) as db:
+        assert db.get(m.DeliveryRoute,1).status=='COMPLETED'
+        assert db.query(m.WorkshopInternalActivity).one().status=='COMPLETED'
+        assert all(n.signature_path for n in db.query(m.DeliveryNote).all())
