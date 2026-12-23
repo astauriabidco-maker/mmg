@@ -110,7 +110,11 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
   const date=v=>v?.slice(0,10).split('-').reverse().join('/');
   const checks=review?.quality_checks||[];
   const sheet=Object.values(review?.source?.manufacturing_positions || {})[0];
-  const held=positions.filter(p=>p.technical_hold);
+  // After transmission only live holds apply, even if a draft decision remains.
+  const deferred=new Set(order.status==='DRAFT'
+    ? (review?.review?.positions || []).filter(r=>r.defer_technical_validation===true).map(r=>r.reference)
+    : []);
+  const held=positions.filter(p=>p.technical_hold || deferred.has(p.reference));
   const notes=positions.filter(p=>p.notes||p.instructions);
   const pdf=/^[a-f0-9]{64}$/.test(order.source_id||'');
   return <section className="bureau-panel" aria-label="Fiche Bureau">
@@ -123,7 +127,7 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
     {tab===0 && positions.map(p=><React.Fragment key={p.id}><div className="bureau-row position-line">
       <strong>{p.reference}</strong><span>Qté {p.quantity}</span><span>{[p.material,p.system_type,p.color].filter(Boolean).join(' · ')}</span>
       <span>{p.width && p.height ? p.width+' × '+p.height+' mm' : 'Dimensions non précisées'}</span>
-      <strong className="red">{p.technical_hold && "Blocage technique"}</strong>
+      <strong className="red">{held.includes(p) && "Blocage technique"}</strong>
       <button aria-expanded={expanded===p.id} onClick={()=>setExpanded(expanded===p.id?null:p.id)}>{expanded===p.id?'Refermer':p.visual_url?'Voir le croquis':'Caractéristiques'}</button>
     </div>{expanded===p.id && <WorkshopPositionCard position={p} order={order} day={workshopDay()} showOperations={false}/>}</React.Fragment>)}
     {tab===1 && <BureauMatrix order={order} duration={duration} operators={operators} manage={order.status==='DRAFT'?onControl:onOpen}
@@ -143,8 +147,11 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
       {checks.length>0&&<ul>{checks.map(c=><li key={c.id}><b>{c.label}</b>
         {approved?(visa.checks?.includes(c.id)?'✓ Validé':'Non coché'):(c.required?'Obligatoire':'Facultatif')}{c.photo?' · Photo requise':''}</li>)}</ul>}
       <p>{order.bureau_blockers?.length || 0} point(s) de contrôle en attente · {held.length} position(s) sous blocage technique</p>
+      {held.map(p=><div className="bureau-row" key={p.id}>
+        <strong className="red">{p.reference} · Blocage technique</strong>
+        <span>{p.technical_hold?.reasons?.join(' · ') || 'Démarrage bloqué à la transmission, en attente de validation technique du Bureau.'}</span>
+      </div>)}
       {order.bureau_blockers?.map((b,i)=><p key={i}>{b}</p>)}
-      {held.map(p=><div className="bureau-row" key={p.id}><strong>{p.reference}</strong>{p.technical_hold.reasons?.join(' · ')}</div>)}
       <div className="bureau-tabs"><button onClick={()=>setTab(5)}>Consulter les livraisons</button></div>
     </div>}
     {tab===5 && <div className="bf-detail">
