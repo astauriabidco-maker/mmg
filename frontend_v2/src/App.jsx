@@ -82,6 +82,11 @@ const DefaultDashboardRedirect = () => {
 function UserRoutes({ children }) {
     const { user } = useAuth();
     const { pathname, search } = useLocation();
+    if (user?.kiosk && user.workshopOperatorEnabled && pathname === '/workshop/tasks'
+        && new URLSearchParams(search).get('atelier') === 'AUTRES'
+        && userHasAnyRole(user, [ALU_LEAD_ROLE, ACIER_LEAD_ROLE, PVC_PLIAGE_LEAD_ROLE])) {
+        return <WorkshopTasksPage workshop="AUTRES" />;
+    }
     if (userHasAnyRole(user, [ALU_LEAD_ROLE, ACIER_LEAD_ROLE])) {
         const steel = userHasRole(user, ACIER_LEAD_ROLE);
         const home = steel ? ACIER_HOME : ALU_HOME;
