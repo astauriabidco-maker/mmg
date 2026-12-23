@@ -83,7 +83,7 @@ def catalog(db, user, workshop=None):
     configured_posts = configured_pliage_posts(db) if workshop != "AUTRES" else set()
     if scoped and not has_pliage_station(user, "cutting"):
         configured_posts.discard(security.PLIAGE_CUTTING_STATION_CODE)
-    operators = db.query(m.User).filter(m.User.role.in_(["OPERATOR", security.PVC_PLIAGE_LEAD_ROLE]),
+    operators = db.query(m.User).filter(m.User.role.in_(["OPERATOR", *security.PRODUCTION_SUPERVISOR_MATERIALS]),
                                        m.User.is_active.is_(True)).order_by(m.User.username).all()
     eligible = []
     for worker in operators:
@@ -94,7 +94,7 @@ def catalog(db, user, workshop=None):
         if eligible_operator(db, worker) and (qualified_for_scope or not scoped):
             eligible.append({"id": worker.id, "label": operator_label(worker), "username": worker.username,
                              "pliage": pliage, "pliage_cutting": cutting,
-                             "pliage_only": security.scoped_workshop_operator(worker)})
+                             "pliage_only": False})
     return {
         "categories": [
             {"code": code, "label": label, "types": [
@@ -135,10 +135,14 @@ def listings(db, user, mine, workshop=None):
             execution.require(db, user, "planning:assign", "PROD_EDIT")
     rows = (db.query(Activity, m.User).outerjoin(m.User, Activity.assignee_id == m.User.id)
             .order_by(Activity.created_at.desc(), Activity.id.desc()))
-    if scoped or workshop == "PLIAGE":
+    if user.role in security.PIN_LEAD_ROLES:
+        if not mine:
+            execution.fail("Affectation réservée au Bureau.", 403)
+        rows = rows.filter(Activity.category != "folding")
+    if workshop == "PLIAGE" or (scoped and not (mine and security.scoped_workshop_operator(user))):
         rows = rows.filter(Activity.category == "folding")
     if scoped and not has_pliage_station(user, "cutting"):
-        rows = rows.filter(Activity.activity_type == "folding")
+        rows = rows.filter((Activity.category != "folding") | (Activity.activity_type == "folding"))
     if workshop == "AUTRES":
         rows = rows.filter(Activity.category != "folding")
     if mine:
@@ -198,6 +202,8 @@ def assign_folding(db, user, payload):
 def perform(db, user, action, payload, activity_id=None):
     scoped = user.role in security.SCOPED_WORKSHOP_ROLES
     if scoped:
+        if user.role in security.PIN_LEAD_ROLES and action not in OPERATOR_ACTIONS:
+            execution.fail("Affectation réservée au Bureau.", 403)
         if action in OPERATOR_ACTIONS:
             execution.require_operator(db, user, OPERATOR_ACTIONS[action])
         elif action == "create":
@@ -237,9 +243,15 @@ def perform(db, user, action, payload, activity_id=None):
     else:
         activities = db.query(Activity).filter_by(id=activity_id)
         if scoped:
-            activities = activities.filter(Activity.category == "folding")
+            # AUTRES is personal execution only. Management stays scoped to PLIAGE.
+            if action in OPERATOR_ACTIONS and security.scoped_workshop_operator(user):
+                activities = activities.filter(Activity.assignee_id == user.id)
+                if user.role in security.PIN_LEAD_ROLES:
+                    activities = activities.filter(Activity.category != "folding")
+            else:
+                activities = activities.filter(Activity.category == "folding")
             if not has_pliage_station(user, "cutting"):
-                activities = activities.filter(Activity.activity_type == "folding")
+                activities = activities.filter((Activity.category != "folding") | (Activity.activity_type == "folding"))
         activity = activities.populate_existing().with_for_update().one_or_none()
         if activity is None:
             execution.fail("Activité interne introuvable.", 404)
@@ -281,8 +293,6 @@ def apply_transition(db, activity, user, action, payload, now):
         worker = current_operator(db, payload["operator_id"])
         if not eligible_operator(db, worker):
             execution.fail("L’opérateur sélectionné est inactif ou ne peut pas démarrer une tâche.", 422)
-        if security.scoped_workshop_operator(worker) and activity.category != "folding":
-            execution.fail("Ce chef d’atelier intervient uniquement dans l’atelier PLIAGE pour ces activités.", 422)
         if activity.category == "folding" and not has_pliage_station(worker, activity.activity_type):
             label = PLIAGE_POSTS[activity.activity_type][1]
             execution.fail(f"Cet opérateur n’est pas habilité au poste {label}.", 422)

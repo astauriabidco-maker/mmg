@@ -160,7 +160,10 @@ def authenticate_token(token: str, db: Session, *, scoped_roles=(), allow_scoped
 
 
 def get_internal_activity_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    return authenticate_token(token, db, scoped_roles=PLIAGE_SUPERVISOR_ROLES, allow_scoped_kiosk=True)
+    identity = authenticate_token(token, db, scoped_roles=SCOPED_WORKSHOP_ROLES, allow_scoped_kiosk=True)
+    if identity.get("role") in PIN_LEAD_ROLES and not identity.get("kiosk"):
+        raise HTTPException(403, "Utilisez votre PIN atelier.")
+    return identity
 
 
 def get_workshop_operator_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):

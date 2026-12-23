@@ -34,7 +34,7 @@ def test_alu_supervisor_can_assign_only_within_alu(db):
 
     for workshop in ("ALU", "PVC", "ACIER", "VOLET_ROULANT", "PLIAGE", "AUTRES"):
         users = api.get("/workshop-kiosk/operators", params={"workshop": workshop}).json()
-        assert (user_id in {entry["id"] for entry in users}) is (workshop == "ALU")
+        assert (user_id in {entry["id"] for entry in users}) is (workshop in ("ALU", "AUTRES"))
     token_response = api.post("/workshop-kiosk/token", json={"operator_id": user_id, "pin": account["pin"]})
     assert token_response.status_code == 200
     token = token_response.json()
@@ -42,6 +42,8 @@ def test_alu_supervisor_can_assign_only_within_alu(db):
     assert set(token["permissions"]) == {"PROD_VIEW", "planning:start", "planning:pause", "planning:stop", "planning:report_issue"}
     lead = {"Authorization": "Bearer " + token["access_token"]}
 
+    from test_workshop_internal_activities import check_personal_autres
+    check_personal_autres(api, admin, [(user_id, lead)])
     pvc = payload()["positions"][0]
     alu = {**pvc, "reference": "ALU-1", "material": "ALU"}
     mixed = released(db, payload(source_id="mixed-alu", reference="RECETTE-MIXTE-ALU", positions=[pvc, alu]))

@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from ..core.security import SCOPED_WORKSHOP_ROLES, get_internal_activity_user
+from ..core.security import PIN_LEAD_ROLES, SCOPED_WORKSHOP_ROLES, get_internal_activity_user
 from ..database import get_db
 from ..services import workshop_execution as execution, workshop_internal_activities as activity
 
@@ -46,6 +46,8 @@ def current_actor(db: Session = Depends(get_db), identity: dict = Depends(get_in
 
 
 def require_lead_session(identity=Depends(get_internal_activity_user)):
+    if identity.get("role") in PIN_LEAD_ROLES:
+        raise HTTPException(403, "Affectation réservée au Bureau.")
     if (identity.get("kiosk") and identity.get("role") in SCOPED_WORKSHOP_ROLES
             and identity.get("workshop_assignment") is not True):
         raise HTTPException(403, "Cette session ne donne pas accès aux affectations.")

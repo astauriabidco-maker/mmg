@@ -411,9 +411,9 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     assert {item["code"] for item in with_cutting.json()["stations"]} == {"PVC_DEBIT", station.code, security.PLIAGE_CUTTING_STATION_CODE}
     legacy_update = api.patch(access_route, headers=admin, json={"pvc_station_codes": ["PVC_DEBIT"]})
     assert {item["code"] for item in legacy_update.json()["stations"]} == {"PVC_DEBIT", station.code, security.PLIAGE_CUTTING_STATION_CODE}
-    for shop in ("PVC", "PLIAGE"):
+    for shop in ("PVC", "PLIAGE", "AUTRES"):
         assert {"id": user_id, "display_name": "MOMO"} in api.get(f"/workshop-kiosk/operators?workshop={shop}").json()
-    for shop in ("ALU", "AUTRES"):
+    for shop in ("ALU",):
         assert all(item["id"] != user_id for item in api.get(f"/workshop-kiosk/operators?workshop={shop}").json())
 
     assert api.post("/token", data={"username": username, "password": pin}).status_code == 400
@@ -467,7 +467,7 @@ def test_single_account_assigns_and_runs_own_pvc_and_folding_tasks(db):
     assert api.get(PATH + "?workshop=PLIAGE", headers=operator).json() == [assigned_folding]
     assert api.get(PATH + "?workshop=AUTRES", headers=operator).json() == []
     assert any(item["id"] == user_id for item in api.get("/workshop-kiosk/operators?workshop=PLIAGE").json())
-    assert all(item["id"] != user_id for item in api.get("/workshop-kiosk/operators?workshop=AUTRES").json())
+    assert any(item["id"] == user_id for item in api.get("/workshop-kiosk/operators?workshop=AUTRES").json())
     remove = route + "/unassign"
     request = {"revision": assigned_folding["revision"]}
     send(api, "POST", remove, legacy_session, request, expected=403)
@@ -540,3 +540,32 @@ def test_pliage_cutting_is_a_separate_station_and_uses_its_own_eligibility(clien
     started = send(client, "POST", route + "/start", WORKER, {"revision": assigned_item["revision"]})
     completed = send(client, "POST", route + "/complete", WORKER, {"revision": started["revision"]})
     assert completed["status"] == "COMPLETED"
+
+
+def check_personal_autres(api, admin, pairs):
+    from uuid import uuid4
+    path = "/v2/workshop/internal-activities"
+    for uid, headers in pairs:
+        roster = api.get(path + "/catalog?workshop=AUTRES", headers=admin).json()["operators"]
+        assert any(row["id"] == uid and not row["pliage_only"] for row in roster)
+        body = {"category":"handling", "activity_type":"unloading", "title":"Test interne", "request_id":str(uuid4())}
+        assert api.post(path, headers=headers, json=body).status_code == 403
+        job = api.post(path, headers=admin, json=body).json()
+        uri = path + "/" + str(job["id"])
+        assign = {"operator_id":uid, "request_id":str(uuid4()), "revision":1}
+        assert api.patch(uri + "/assignment", headers=headers, json=assign).status_code in (403,404)
+        assert api.patch(uri + "/assignment", headers=admin, json=assign).status_code == 200
+        team = api.get(path+"?mine=false&workshop=AUTRES", headers=headers)
+        assert team.status_code == 403 or (team.status_code == 200 and team.json() == [])
+        for other_uid, other_headers in pairs:
+            if other_uid != uid:
+                assert api.post(uri+"/start", headers=other_headers, json={"request_id":str(uuid4()), "revision":2}).status_code in (403,404)
+        assert [r["id"] for r in api.get(path+"?mine=true&workshop=AUTRES", headers=headers).json()] == [job["id"]]
+        for rev, action in enumerate(("start","block"), 2):
+            assert api.post(uri+"/"+action, headers=headers, json={"request_id":str(uuid4()),"reason":"Contrôle", "revision":rev}).status_code == 200
+        unblock = {"request_id":str(uuid4()),"reason":"Contrôle", "revision":4}
+        assert api.post(uri+"/unblock", headers=headers, json=unblock).status_code in (403,404)
+        assert api.post(uri+"/unblock", headers=admin, json=unblock).status_code == 200
+        for rev, action in enumerate(("start","complete"), 5):
+            assert api.post(uri+"/"+action, headers=headers, json={"request_id":str(uuid4()),"revision":rev}).status_code == 200
+

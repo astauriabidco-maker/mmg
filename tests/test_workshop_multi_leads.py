@@ -54,9 +54,11 @@ def test_restricted_leads_and_explicit_shutters(db):
     for workshop in ("ALU", "PVC", "ACIER", "VOLET_ROULANT", "PLIAGE", "AUTRES"):
         users = api.get("/workshop-kiosk/operators", params={"workshop": workshop}).json()
         ids = {u["id"] for u in users}
-        assert (steel_id in ids) == (workshop == "ACIER")
-        assert (multi.id in ids) == (workshop in ("PVC", "PLIAGE", "VOLET_ROULANT"))
+        assert (steel_id in ids) == (workshop in ("ACIER", "AUTRES"))
+        assert (multi.id in ids) == (workshop in ("PVC", "PLIAGE", "VOLET_ROULANT", "AUTRES"))
     activities = root + "/internal-activities"
+    from test_workshop_internal_activities import check_personal_autres
+    check_personal_autres(api, admin, [(steel_id, one), (multi.id, many)])
     from uuid import uuid4
     free = []
     for kind in ("cutting", "folding"):

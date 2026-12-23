@@ -71,9 +71,9 @@ def kiosk_operators(response: Response, db: Session = Depends(database.get_db), 
     for label in labels.values():
         counts[label.casefold()] = counts.get(label.casefold(), 0) + 1
     # Internal work is shared by all eligible operators, even before assignment.
-    # Supervisors retain their existing workshop scope.
+    # This directory is already restricted to PIN-eligible operators and dual-role leads.
     result = [{"id": user.id, "display_name": labels[user.id] if counts[labels[user.id].casefold()] == 1 else f"{labels[user.id]} ({user.username})"}
-              for user in users if (workshop is None or (workshop is Workshop.AUTRES and user.role == "OPERATOR")
+              for user in users if (workshop is None or workshop is Workshop.AUTRES
                                 or workshop in operator_workshops(user))]
     return sorted(result, key=lambda item: (item["display_name"].casefold(), item["id"]))
 
