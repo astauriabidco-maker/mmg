@@ -135,9 +135,100 @@ def get_station_ranges():
     ]
 
 
+def _station_admin(db, current_user):
+    if current_user.get("kiosk"):
+        raise HTTPException(403, "Accès Bureau requis.")
+    return _config_user(db, current_user, {"ADMIN", "SUPER_ADMIN"}, "Accès administrateur requis.")
+
+
+@router.post("/stations/retire-shutter-duplicate")
+def retire_shutter_duplicate(db: Session = Depends(get_db),
+                             current_user: dict = Depends(security.get_current_user)):
+    admin = _station_admin(db, current_user)
+    rows = db.query(models.Station).filter_by(
+        material=models.StationRange.VOLET_ROULANT, archived_at=None).order_by(
+        models.Station.id).with_for_update().all()
+    lookup = {s.code: s for s in rows}
+    old, keep = lookup.get("VR__PREPARATION"), lookup.get("VOLET_ROULANT_PREPARATION")
+    if not old or not keep or old.display_name != "Préparation" or keep.display_name != "Préparation volet roulant":
+        raise HTTPException(409, "Les postes ont changé. Vérifiez la gamme Volet roulant.")
+    old.archived_at = utcnow()
+    old.archived_by = admin.username
+    db.commit()
+    return {"archived": old.code}
+
+
+@router.post("/stations/complete/{material}/{user_id}")
+def complete_stations(material: str, user_id: int, expected: List[int],
+                      db: Session = Depends(get_db), current_user: dict = Depends(security.get_current_user)):
+    from ..services.workshop_materials import WORKSHOP_MATERIALS
+    _station_admin(db, current_user)
+    if material not in (*WORKSHOP_MATERIALS, "PLIAGE"):
+        raise HTTPException(422, "Atelier de fabrication requis.")
+    user = db.query(models.User).filter_by(id=user_id).populate_existing().with_for_update().one_or_none()
+    if not user or not user.is_active or not (user.role == "OPERATOR" or security.scoped_workshop_operator(user)):
+        raise HTTPException(409, "Compte atelier actif requis.")
+    active = db.query(models.Station).filter(models.Station.archived_at.is_(None)).order_by(
+        models.Station.id).with_for_update().all()
+    target = _station_group(active, material)
+    linked = {s.id for s in user.stations}
+    missing = [s for s in target if s.id not in linked]
+    if not missing or len(missing) == len(target) or sorted(expected) != sorted(s.id for s in missing):
+        raise HTTPException(409, "Rattachements modifiés ou atelier non autorisé. Vérifiez les postes.")
+    _validate_workshop_profile(user)
+    user.stations.extend(missing)
+    _validate_workshop_profile(user)
+    db.commit()
+    return {"added": [s.code for s in missing]}
+
+
+def _station_group(active, material):
+    return [s for s in active if (security.is_pliage_workshop_station(s)
+            if material == "PLIAGE" else s.material.value == material)]
+
+
+@router.get("/stations/coverage")
+def station_coverage(db: Session = Depends(get_db),
+                     current_user: dict = Depends(security.get_current_user)):
+    from ..services.workshop_materials import WORKSHOP_MATERIALS
+    from sqlalchemy.orm import selectinload
+    _station_admin(db, current_user)
+    active = db.query(models.Station).filter(models.Station.archived_at.is_(None)).order_by(
+        models.Station.order_index, models.Station.id).all()
+    people = db.query(models.User).options(selectinload(models.User.stations)).filter(
+        models.User.is_active.is_(True)).order_by(models.User.username).all()
+    result = {}
+    for material in (*WORKSHOP_MATERIALS, "PLIAGE"):
+        stations = _station_group(active, material)
+        coverage = []
+        for u in people:
+            lead = security.scoped_workshop_operator(u)
+            if u.role != "OPERATOR" and not lead:
+                continue
+            linked = {s.id for s in u.stations}
+            missing = [s.display_name for s in stations if s.id not in linked]
+            if len(missing) < len(stations):
+                coverage.append(dict(id=u.id, username=u.username, lead=lead, missing=missing,
+                                     pending=[s.id for s in stations if s.id not in linked]))
+        result[material] = coverage
+    return result
+
+
+@router.post("/stations/retire-defaults")
+def retire_defaults(codes: List[str], db: Session = Depends(get_db),
+                    role: str = Depends(security.require_roles("ADMIN", "MANAGER")),
+                    current_user: dict = Depends(security.get_current_user)):
+    from ..services.station_retirement import retire
+    if current_user.get("kiosk"):
+        raise HTTPException(403, "Accès Bureau requis.")
+    result = retire(db, codes, current_user["sub"])
+    db.commit()
+    return result
+
+
 @router.get("/stations", response_model=List[schemas.Station])
 def get_stations(db: Session = Depends(get_db)):
-    return db.query(models.Station).order_by(models.Station.material, models.Station.order_index).all()
+    return db.query(models.Station).filter(models.Station.archived_at.is_(None)).order_by(models.Station.material, models.Station.order_index).all()
 
 @router.post("/stations", response_model=schemas.Station)
 def create_station(station: schemas.StationCreate, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
@@ -154,7 +245,7 @@ def create_station(station: schemas.StationCreate, db: Session = Depends(get_db)
 
 @router.put("/stations/{station_id}", response_model=schemas.Station)
 def update_station(station_id: int, station: schemas.StationBase, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
-    db_station = db.query(models.Station).filter(models.Station.id == station_id).first()
+    db_station = db.query(models.Station).filter(models.Station.id == station_id, models.Station.archived_at.is_(None)).first()
     if not db_station:
         raise HTTPException(404, "Station not found")
     
@@ -167,7 +258,7 @@ def update_station(station_id: int, station: schemas.StationBase, db: Session = 
 
 @router.delete("/stations/{station_id}")
 def delete_station(station_id: int, db: Session = Depends(get_db), role: str = Depends(security.require_roles("ADMIN", "MANAGER"))):
-    db_station = db.query(models.Station).filter(models.Station.id == station_id).first()
+    db_station = db.query(models.Station).filter(models.Station.id == station_id, models.Station.archived_at.is_(None)).first()
     if not db_station:
         raise HTTPException(404, "Station not found")
     
@@ -181,7 +272,7 @@ def reorder_stations(order_map: dict, db: Session = Depends(get_db), role: str =
     Expects { station_id: new_index, ... }
     """
     for s_id, idx in order_map.items():
-        db.query(models.Station).filter(models.Station.id == int(s_id)).update({"order_index": idx})
+        db.query(models.Station).filter(models.Station.id == int(s_id), models.Station.archived_at.is_(None)).update({"order_index": idx})
     db.commit()
     return {"status": "reordered"}
 

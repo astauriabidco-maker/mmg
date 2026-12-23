@@ -1,3 +1,4 @@
+import WorkshopRoute from '../components/WorkshopRoute';
 import WorkshopQualitySettings from '../components/WorkshopQualitySettings';
 import Supervision from '../components/WorkshopSupervision';
 import WorkshopAssignmentGrid from '../components/WorkshopAssignmentGrid';
@@ -631,14 +632,14 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                     operators={operators} renderTask={renderTask} renderPosition={renderTechnical} />;
                 const waiting = positions.filter(position => position.technical_hold);
                 return <>
-                    {supervisor}
+                    <WorkshopRoute positions={positions}/>{supervisor}
                     {waiting.length > 0 && <div className="ws-await"><Alert tone="warning">
                         En attente de validation technique du Bureau · {waiting.map(position => position.reference).join(', ')}
                     </Alert></div>}
                     {canOrganize ? <ChiefAssignmentModes single={picker} grouped={stationAssignment} order={orderAssignment} /> : picker}
                 </>;
             }
-            return <div>{supervisor}{stationAssignment}{orderAssignment}{positions.map(position =>
+            return <div><WorkshopRoute positions={positions}/>{supervisor}{stationAssignment}{orderAssignment}{positions.map(position =>
                 <details key={position.id} name={`coordination-position-${order.id}`}
                     open={position.id === targetPositionId || undefined} className="mmg-coordination-position">
                     <summary>Position {position.reference} · {position.quantity} unité(s) · {position.width ?? '—'} × {position.height ?? '—'} mm</summary>
@@ -666,7 +667,7 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
                 {canEdit && order.status === 'DRAFT' && order.technical_revision && <Alert tone="warning">Révision technique à contrôler · {order.technical_revision.reason} · Par {order.technical_revision.by}. Aucune nouvelle autorisation de fabrication.</Alert>}
                 {release.variables === order.id && <div className="mt-3"><ErrorMessage error={release.error} /></div>}
                 {openBureau.variables?.order.id === order.id && <ErrorMessage error={openBureau.error} />}
-                {!bureauMode&&canAssign&&['TO_ASSIGN','ASSIGNED','IN_PROGRESS'].includes(order.status)&&<WorkshopStationAssignment order={order} operators={resourcesQuery.data?.operators||[]} disabled={ordersQuery.isError||resourcesQuery.isPending||resourcesQuery.isError} onSaved={refresh} onDirtyChange={(dirty,busy)=>trackDetail('station-lot-'+order.id,dirty,busy)}/>}
+                <WorkshopRoute positions={order.positions}/>{!bureauMode&&canAssign&&['TO_ASSIGN','ASSIGNED','IN_PROGRESS'].includes(order.status)&&<WorkshopStationAssignment order={order} operators={resourcesQuery.data?.operators||[]} disabled={ordersQuery.isError||resourcesQuery.isPending||resourcesQuery.isError} onSaved={refresh} onDirtyChange={(dirty,busy)=>trackDetail('station-lot-'+order.id,dirty,busy)}/>}
                 {!bureauMode&&canAssign&&['TO_ASSIGN','ASSIGNED','IN_PROGRESS'].includes(order.status)&&<WorkshopOrderAssignment order={order} operators={resourcesQuery.data?.operators||[]} disabled={ordersQuery.isError||resourcesQuery.isPending||resourcesQuery.isError} onSaved={refresh} onDirtyChange={(dirty,busy)=>trackDetail('order-'+order.id,dirty,busy)}/>}
                 {material!=='ALL'&&<p className="text-sm text-slate-600">{positionsForWorkshop(order,material).length} positions {workshopCodeLabel(material)} sur {order.positions?.length||0} au total · {materialsForOrder(order).map(workshopCodeLabel).join(' + ')}</p>}
                 <div className={bureauMode?"mt-4 grid items-start gap-4 2xl:grid-cols-2":"mmg-detail-positions"}>{!bureauMode&&detailDirty&&detailOrderId===order.id&&<p role="status">Des choix ne sont pas encore enregistrés.</p>}{positionsForWorkshop(order,material).map(position => <details key={position.id} className={bureauMode?"mmg-bureau-unfolded":"mmg-detail-position"} open={bureauMode||undefined} onToggle={event=>{if(event.target===event.currentTarget&&event.currentTarget.open)setDetailVisitedPositions(current=>current[position.id]?current:{...current,[position.id]:true});}}>{bureauMode?<summary hidden aria-hidden="true"/>:<summary><WorkshopOrderThumbnail position={position}/><span><strong>Position {position.reference}</strong><span>{position.quantity} unité(s){position.width!=null||position.height!=null?' · '+(position.width??'—')+' × '+(position.height??'—')+' mm':''}{position.material?' · '+workshopCodeLabel(position.material):''}</span></span><span>{positionSummary({positions:[position]}).assigned} / {positionSummary({positions:[position]}).open} postes ouverts attribués{positionSummary({positions:[position]}).blocked>0?' · Blocage à traiter':''}</span></summary>}{(bureauMode||detailVisitedPositions[position.id])&&<WorkshopPositionCard key={position.id} position={position} order={order} day={day} showOperations={!bureauMode} compactOperations={!bureauMode}

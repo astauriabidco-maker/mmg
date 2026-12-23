@@ -57,10 +57,50 @@ test('borne : le collègue suivant ne voit pas le brouillon précédent',async({
  await page.getByRole('button',{name:'Terminé sur cet écran',exact:true}).click();await enter(page,'9999');
  await expect(page.getByRole('heading',{name:'Position POSITION-B',exact:true})).toBeVisible();await expect(page.getByLabel('Quantité terminée maintenant',{exact:true})).toHaveCount(0);await expect(page.getByText('POSITION-A',{exact:false})).toHaveCount(0);expect(mutations(calls)).toEqual([]);
 });
-test('borne : retour automatique après inactivité sans pause ni déclaration',async({page})=>{
- await page.clock.install();const calls=await mock(page);await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await page.getByRole('button',{name:'Opérateur A',exact:true}).click();await enter(page);await page.clock.fastForward(91000);
- await expect(page.getByRole('heading',{name:'Bienvenue chez MMG'})).toBeVisible();expect(mutations(calls)).toEqual([]);
+test('borne opérateur · retour après 15 minutes sans interaction, sans pause ni déclaration', async ({page}) => {
+    await page.clock.install();
+    const calls = await mock(page);
+    await page.goto('/atelier');
+    await enter(page);
+    const screen = page.locator('main.mmg-operator-kiosk');
+    await page.clock.fastForward(91_000);
+    await expect(screen).toBeVisible();
+    await toggleOptions(page);
+    await expect(page.getByText(/15 min sans interaction/)).toBeVisible();
+    await toggleOptions(page);
+    await page.clock.fastForward(14 * 60_000);
+    await expect(screen).toBeVisible();
+    await page.keyboard.press('Tab');
+    await page.clock.fastForward(14 * 60_000);
+    await expect(screen).toBeVisible();
+    await page.clock.fastForward(62_000);
+    await expect(page.getByRole('heading', {name:'Bienvenue chez MMG'})).toBeVisible();
+    expect(await page.evaluate(()=>sessionStorage.getItem('mmg-kiosk-auth'))).toBeNull();
+    expect(mutations(calls)).toEqual([]);
 });
+
+for (const workshop of ['AUTRES','PLIAGE']) {
+    test('borne opérateur · délai et activité souris en ' + workshop, async ({page}) => {
+        await page.clock.install();
+        const calls = await mock(page);
+        await page.goto('/atelier');
+        await page.getByRole('button',{name:workshop,exact:true}).click();
+        await page.getByRole('button',{name:'Opérateur A',exact:true}).click();
+        await page.getByLabel('PIN personnel',{exact:true}).fill('1234');
+        await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();
+        const exit = page.getByRole('button',{name:'Terminé sur cet écran'});
+        await expect(exit).toBeVisible();
+        await page.mouse.move(30,40);
+        await page.clock.fastForward(14 * 60_000);
+        await expect(exit).toBeVisible();
+        await page.mouse.move(150,160);
+        await page.clock.fastForward(2 * 60_000);
+        await expect(exit).toBeVisible();
+        await page.clock.fastForward(13 * 60_000 + 2_000);
+        await expect(page.getByRole('heading',{name:'Bienvenue chez MMG'})).toBeVisible();
+        expect(mutations(calls)).toEqual([]);
+    });
+}
 test('borne : erreur PIN générique et nouvelle saisie sans identité exposée',async({page})=>{
  const calls=await mock(page);await page.goto('/atelier');await page.getByRole('button',{name:'PVC',exact:true}).click();await page.getByRole('button',{name:'Opérateur A',exact:true}).click();await page.getByLabel('PIN personnel',{exact:true}).fill('0000');await page.getByRole('button',{name:'Accéder à mes tâches',exact:true}).click();await expect(page.getByRole('alert')).toContainText('PIN non reconnu');await expect(page.getByLabel('PIN personnel',{exact:true})).toHaveValue('');expect(mutations(calls)).toEqual([]);
 });

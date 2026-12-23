@@ -1,7 +1,9 @@
+import WorkshopRoute from '../components/WorkshopRoute';
 import mmgLogo from '../assets/mmg-make-metal.webp';
 import WorkshopRework from '../components/WorkshopRework';
 import WorkshopOperatorLot from '../components/WorkshopOperatorLot';
 import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
+import { kioskInactivity, useKioskInactivity } from '../utils/useKioskInactivity';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -351,14 +353,9 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
     useEffect(() => {
         if (user?.kiosk) saveKioskDraft(user.username, { station, team, selectedId, dialog, reason, quantity, scrapQuantity, scrapReason, machineName });
     }, [user?.username, user?.kiosk, station, team, selectedId, dialog, reason, quantity, scrapQuantity, scrapReason, machineName]);
-    useEffect(() => {
-        if (!user?.kiosk) return undefined;
-        let lastActivity = Date.now();
-        const activity = () => { lastActivity = Date.now(); };
-        const tick = window.setInterval(() => { if (Date.now() - lastActivity >= 90000 && !busy.current && !attempt.current) returnToKiosk(); }, 1000);
-        window.addEventListener('pointerdown', activity); window.addEventListener('keydown', activity); window.addEventListener('wheel', activity);
-        return () => { window.clearInterval(tick); window.removeEventListener('pointerdown', activity); window.removeEventListener('keydown', activity); window.removeEventListener('wheel', activity); };
-    }, [user?.username, user?.kiosk]);
+    useKioskInactivity(user, () => {
+        if (!leaveBlocked) returnToKiosk();
+    });
     const next = selected?.next_operation;
     const ownNext = next && tasks.find(task => task.id === next.id);
     const canGoToNext = ownNext && (next.assigned_to === user?.username || ownNext.split_assignment) &&
@@ -489,7 +486,7 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
         <main className={`mmg-operator-simple operator-workstation operator-reference ${user?.kiosk ? 'mmg-operator-kiosk' : ''}`}>
             <header className="operator-page-header" aria-hidden={Boolean(dialog && !showReturnScreen)}>
                 <div className="operator-identity">{embedded ? <h2 className="text-2xl font-bold">Mes tâches {workshop}</h2> : <><h1 className="text-3xl font-bold">{user?.kiosk ? <img className="operator-mmg-logo" src={mmgLogo} alt="MMG" width="528" height="179" /> : 'MMG'} <span>Atelier</span></h1><span className="sr-only">Mes tâches opérateur</span></>}<p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p><p className="operator-live-state operator-connection" role="status">{!online ? 'Hors ligne — actions indisponibles' : tasksQuery.isError ? 'Synchronisation à rétablir' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</p></div>
-            <form className="operator-reference-search" onSubmit={event => { event.preventDefault(); setTaskView('all'); setStation(''); setTeam(''); setDrawerView('tasks'); taskDrawer.current?.showModal(); }}><Input aria-label="Rechercher une référence" placeholder="Référence de l’ouvrage" value={referenceSearch} onChange={event => setReferenceSearch(event.target.value)} /><Button type="submit" variant="secondary" aria-label="Rechercher"><Search aria-hidden="true" size={20}/><span>Rechercher</span></Button></form><div className="operator-workstation-tools"><Button variant="secondary" className="operator-open-tasks" onClick={() => { setDrawerView('tasks'); taskDrawer.current?.showModal(); }}>Mes fiches ({tasks.length})</Button><Button variant="secondary" className="operator-options-trigger" onClick={() => optionsDrawer.current?.showModal()}>Options</Button><dialog ref={optionsDrawer} className="operator-options-dialog" aria-label="Options opérateur"><h2>Options opérateur</h2>{user?.kiosk && <p>Retour accueil après 90 s sans interaction. La tâche continue.</p>}<div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
+            <form className="operator-reference-search" onSubmit={event => { event.preventDefault(); setTaskView('all'); setStation(''); setTeam(''); setDrawerView('tasks'); taskDrawer.current?.showModal(); }}><Input aria-label="Rechercher une référence" placeholder="Référence de l’ouvrage" value={referenceSearch} onChange={event => setReferenceSearch(event.target.value)} /><Button type="submit" variant="secondary" aria-label="Rechercher"><Search aria-hidden="true" size={20}/><span>Rechercher</span></Button></form><div className="operator-workstation-tools"><Button variant="secondary" className="operator-open-tasks" onClick={() => { setDrawerView('tasks'); taskDrawer.current?.showModal(); }}>Mes fiches ({tasks.length})</Button><Button variant="secondary" className="operator-options-trigger" onClick={() => optionsDrawer.current?.showModal()}>Options</Button><dialog ref={optionsDrawer} className="operator-options-dialog" aria-label="Options opérateur"><h2>Options opérateur</h2>{user?.kiosk && <p>Retour à l’accueil après {kioskInactivity(user).label} sans interaction. La tâche continue.</p>}<div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
                 
                 <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
                 <Button variant="quiet" busy={pending} className="min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => { void refetch(); void queryClient.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }}>Actualiser</Button>
@@ -516,7 +513,7 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
 </div>                <dialog ref={taskDrawer} className="operator-task-dialog" aria-label="Mes fiches" onCancel={event => { if (lotBusy) event.preventDefault(); }}><Button variant="secondary" disabled={lotBusy} className="operator-close-tasks" onClick={() => taskDrawer.current?.close()}>Fermer les fiches</Button><label className="operator-drawer-search">Référence / position<Input value={referenceSearch} onChange={event=>setReferenceSearch(event.target.value)} placeholder="Rechercher ou effacer la référence"/></label><div className="operator-drawer-tabs"><Button aria-pressed={drawerView==='tasks'} disabled={lotBusy} onClick={()=>setDrawerView('tasks')}>Fiches individuelles</Button><Button aria-pressed={drawerView==='lots'} onClick={()=>setDrawerView('lots')}>Lots du chantier</Button></div><div hidden={drawerView!=='lots'}>            <WorkshopOperatorLot tasks={tasks} selected={selected} user={user} onSelect={id => { selectOperation(id); if (!lotBusy) taskDrawer.current?.close(); }} onSaved={() => queryClient.invalidateQueries({ queryKey: ['workshop'] })} onLockChange={onLotLockChange} fetchedAt={tasksQuery.data?.fetchedAt} disabled={pending || tasksQuery.isError || !online} />
 </div><section hidden={drawerView!=='tasks'} id="operator-task-list" aria-label="Mes opérations" className="operator-task-panel space-y-3"><h2>Mes tâches</h2>
             <div className="operator-filters flex flex-wrap gap-4 mb-5">
-                <label>Poste<select aria-label="Poste" className="block min-h-12 rounded-lg p-3" value={station} onChange={event => setStation(event.target.value)}><option value="">Tous</option>{[...new Set(tasks.map(task => task.station).filter(Boolean))].map(code => <option key={code} value={code}>{tasks.find(task => task.station === code)?.station_name || code}</option>)}</select></label>
+                {selected && <WorkshopRoute personal positions={[{...selected,id:selected.position_id,operations:tasks.filter(t=>t.position_id===selected.position_id)}]}/>} <label>Poste<select aria-label="Poste" className="block min-h-12 rounded-lg p-3" value={station} onChange={event => setStation(event.target.value)}><option value="">Tous</option>{[...new Set(tasks.map(task => task.station).filter(Boolean))].map(code => <option key={code} value={code}>{tasks.find(task => task.station === code)?.station_name || code}</option>)}</select></label>
                 <label>Équipe<select aria-label="Équipe" className="block min-h-12 rounded-lg p-3" value={team} onChange={event => setTeam(event.target.value)}><option value="">Toutes</option>{[...new Set(tasks.map(task => task.team).filter(Boolean))].map(name => <option key={name}>{name}</option>)}</select></label>
             </div>
                     {tasksQuery.isLoading && <p>Chargement des tâches…</p>}

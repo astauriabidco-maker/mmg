@@ -9,6 +9,51 @@ function stationWorkshop(station) {
 }
 
 export default function StationManager() {
+    const obsolete = ['ALU_CONTROLE','ALU_EMBALLAGE','PVC_SOUDURE','PVC_VITRAGE','PVC_CONTROLE','PVC_EMBALLAGE'];
+    const [retiring,setRetiring] = useState(false);
+    const [notice,setNotice] = useState('');
+    async function retire() {
+        if (!window.confirm("Archiver ces six anciens postes ALU et PVC ? Les opérations existantes et leurs affectations restent inchangées.")) return;
+        setRetiring(true);
+        try {
+            await api.post('/v2/config/stations/retire-defaults',obsolete);
+            setNotice('Six postes archivés. Historique conservé.');
+            await fetchStations();
+        } catch(e) {setNotice(String(e.response?.data?.detail || 'Archivage impossible. Actualisez la gamme.'));}
+        finally {setRetiring(false);}
+    }
+    const [coverage, setCoverage] = useState(null);
+    const [coverageError, setCoverageError] = useState('');
+    async function checkCoverage() {
+        setCoverageError('');
+        setCoverage(null);
+        try {
+            const response = await api.get('/v2/config/stations/coverage');
+            setCoverage(response.data);
+        } catch (e) {
+            setCoverageError(e.response?.status === 403 ? 'Accès administrateur requis.' : 'Vérification indisponible.');
+        }
+    }
+    async function updateStations(code, person) {
+        const description = person
+            ? 'Ajouter à ' + person.username + ' dans ' + code.replaceAll('_',' ') + ' les postes suivants ? ' + person.missing.join(' · ')
+            : 'Archiver « Préparation » et conserver « Préparation volet roulant » pour les nouvelles commandes ?';
+        if (retiring || !window.confirm(description)) return;
+        setRetiring(true);
+        setNotice('');
+        try {
+            if (person) {
+                await api.post('/v2/config/stations/complete/'+code+'/'+person.id,person.pending);
+                setNotice('Rattachements complétés · '+person.username+' · '+code.replaceAll('_',' '));
+            } else {
+                await api.post('/v2/config/stations/retire-shutter-duplicate');
+                setNotice('Préparation archivée · Préparation volet roulant conservée');
+                await fetchStations();
+            }
+            await checkCoverage();
+        } catch(e) {setNotice(String(e.response?.data?.detail || 'Modification impossible. Vérifiez les postes.'));}
+        finally {setRetiring(false);}
+    }
     const [stations, setStations] = useState([]);
     const [ranges, setRanges] = useState([]);
     const [loadError, setLoadError] = useState(false);
@@ -18,6 +63,7 @@ export default function StationManager() {
 
     const fetchStations = async () => {
         setLoading(true);
+        setCoverage(null);
         setLoadError(false);
         try {
             const [stationResponse, rangesResponse] = await Promise.all([
@@ -106,6 +152,16 @@ export default function StationManager() {
                         {groupStations.length} {groupStations.length === 1 ? 'poste' : 'postes'}
                     </span>
                 </h3>
+                {coverage?.[code] && <div className="mb-4 rounded-xl bg-white p-3">
+                    {code==='VOLET_ROULANT' && ['VR__PREPARATION','VOLET_ROULANT_PREPARATION'].every(k=>groupStations.some(s=>s.code===k)) &&
+                        <button type="button" className="block rounded-lg bg-[#066b9f] p-3 mb-2 text-white font-bold" disabled={retiring||loading} onClick={()=>updateStations(code)}>Archiver le doublon Préparation</button>}
+                    <strong>Comptes actifs rattachés · {coverage[code].length}</strong>
+                    {coverage[code].map(person => <p key={person.username} className="py-2 break-words">
+                        <b>{person.username}{person.lead ? ' · Chef' : ''}</b><br/>
+                        {person.missing.length ? 'Postes manquants · ' + person.missing.join(' · ') : 'Tous les postes'}
+                    {person.missing.length>0 && <button type="button" className="block rounded-lg bg-[#066b9f] p-3 mt-2 text-white font-bold" disabled={retiring||loading} onClick={()=>updateStations(code,person)}>Compléter les postes de {person.username}</button>}
+                    </p>)}
+                </div>}
                 <div className="space-y-3">
                     {!groupStations.length && <p className="text-sm text-slate-600">Aucun poste configuré</p>}
                     {groupStations.map((s, i, arr) => (
@@ -150,6 +206,15 @@ export default function StationManager() {
                 </button>
             </div>
 
+            <button type="button" className="mb-4 rounded-xl bg-[#066b9f] p-3 font-bold text-white" onClick={checkCoverage} disabled={loading}>Vérifier les rattachements par atelier</button>
+            {coverageError && <p role="alert">{coverageError}</p>}
+            {notice && <p role="status">{notice}</p>}
+            {!editingStation && [...obsolete,'ALU_CONTROLES_EMBALLAGES','PVC_SOUDURE_BAVURE','PVC_VITRAGE_CONTROLE','PVC_COLIS_ACCESSOIRES'].every(code=>stations.some(s=>s.code===code)) &&
+            <section className="mb-4 rounded-xl border bg-white p-4">
+                <h3 className="font-bold">Anciens postes réapparus après personnalisation</h3>
+                <p>{stations.filter(s=>obsolete.includes(s.code)).map(s=>s.display_name).join(' · ')}</p>
+                <button className="wr-trigger" style={{background:'#066b9f',color:'white',padding:12,borderRadius:8}} disabled={retiring||loading} onClick={retire}>Archiver les six anciens postes</button>
+            </section>}
             {/* CREATE / EDIT FORM */}
             <div className={`bg-white p-6 rounded-2xl border ${editingStation ? 'border-indigo-200 bg-indigo-50/10' : 'border-slate-100'} shadow-sm mb-10`}>
                 <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-4 flex items-center gap-2">

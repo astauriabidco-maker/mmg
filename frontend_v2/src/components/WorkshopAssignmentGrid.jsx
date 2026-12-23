@@ -1,3 +1,4 @@
+import WorkshopRoute from './WorkshopRoute';
 import Supervision from './WorkshopSupervision';
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDown, Check, CheckCircle, ChevronLeft, ChevronRight, PlayCircle, Grid, Lock, Plus, User, X } from 'lucide-react';
@@ -189,7 +190,7 @@ export default function WorkshopAssignmentGrid({ order, positions, firstPosition
                 <div><h3>Choisir les tâches</h3><span>{count(positions.length,'position')} · {count(positions.reduce((n,p)=>n+Number(p.quantity||0),0),'pièce')} · {count(available.length,'tâche')} libre{available.length>1?'s':''}</span></div>
                 <Pager page={currentPage} length={positions.length} size={PAGE} setPage={setPage} label="Groupes de positions"/>
                 <div className="ag-actions">
-                    <Supervision order={order} user={user} operators={operators} onSaved={onSaved} disabled={disabled} autoOpen={inspect} advanced={openDetails}>
+                    <WorkshopRoute positions={positions}/><Supervision order={order} user={user} operators={operators} onSaved={onSaved} disabled={disabled} autoOpen={inspect} advanced={openDetails}>
                         {show=>{supervise.current=show;return <button type="button" disabled={locked||dirty} onClick={()=>show()}>
                          {order.status==='AWAITING_VISA'?'Visa requis':order.visa?.approved?'Voir le visa':'Superviser'}</button>;}}
                     </Supervision>

@@ -1,3 +1,4 @@
+import WorkshopRoute from './WorkshopRoute';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle, Lock, Clock, AlertTriangle, PlayCircle, PauseCircle, X } from 'lucide-react';
 import { isClosed, isBlocked, isRunning, operationCanStart } from '../utils/workshopSignals';
@@ -84,7 +85,7 @@ export default function BureauMatrix({order,operators,duration,position,manage,c
     <div className="bm-top">
       <b>{count('done')} / {all.length} opérations de fabrication terminées</b>
       <span>Opérateur {duration(order.active_seconds)} · dont lots partagés {duration(order.shared_lot_seconds)} · Machine {duration(order.machine_seconds)}</span>
-      <button onClick={()=>setList(!list)}>{list?'Tableau des postes':'Liste détaillée'}</button>
+      <WorkshopRoute bureau order={order} positions={order.positions}/><button onClick={()=>setList(!list)}>{list?'Tableau des postes':'Liste détaillée'}</button>
     </div>
     {list ? children : <>
       <div className="bm-filters" aria-label="Filtrer les positions">
