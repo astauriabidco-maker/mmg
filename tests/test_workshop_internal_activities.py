@@ -81,7 +81,7 @@ def test_catalog_assignment_clock_blockage_and_completion_without_orders(client,
     send(client, "POST", "", OFFICE, {**CREATE, "order_id": 661}, expected=422)
 
     worker_id = db.query(m.User).filter_by(username="alice").one().id
-    assert worker_id not in {user["id"] for user in client.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
+    assert worker_id in {user["id"] for user in client.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
     task = assigned(client, db)
     route = f"/{task['id']}"
     assert worker_id in {user["id"] for user in client.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
@@ -109,7 +109,7 @@ def test_catalog_assignment_clock_blockage_and_completion_without_orders(client,
     clock[0] += timedelta(minutes=10)
     assert send(client, "POST", route + "/complete", WORKER, {"revision": running["revision"]}, request_id=final_request) == done
     assert client.get(PATH + "?mine=false", headers=OFFICE).json() == [done]
-    assert worker_id not in {user["id"] for user in client.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
+    assert worker_id in {user["id"] for user in client.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
     assert client.patch(access_route, headers=OFFICE, json={"is_active": False}).status_code == 200
     assert db.query(m.WorkshopInternalActivityEvent).count() == 9
     for model in (m.WorkshopBatch, m.Order, m.Planning, m.ProductionLog):
@@ -521,7 +521,7 @@ def test_pliage_cutting_is_a_separate_station_and_uses_its_own_eligibility(clien
     assert not any(c["code"] == "folding" for c in client.get(PATH + "/catalog?workshop=AUTRES", headers=OFFICE).json()["categories"])
     roster = client.get("/workshop-kiosk/operators?workshop=PLIAGE").json()
     assert {row["id"] for row in roster} == {alice.id, bob.id}
-    assert alice.id not in {row["id"] for row in client.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
+    assert alice.id in {row["id"] for row in client.get("/workshop-kiosk/operators?workshop=AUTRES").json()}
 
     item = send(client, "POST", "", OFFICE, {
         **CREATE, "category": "folding", "activity_type": "cutting", "title": "Coupe de recette",

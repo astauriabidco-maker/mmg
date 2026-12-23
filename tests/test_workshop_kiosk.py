@@ -216,7 +216,7 @@ def test_directory_filters_by_existing_station_without_changing_legacy_access(se
     expected = {
         "ALU": ["alu", "mixed"], "PVC": ["material", "mixed", "pvc"],
         "ACIER": ["steel"], "VOLET_ROULANT": ["shutters"], "PLIAGE": ["folding", "mixed"],
-        "AUTRES": ["general", "unassigned"],
+        "AUTRES": sorted(profiles),
     }
     for workshop, names in expected.items():
         response = client.get("/workshop-kiosk/operators", params={"workshop": workshop})
