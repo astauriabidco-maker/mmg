@@ -61,12 +61,13 @@ function rowIssues(row, pending, unavailable) {
 }
 
 function OfficePosition({ row, position, issues, update, ManualCrop, open, onToggle, operatorPreview }) {
+    const messages = row.review.defer_technical_validation ? ['Blocage technique', ...issues] : issues;
     const labels = { quantity: 'Quantité', width: 'Largeur (mm)', height: 'Hauteur (mm)', color: 'Finition', system_type: 'Gamme' };
     return <details open={open} className="rounded-lg border bg-white p-3" aria-label={`Position ${row.reference}`}>
         <summary className="cursor-pointer font-semibold" onClick={event => {
             event.preventDefault();
             onToggle(row.id, !open);
-        }}>{row.reference} · {row.specs.quantity} {row.accessory ? 'unité(s)' : 'ouvrage(s)'} <span className={issues.length ? 'text-sm text-amber-900' : 'text-sm text-emerald-800'}>{issues.length ? issues.join(' · ') : 'Prête'}</span></summary>
+        }}>{row.reference} · {row.specs.quantity} {row.accessory ? 'unité(s)' : 'ouvrage(s)'} <span className={messages.length ? 'text-sm text-amber-900' : 'text-sm text-emerald-800'}>{messages.length ? messages.join(' · ') : 'Prête'}</span></summary>
         {!!row.technical_alerts?.length && <ul className="my-3 list-disc rounded-lg bg-amber-50 p-4 pl-8 text-amber-900">
             {row.technical_alerts.map(item => <li key={item.page + item.message}>{item.message} · Bon d’atelier p. {item.page}</li>)}
         </ul>}
