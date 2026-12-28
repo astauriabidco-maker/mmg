@@ -355,6 +355,8 @@ def render_technical_crop(source_path, crop):
 
 def bureau_source_facts(resolved):
     if sheets := resolved.get("manufacturing_sheets"):
+        from .workshop_proges_import import refresh_openings
+        refresh_openings(resolved)
         preview = resolved["preview"]
         return {"reference": preview["reference"], "warnings": preview["warnings"], "positions": {
             position["reference"]: {**position, "index": index,

@@ -152,6 +152,32 @@ def report_tables(page, page_number, previous_glass=None):
     return tables
 
 
+def opening_data(text, height):
+    """Only labelled header values, never hardware references or inferred handing."""
+    header = re.split(r"(?im)^[ \t]*(?:Conception\s*:|Référence\s+Désignation)", text, maxsplit=1)[0]
+    sides = re.findall(r"(?im)^[ \t]*Ouvrant[ \t]+[àa][ \t]+(droite|gauche)[ \t]*$", header)
+    handles = re.findall(r"(?im)^[ \t]*H[ \t]+Poign[ée]e[ \t]*=[ \t]*(\d+(?:[.,]\d+)?)[ \t]*(?:mm)?[ \t]*$", header)
+    value = float(handles[0].replace(",", ".")) if len(handles) == 1 else None
+    return {"opening_side": "Ouvrant à " + sides[0].lower() if len(sides) == 1 else "",
+            "handle_height_mm": value if value and value < height else None}
+
+
+def refresh_openings(resolved):
+    """Enrich legacy drafts in memory, using the verified ticket and original page mapping."""
+    pairs = [(position, sheet) for position, sheet in zip(resolved["preview"]["positions"], resolved["manufacturing_sheets"])
+             if sheet.get("layout") == "pvc-proges" and "opening_side" not in sheet["manufacturing"]]
+    if not pairs:
+        return
+    with fitz.open(resolved["workshop_ticket_path"]) as doc:
+        for position, sheet in pairs:
+            report = sheet["manufacturing"]
+            text = doc[report["pages"][0] - 1].get_text(sort=True)
+            marker = REPORT_POSITION.search(text)
+            if marker and marker[1] == position["reference"]:
+                report.update(opening_data(text, position["height"]))
+            sheet["specs"]["opening"] = report.get("opening_side", "")
+
+
 def fabrication_positions(document, identity, drawings):
     reports = {}
     active = None
@@ -181,7 +207,7 @@ def fabrication_positions(document, identity, drawings):
                 codes = re.findall(r"(?im)^\s*Conception\s*:\s*(K6[ \t]+[A-Z0-9-]{3,18})[ \t]+DORM\b", text)
                 require(len(codes) == 1, f"Gamme et référence de conception à vérifier au repère {active}.")
                 drawing["system"] = "Conception " + " ".join(codes[0].split())
-            reports[active] = {"finish": " ".join(finish[1].split()), "pages": [], "cuts": [], "accessories": [], "glass": []}
+            reports[active] = {**opening_data(text, drawing["dimensions"][2]), "finish": " ".join(finish[1].split()), "pages": [], "cuts": [], "accessories": [], "glass": []}
         require(active is not None, f"Repère manquant avant la page {page_number} de fabrication.")
         report = reports[active]
         report["pages"].append(page_number)
@@ -223,7 +249,7 @@ def parse_proges_pair(croquis, fabrication):
                           "description": kind, "notes": None, "visual_url": None, "source_page": drawing["page"], "warnings": []})
         crops.append({"page": drawing["page"] - 1, "rect": list(drawing["region"].values()), "format": "croquis-proges"})
         sheets.append({"layout": "pvc-proges", "page": drawing["page"], "views": {"front": drawing["region"]},
-                       "specs": {"variant": system, "finish": report["finish"], "opening": "Élévation cotée · " + kind},
+                       "specs": {"variant": system, "finish": report["finish"], "opening": report["opening_side"]},
                        "manufacturing": {**report, "format": "pvc-proges", "kind": kind, "plan_page": drawing["page"], "warnings": []}})
     return {"reference": order, "client_name": client, "positions": positions, "workshop_due_date": None,
             "warnings": warnings, "_crops": crops, "_manufacturing_sheets": sheets}

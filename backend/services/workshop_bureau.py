@@ -108,6 +108,18 @@ def assess_exceptions(order, facts, review):
         if not isinstance(position["quantity"], int) or position["quantity"] < 1 or position["material"] not in WORKSHOP_MATERIALS:
             issues.append("Compléter la quantité et la matière.")
         opening = row.get("opening", "").strip() or source.get("opening") or ""
+        proges = {}
+        if manufacturing and manufacturing.get("format") == "pvc-proges":
+            side = manufacturing.get("opening_side", "")
+            if opening.startswith("Élévation cotée · "):
+                opening = side
+            handle = manufacturing.get("handle_height_mm")
+            proges = {"side": side, "height": handle, "page": manufacturing["pages"][0],
+                      "has_handle": any(part["name"].casefold().startswith("poign") for part in manufacturing["accessories"])}
+            if side and not opening.casefold().startswith(side.casefold()):
+                issues.append("Le sens d’ouverture diffère de la fiche de fabrication.")
+            if proges["has_handle"] and not handle:
+                issues.append("Hauteur de poignée absente ou ambiguë sur la fiche de fabrication.")
         crop = source.get("crop") if source.get("source_page") == position.get("source_page") else None
         technical_document = row.get("technical_document", "").strip() or (f"PDF source · page {crop['page'] + 1}" if crop else "")
         manual_crop = row.get("atelier_crop")
@@ -129,6 +141,7 @@ def assess_exceptions(order, facts, review):
                 issues.append("Aucun extrait source disponible pour le recadrage manuel.")
         rows.append({"id": position["id"], "reference": ref, "issues": issues, "opening": opening,
             "technical_document": technical_document, "automatic_crop": crop if manual_crop is None else None,
+            **({"proges": proges} if proges else {}),
             "source_index": source.get("index"), "accessory": accessory,
             "suggested_specs": {key: source[key] for key in ("system_type", "color") if not position.get(key) and source.get(key)},
             "source_comparison": {key: source.get(key) for key in fields}, "source_uncertain": source_uncertain,
@@ -136,6 +149,22 @@ def assess_exceptions(order, facts, review):
                 "defer_technical_validation": deferred} if manufacturing else {}),
             "accessory_preparation": row.get("accessory_preparation", ""), "resolution": row.get("resolution", ""), "atelier_crop": manual_crop})
     return {"document_issues": document_issues, "positions": rows}
+
+
+def proges_pending(assessment, review):
+    positions = [item for item in assessment["positions"] if item.get("proges")]
+    if not positions:
+        return []
+    checks = review.get("document", {})
+    pending = []
+    if not all(checks.get(key) is True for key in ("version_checked", "counts_checked")):
+        pending.append("Confirmer les documents et les quantités PVC.")
+    by_ref = {row["reference"]: row.get("checks", {}) for row in review.get("positions", [])}
+    for position in positions:
+        ref = position["reference"]
+        if not all(by_ref.get(ref, {}).get(key) is True for key in POSITION_CHECKS):
+            pending.append(f"{ref} · Contrôle technique PVC à confirmer.")
+    return pending
 
 
 def completed_exception_review(assessment, review):

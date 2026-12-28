@@ -1526,13 +1526,15 @@ def review_bureau_order(db, batch_id, payload, current_user, *, by_exceptions=Fa
     evidence = {}
     if by_exceptions:
         assessment = load_exception_assessment(order, review)
-        issues = assessment["document_issues"] + [f"{row['reference']} : {issue}" for row in assessment["positions"] for issue in row["issues"]]
+        from .workshop_bureau import proges_pending
+        issues = proges_pending(assessment, review) + assessment["document_issues"] + [f"{row['reference']} : {issue}" for row in assessment["positions"] for issue in row["issues"]]
         if issues:
             fail("Contrôle bureau incomplet : " + " · ".join(issues), 422)
         review = completed_exception_review(assessment, review)
         manufacturing = before.get("source", {}).get("manufacturing_positions", {})
         if manufacturing:
             from .workshop_operator_sheets import checked_page, checked_region, safe_content, source_for
+            proges = {item["reference"]: item["proges"] for item in assessment["positions"] if item.get("proges")}
             alerts = {item["reference"]: item.get("technical_alerts", []) for item in assessment["positions"]}
             import fitz
             by_ref = {position.position_reference: position for position in batch.positions}
@@ -1553,6 +1555,13 @@ def review_bureau_order(db, batch_id, payload, current_user, *, by_exceptions=Fa
                         alert["message"] for alert in alerts[row["reference"]]
                         if safe_content(alert["message"], batch)
                     ] or ["Alerte du bon d’atelier à vérifier par le Bureau."]}
+                if sheet.get("layout") == "pvc-proges":
+                    data = proges.get(row["reference"])
+                    if not data or not safe_content(row["opening"], batch):
+                        fail("Vérifiez le repère et le sens d’ouverture PVC sans données client.", 422)
+                    sheet = {**sheet, "specs": {**sheet["specs"], "opening": row["opening"]},
+                             "manufacturing": {**sheet["manufacturing"], "opening_side": row["opening"],
+                                               "handle_height_mm": data["height"]}}
                 row["operator_sheet"] = {**sheet, "manufacturing": {
                     **sheet["manufacturing"], "bureau_decision": row.get("resolution", "")
                 }}

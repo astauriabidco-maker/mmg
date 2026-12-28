@@ -40,10 +40,57 @@ function Candidate({ sourceId, row, changed, onError }) {
 const inputStyle = 'mt-1 w-full rounded-lg border bg-white p-2 text-sm';
 const labelStyle = 'block text-sm font-semibold';
 
+const pvcKeys = ['quantity', 'dimensions', 'configuration', 'visual', 'opening'];
+const pvcDone = row => pvcKeys.every(key => row.review.checks?.[key] === true);
+const pvcDocuments = {
+    version_checked: 'Client, référence et révision des deux PDF vérifiés',
+    counts_checked: 'Repères, quantités et dimensions rapprochés des croquis',
+};
+
+function PvcControl({ rows, documents, changeDocument, update, preview, paired, warnings }) {
+    const checked = rows.filter(pvcDone).length + Object.keys(pvcDocuments).filter(key => documents[key]).length;
+    const total = rows.length + Object.keys(pvcDocuments).length;
+    const tick = 'h-5 w-5 shrink-0 accent-[#066b9f]';
+    return <section aria-label="Contrôle technique PVC" className="overflow-hidden rounded-xl border border-sky-200 bg-white">
+        <header className="flex flex-wrap items-center justify-between gap-2 bg-[#133548] px-4 py-3 text-white">
+            <strong>Contrôle technique PVC</strong>
+            <span role="status" className="text-sm font-bold">{checked} / {total} vérifiés</span>
+        </header>
+        <div className="h-1.5 bg-slate-100"><div className="h-full bg-sky-600" style={{width: checked * 100 / total + '%'}} /></div>
+        {!!warnings.length && <div className="bg-amber-50 px-4 py-2 text-sm text-amber-950">
+            <strong>À confirmer sur les documents</strong>
+            {warnings.map(text => <p key={text}>{text}</p>)}
+        </div>}
+        {Object.entries(pvcDocuments).map(([key, label]) => <label key={key} className="flex min-h-12 cursor-pointer items-center gap-3 border-b px-4 py-2 text-sm font-semibold">
+            <input type="checkbox" className={tick} checked={!!documents[key]} onChange={e => changeDocument(key, e.target.checked)} />{label}
+        </label>)}
+        <p className="bg-sky-50 px-4 py-2 text-sm font-semibold">Par position, vérifiez le croquis, la gamme, la finition, le vitrage, l’ouverture et la poignée.</p>
+        {rows.map(row => {
+            const info = row.proges;
+            const sheet = preview(row);
+            const glass = paired[row.reference]?.manufacturing?.glass || [];
+            return <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
+                <label className="flex min-h-12 flex-1 cursor-pointer items-center gap-3 text-sm">
+                    <input type="checkbox" className={tick} checked={pvcDone(row)}
+                        onChange={e => update(row.id, { review: { checks: Object.fromEntries(pvcKeys.map(k => [k, e.target.checked])) } })} />
+                    <span className="min-w-[180px]">
+                        <strong className="block text-[#075985]">{row.reference} · Qté {row.specs.quantity} · {row.specs.width} × {row.specs.height} mm</strong>
+                        <span className="block font-semibold">{row.review.opening || 'Ouverture à préciser'} · {info.height ? 'Poignée à ' + info.height + ' mm' : info.has_handle ? 'Hauteur à vérifier' : 'Hauteur non indiquée'}</span>
+                        <span className="block text-slate-600">{glass.map(g => g.quantity + ' × ' + g.code).join(' · ')} · Fiche p. {info.page}</span>
+                    </span>
+                </label>
+                {sheet && <WorkshopManufacturingPreview position={sheet} />}
+            </div>;
+        })}
+    </section>;
+}
+
 function rowIssues(row, pending, unavailable) {
     const { specs, review } = row;
     const needsReason = row.source_uncertain || Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value);
     const issues = [];
+    if (row.proges?.side && !review.opening.trim().toLowerCase().startsWith(row.proges.side.toLowerCase())) issues.push('Ouverture différente de la fiche');
+    if (row.proges?.has_handle && !row.proges.height) issues.push('Hauteur de poignée à vérifier sur la fiche');
     if (row.manufacturing && Object.entries(row.source_comparison).some(([key, value]) => value && key in specs && specs[key] !== value)) issues.push('Réimporter les PDF techniques corrigés');
     if (needsReason && !review.resolution.trim()) issues.push('Justifier l’écart avec le PDF');
     if (row.technical_alerts?.length && !review.defer_technical_validation && !review.resolution.trim()) issues.push('Décision technique du Bureau');
@@ -67,11 +114,11 @@ function OfficePosition({ row, position, issues, update, ManualCrop, open, onTog
         <summary className="cursor-pointer font-semibold" onClick={event => {
             event.preventDefault();
             onToggle(row.id, !open);
-        }}>{row.reference} · {row.specs.quantity} {row.accessory ? 'unité(s)' : 'ouvrage(s)'} <span className={messages.length ? 'text-sm text-amber-900' : 'text-sm text-emerald-800'}>{messages.length ? messages.join(' · ') : 'Prête'}</span></summary>
+        }}>{row.reference} · {row.specs.quantity} {row.accessory ? 'unité(s)' : 'ouvrage(s)'} <span className={messages.length ? 'text-sm text-amber-900' : 'text-sm text-emerald-800'}>{messages.length ? messages.join(' · ') : row.proges && !pvcDone(row) ? 'À vérifier' : 'Prête'}</span></summary>
         {!!row.technical_alerts?.length && <ul className="my-3 list-disc rounded-lg bg-amber-50 p-4 pl-8 text-amber-900">
             {row.technical_alerts.map(item => <li key={item.page + item.message}>{item.message} · Bon d’atelier p. {item.page}</li>)}
         </ul>}
-        {operatorPreview && <WorkshopManufacturingPreview position={operatorPreview} />}
+        {!row.proges && operatorPreview && <WorkshopManufacturingPreview position={operatorPreview} />}
         {position.description && <section aria-label={`Informations techniques ${row.reference}`} className="mt-3 text-sm"><h4 className="font-semibold">Informations techniques</h4><p className="whitespace-pre-wrap break-words">{position.description}</p></section>}
         {position.instructions && <section aria-label={`Consignes de fabrication ${row.reference}`} className="mt-3 rounded-lg border p-3 text-sm"><h4 className="font-semibold">Consignes de fabrication à vérifier</h4><p className="whitespace-pre-wrap break-words">{position.instructions}</p></section>}
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -101,6 +148,7 @@ function initialRows(assessment, order) {
         const position = order.positions.find(p => p.id === item.id);
         const specs = Object.fromEntries(['id', 'quantity', 'width', 'height', 'color', 'system_type', 'notes'].map(key => [key, position[key] ?? null]));
         return { ...item, specs: { ...specs, ...item.suggested_specs }, review: {
+            ...(item.proges ? { checks: order.bureau_review?.review?.positions?.find(p => p.reference === item.reference)?.checks || {} } : {}),
             reference: item.reference, opening: item.opening, technical_document: item.technical_document,
             accessory_preparation: item.accessory_preparation, resolution: item.resolution, atelier_crop: item.atelier_crop,
             defer_technical_validation: Boolean(item.defer_technical_validation),
@@ -109,6 +157,7 @@ function initialRows(assessment, order) {
 }
 
 export default function WorkshopExceptionReview({ order, onClose, onSaved, ManualCrop }) {
+    const [documents, setDocuments] = useState(order.bureau_review?.review?.document || {});
     const [assessment, setAssessment] = useState(null);
     const [rows, setRows] = useState([]);
     const [revision, setRevision] = useState(order.revision);
@@ -138,12 +187,14 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
     const exceptions = rows.filter(row => issues(row).some(issue => issue !== 'Chargement du visuel'));
     const documentIssue = assessment?.document_issues.length && !resolution.trim();
     const deferredCount = rows.filter(row => row.review.defer_technical_validation).length;
-    const ready = assessment && rows.length > 0 && !exceptions.length && !documentIssue && candidates.every(row => loaded[row.id] && !failed[row.id]);
+    const pvc = rows.filter(row => row.proges);
+    const pvcReady = !pvc.length || (Object.keys(pvcDocuments).every(key => documents[key]) && pvc.every(pvcDone));
+    const ready = pvcReady && assessment && rows.length > 0 && !exceptions.length && !documentIssue && candidates.every(row => loaded[row.id] && !failed[row.id]);
 
     function update(id, patch) {
         setAuthorized(false);
         setRows(old => old.map(row => row.id === id ? {
-            ...row, specs: { ...row.specs, ...patch.specs }, review: { ...row.review, ...patch.review },
+            ...row, specs: { ...row.specs, ...patch.specs }, review: { ...row.review, ...(row.proges && !patch.review?.checks ? { checks: {} } : {}), ...patch.review },
         } : row));
     }
 
@@ -153,7 +204,7 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
         setError('');
         try {
             const payload = { expected_revision: revision, position_specs: rows.map(row => row.specs),
-                review: { document_resolution: resolution, positions: rows.map(row => row.review) } };
+                review: { ...(pvc.length ? {document: {version_checked: !!documents.version_checked, counts_checked: !!documents.counts_checked}} : {}), document_resolution: resolution, positions: rows.map(row => row.review) } };
             if (transmit) {
                 await api.post(`${prefix}/bureau-transmit`, { ...payload, authorized_and_visuals_checked: authorized });
                 await onSaved();
@@ -174,7 +225,8 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
         const sheet = paired[row.reference];
         if (!sheet || row.source_index == null) return null;
         return { ...row.specs, reference: row.reference, order_reference: order.reference, due_date: order.due_date,
-            order_priority: order.priority, operator_sheet: { specs: sheet.specs, manufacturing: sheet.manufacturing,
+            order_priority: order.priority, operator_sheet: { specs: row.proges ? {...sheet.specs, opening: row.review.opening} : sheet.specs,
+                manufacturing: row.proges ? {...sheet.manufacturing, opening_side: row.review.opening, handle_height_mm: row.proges.height} : sheet.manufacturing,
                 views: Object.fromEntries(Object.keys(sheet.views).map(part => [part, '/v2/workshop-imports/' +
                     order.source_id + '/manufacturing/' + row.source_index + '/' + part])) } };
     };
@@ -187,18 +239,21 @@ export default function WorkshopExceptionReview({ order, onClose, onSaved, Manua
                 </details>}
             </div>
             <fieldset disabled={busy} className="min-w-0 space-y-4">
+                {!!pvc.length && <PvcControl rows={pvc} documents={documents} paired={paired} preview={operatorPreview}
+                    warnings={order.bureau_review?.source?.warnings || []}
+                    changeDocument={(key, value) => { setAuthorized(false); setDocuments(old => ({ ...old, [key]: value })); }} update={update} />}
                 <WorkshopTechnicalDocumentsOffice order={order} />
                 {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-900">{error}</p>}
                 {!assessment && !error && <p role="status">Rapprochement avec le PDF source…</p>}
                 {assessment && <>
-                    <div className="rounded-xl bg-slate-100 p-4"><strong>{rows.length} positions · {exceptions.length} à compléter · {candidates.length} plans proposés</strong></div>
+                    <div className="rounded-xl bg-slate-100 p-4"><strong>{rows.length} positions · {exceptions.length} {pvc.length ? 'anomalie(s)' : 'à compléter'} · {candidates.length} plans proposés</strong></div>
                     {assessment.document_issues.length > 0 && <div className="rounded-lg bg-amber-50 p-3">
                         {assessment.document_issues.map(issue => <p key={issue} className="text-sm">{issue}</p>)}
                         <label className={labelStyle}>Justification du dossier<textarea className={inputStyle} value={resolution} onChange={e => { setResolution(e.target.value); setAuthorized(false); }} /></label>
                     </div>}
                     <section aria-label="Positions à contrôler" className="space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Points à traiter</h3><button type="button" className="underline" onClick={() => setShowAll(value => !value)}>{showAll ? 'Afficher seulement les exceptions' : 'Afficher toutes les positions'}</button></div>
-                        {!showAll && !exceptions.length && <p className="text-sm text-emerald-900">Aucun écart à compléter.</p>}
+                        {!showAll && !exceptions.length && pvcReady && <p className="text-sm text-emerald-900">Aucun écart à compléter.</p>}
                         {rows.filter(row => showAll || openPositions[row.id] || exceptions.includes(row)).map(row => <OfficePosition key={row.id} row={row} position={order.positions.find(p => p.id === row.id)} issues={issues(row)} update={patch => update(row.id, patch)} ManualCrop={ManualCrop} operatorPreview={operatorPreview(row)} open={Boolean(openPositions[row.id])} onToggle={(id, open) => setOpenPositions(old => ({ ...old, [id]: open }))} />)}
                     </section>
                     {candidates.length > 0 && <section aria-label="Visuels proposés pour l’atelier">

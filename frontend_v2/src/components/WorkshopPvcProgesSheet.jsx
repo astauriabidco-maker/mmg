@@ -35,7 +35,7 @@ function Characteristics({ position, details, specs, onView }) {
             <div className="quantity"><dt>Quantité</dt><dd>{number.format(position.quantity)} {position.quantity === 1 ? 'pièce' : 'pièces'}</dd></div>
         </dl>
         <dl className="facts">
-            <Fact label="Configuration">{details.kind}</Fact>
+            <Fact label="Configuration" note={details.opening_side}>{details.kind}</Fact>
             <Fact label="Système">{specs.variant}</Fact>
             {frame && <Fact label="Dormant" note={'Réf. ' + frame.code + (frame.marked ? ' · ligne repérée dans la fiche' : '')}>{frame.name}</Fact>}
             <Fact label="Finition">{specs.finish}</Fact>
@@ -43,7 +43,9 @@ function Characteristics({ position, details, specs, onView }) {
                 {glassTypes.size === 1 ? glass.name.replace('Double vitr.', 'Double vitrage') + ' · ép. ' + glass.thickness + ' mm' : 'Voir les compositions dans la nomenclature'}
             </Fact>
             {fitting && <Fact label="Ferrure" note={'Réf. ' + fitting.code + (cremone ? ' · Crémone ' + cremone.code : '')}>{fitting.name}</Fact>}
-            {handle && <Fact label="Poignée" note={'Réf. ' + handle.code}>{handle.name}</Fact>}
+            {(handle || details.handle_height_mm) && <Fact label="Poignée" note={handle && 'Réf. ' + handle.code}>
+                {[handle?.name, details.handle_height_mm && number.format(details.handle_height_mm) + ' mm'].filter(Boolean).join(' · ')}
+            </Fact>}
             {ventilation && <Fact label="Ventilation" note={'Réf. ' + ventilation.code + (ventilation.marked ? ' · ligne repérée dans la fiche' : '')}>
                 {ventilation.quantity} × {ventilation.name.replace('m3/h', 'm³/h')}
             </Fact>}
