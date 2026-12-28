@@ -78,3 +78,19 @@
   box-shadow: inset 0 -4px 0 #003d61;
 }
 #root .mmg-personal-queue nav.pq-filters button[aria-pressed="true"] strong {color: inherit !important}
+
+.mmg-personal-queue .pq-lot {gap:.6em;border-top:5px solid var(--pq-blue)}
+.mmg-personal-queue .pq-lot .pq-between strong {display:flex;align-items:center;gap:.45em;color:#075780}
+.mmg-personal-queue .pq-lot .pq-subject b {font-size:1.55em;color:#035682}
+#root .mmg-personal-queue .pq-position {justify-content:space-between;flex-wrap:wrap;background:#f4f9fc;padding:.6em}
+#root .mmg-personal-queue .pq-position strong {margin-left:auto;color:#035682}
+#root .mmg-personal-queue .pq-start {width:100%;min-height:clamp(64px,8vh,104px);font-size:1.35em;font-weight:800}
+#root .mmg-personal-queue .pq-start:hover {background:#034d78}
+@media(max-height:850px) {
+  .mmg-personal-queue .pq-lot {gap:.45em}
+  #root .mmg-personal-queue .pq-position {padding:.4em}
+}
+@media(max-width:500px) {
+  #root .mmg-personal-queue .pq-position {font-size:.87em}
+  #root .mmg-personal-queue .pq-position svg {display:none}
+}

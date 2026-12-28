@@ -8,7 +8,7 @@ const work = (id,material,extra={})=>({
 const job = {id:1,title:'Tâche fictive',type_label:'Nettoyage',category:'cleaning',elapsed_seconds:0,assignee_id:3,status:'PENDING'};
 const lot = {lot_id:'synthetic',operator:'test',task_ids:[1,2],anchor_task_id:1,elapsed_seconds:150};
 
-async function queue(page,{operator=true,partial=false}={}) {
+async function queue(page,{operator=true,partial=false,ready=false}={}) {
     const role=operator?'OPERATOR':'WORKSHOP_PVC_PLIAGE_LEAD';
     const user={username:'test',role,roles:[role],kiosk:true,permissions:['PROD_VIEW','planning:start','planning:pause'],
         stations:['PVC_DEBIT'],managesShutters:!operator,workshopOperatorEnabled:!operator,workshopAssignmentEnabled:!operator};
@@ -18,7 +18,7 @@ async function queue(page,{operator=true,partial=false}={}) {
         sessionStorage.setItem('mmg-kiosk-auth',JSON.stringify({user,token:'synthetic'}));
     },user);
     await page.routeWebSocket(/\/ws\//,()=>{});
-    await page.route('**/api/**',route=>{
+    await page.route(url=>url.hostname==='api.testbed.app.mmg-metal.fr'||url.pathname.startsWith('/api/'),route=>{
         const url=new URL(route.request().url());
         if (route.request().method()!=='GET') writes.push(url.pathname);
         let json=[];
@@ -29,7 +29,11 @@ async function queue(page,{operator=true,partial=false}={}) {
                     work(2,'PVC',{active_lot:lot,status:'IN_PROGRESS',order_id:1}),
                     work(3,'ACIER',{technical_hold:true,status:'ISSUE'})]:[work(6,'PVC')];
         }
-        if (url.pathname.endsWith('/internal-activities')) {
+        if (ready && url.pathname.endsWith('/tasks')) {
+            json=[1,3,1].map((quantity,i)=>work(i+1,'PVC',{order_id:7,order_reference:'PVC-TEST-07',station:'PVC_PREPARATION',station_name:'Préparation',quantity,available_quantity:quantity}));
+            if(ready==='mixed') json.push(work(4,'PVC',{order_id:7,station:'PVC_PREPARATION',technical_hold:true}),work(5,'PVC',{order_id:7,station:'PVC_PREPARATION',split_assignment:true}),work(6,'PVC',{order_id:7}),work(7,'PVC',{order_id:8,station:'PVC_PREPARATION'}),work(8,'PVC',{order_id:7,station:'PVC_PREPARATION',assigned_to:'other'}));
+        }
+        if (!ready && url.pathname.endsWith('/internal-activities')) {
             if (partial) return route.fulfill({status:503,json:{}});
             json=[job,{...job,id:4,category:'folding',title:'Coupe fictive',type_label:'Coupe'},
                 {...job,id:7,category:'DELIVERY_MMG',title:'BL fictif',instructions:'Créneau fictif'}];
@@ -89,4 +93,25 @@ test('Une source indisponible laisse la fabrication visible',async({page})=>{
     await queue(page,{partial:true});
     await expect(page.getByRole('alert')).toContainText('Liste partielle');
     await expect(page.getByRole('button',{name:'Revenir à mon lot'})).toBeVisible();
+});
+
+for(const width of [2560,1024,390]) test('Lot disponible directement '+width,async({page})=>{
+    const height=width===2560?1440:width===1024?768:844;
+    await page.setViewportSize({width,height});
+    const writes=await queue(page,{ready:true});
+    const start=page.getByRole('button',{name:'Démarrer le lot',exact:true});
+    await expect(start).toHaveCount(1);
+    await expect(start).toBeEnabled();
+    await expect(start).toBeInViewport({ratio:1});
+    await expect(page.getByRole('article')).toContainText('3 positions · 5 pièces');
+    await expect(page.locator('.pq-position')).toHaveCount(3);
+    expect(writes).toEqual([]);
+    if(process.env.REMOTE) await page.screenshot({path:process.env.BUILD_PROOFS_DIR+'/lot-'+width+'.png'});
+});
+test('Lot limité au même poste et aux seules positions admissibles',async({page})=>{
+    const writes=await queue(page,{ready:'mixed'});
+    const request=page.waitForRequest(r=>r.url().endsWith('/task-lots/start'));
+    await page.getByRole('button',{name:'Démarrer le lot',exact:true}).click();
+    expect((await request).postDataJSON().task_ids).toEqual([1,2,3]);
+    await expect.poll(()=>writes.length).toBe(1);
 });

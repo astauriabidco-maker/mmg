@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useQueries } from '@tanstack/react-query';
+import WorkshopOperatorLot from "./WorkshopOperatorLot";
+import { canStartInLot, pieceCount } from "../utils/workshopRelay";
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CornerUpLeft, Layers, ListChecks, Scissors, Truck, Wrench, ClipboardCheck } from 'lucide-react';
 import mmgLogo from '../assets/mmg-make-metal.webp';
@@ -31,7 +33,7 @@ function useMyQueue(user) {
                 params:{mine:true,atelier_chef:scope},signal,timeout:15000,personalQueue:true,
             });
             if (!Array.isArray(data)) throw new Error('Liste indisponible');
-            return {items:data,internal,fetched:Date.now()};
+            return {items:data,internal,scope,fetched:Date.now()};
         },
         refetchOnMount:'always',retry:1,refetchInterval:10000,
     }))});
@@ -41,6 +43,62 @@ function useMyQueue(user) {
         loading:queries.some(q=>!q.isFetchedAfterMount && !q.isError && !q.isPaused),
         retry:()=>queries.forEach(q=>q.refetch()),
     };
+}
+
+// Keep the first (most urgent) row's position in the personal queue.
+function readyLots(rows, username) {
+    const groups = new Map();
+    for (const row of rows) {
+        if (row.internal || row.lot || row.share || !row.ready || row.current) continue;
+        const task = row.group[0];
+        if (!task.order_id || !task.station || task.assigned_to !== username || !canStartInLot(task)) continue;
+        const key = JSON.stringify([row.workshop,task.order_id,task.station]);
+        if (!groups.has(key)) groups.set(key,[]);
+        groups.get(key).push(row);
+    }
+    const grouped = new Map();
+    for (const [key, children] of groups) {
+        if (children.length < 2 || children.length > 200) continue;
+        const group = children.map(r=>r.group[0]);
+        const pieces = group.reduce((n,t)=>n+Number(t.available_quantity),0);
+        const summary = children.length+' positions · '+pieceCount(pieces);
+        const first = children[0];
+        grouped.set(first.key,{...first,key:'ready-'+key,children,group,summary,
+            reference:group[0].order_reference+' · '+summary});
+        for (const child of children.slice(1)) grouped.set(child.key,null);
+    }
+    return rows.map(row=>grouped.has(row.key)?grouped.get(row.key):row).filter(Boolean);
+}
+
+function ReadyLot({row,user,disabled,scope,onOpen,onList}) {
+    const client = useQueryClient();
+    const [busy,setBusy] = useState(false);
+    const refresh = async()=> {
+        await client.invalidateQueries({queryKey:['workshop']});
+    };
+    return <article className="pq-detail pq-lot" aria-label="Lot prêt">
+        <button type="button" className="pq-small-return" onClick={onList}><ArrowLeft/>Mes tâches</button>
+        <div className="pq-between">
+            <strong><Layers aria-hidden="true"/> {row.group[0].order_reference}</strong>
+            <span className="pq-tag" data-tone={row.tone}>{row.status}</span>
+        </div>
+        <div className="pq-subject"><h2>{row.title} · {workshopName(row.workshop)}</h2>
+            <b>{row.summary}</b></div>
+        <div className="pq-info pq-schedule">
+            <div>Fin atelier<b>{date(row.due)}</b></div>
+            <div>Priorité<b>{workshopPriorityLabel(row.orderPriority)}</b></div>
+        </div>
+        {row.children.map(r=><React.Fragment key={r.key}>
+            <button type="button" className="pq-position" disabled={busy} onClick={()=>onOpen(r)}>
+                <span>Position {r.group[0].position_reference}</span>
+                <strong>{pieceCount(Number(r.group[0].available_quantity))}</strong><ArrowRight/>
+            </button>
+            {r.note && <p className="pq-notice">{r.note}</p>}
+        </React.Fragment>)}
+        {disabled && <p className="pq-caution">Vérifiez les tâches en cours et la connexion avant de démarrer.</p>}
+        <WorkshopOperatorLot quick tasks={row.group} selected={row.group[0]} user={user} scope={scope}
+            onSaved={refresh} onLockChange={setBusy} disabled={disabled}/>
+    </article>;
 }
 
 function Detail({ row, onOpen, running, now, onList }) {
@@ -90,7 +148,7 @@ export default function WorkshopPersonalQueue({embedded,onOpen,initialKey}) {
     const {data,failures,loading,retry} = useMyQueue(user);
     const [now,setNow] = useState(Date.now);
     useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return ()=>window.clearInterval(timer);},[]);
-    const rows = personalRows(data,user.username,workshopDay(now));
+    const rows = readyLots(personalRows(data,user.username,workshopDay(now)),user.username);
     const [filter,setFilter] = useState('');
     const [history,setHistory] = useState(false);
     const [key,setKey] = useState(initialKey);
@@ -107,7 +165,7 @@ export default function WorkshopPersonalQueue({embedded,onOpen,initialKey}) {
     const visible = filtered.slice(currentPage*pageSize,(currentPage+1)*pageSize);
     const selected = visible.find(row=>row.key===key) || visible[0];
     const reset = value=>{setFilter(value);setKey(null);setPage(0);setDetail(false);};
-    return <main className={'mmg-personal-queue'+(embedded?' pq-embedded':'')} data-show-detail={Boolean(detail && selected)}>
+    return <main className={'mmg-personal-queue'+(embedded?' pq-embedded':'')} data-show-detail={Boolean(selected && (detail || (selected.children && key == null)))}>
         {!embedded && <header className="pq-header">
             <img src={mmgLogo} alt="MMG"/><strong>Atelier</strong>
             <span>{user.display_name || user.username}</span>
@@ -134,12 +192,12 @@ export default function WorkshopPersonalQueue({embedded,onOpen,initialKey}) {
             <div className="pq-grid">
                 <section aria-label="Mes affectations" className="pq-list">
                     {visible.map(row=>{
-                        const Icon = row.lot ? Layers : row.delivery ? Truck : row.workshop==='PLIAGE' ? Scissors
+                        const Icon = row.lot || row.children ? Layers : row.delivery ? Truck : row.workshop==='PLIAGE' ? Scissors
                             : row.internal ? ListChecks : row.finished ? ClipboardCheck : Wrench;
                         return <button type="button" key={row.key} className="pq-row" aria-pressed={row.key===selected?.key}
                             onClick={()=>{setKey(row.key);setDetail(true);}}>
                             <Icon aria-hidden="true"/>
-                            <span>{row.title} · {workshopName(row.workshop)}<small>{row.reference}</small></span>
+                            <span>{row.children?'Lot · ':''}{row.title} · {workshopName(row.workshop)}<small>{row.reference}</small></span>
                             <span className="pq-tag" data-tone={row.tone}>{row.status}</span>
                         </button>;
                     })}
@@ -151,7 +209,10 @@ export default function WorkshopPersonalQueue({embedded,onOpen,initialKey}) {
                     {!selected && !loading && !failures.length && <p>{history?'Aucune tâche terminée.':'Aucune tâche à faire.'}</p>}
                     <button className="pq-access" type="button" onClick={()=>onOpen({workshop:'',id:null})}>Fiches, lots et reprises</button>
                 </section>
-                {selected && <Detail key={selected.key} row={selected} now={now} running={active} onOpen={onOpen} onList={()=>setDetail(false)}/>}
+                {selected?.children ? <ReadyLot key={selected.key} row={selected} user={user}
+                    disabled={Boolean(active || failures.length || loading || data.some(s=>s.items.some(t=>t.active_operator===user.username || t.active_operators?.some(p=>p.username===user.username))))}
+                    scope={data.find(s=>!s.internal && s.items.includes(selected.group[0]))?.scope}
+                    onOpen={onOpen} onList={()=>{setKey(selected.key);setDetail(false);}}/> : selected && <Detail key={selected.key} row={selected} now={now} running={active} onOpen={onOpen} onList={()=>{setKey(selected.key);setDetail(false);}}/>}
             </div>
         </div>
     </main>;

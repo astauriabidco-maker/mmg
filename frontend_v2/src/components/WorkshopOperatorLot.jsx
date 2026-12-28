@@ -1,3 +1,4 @@
+import {Play} from 'lucide-react';
 import React,{useEffect,useRef,useState} from 'react';
 import api from '../services/api';
 import Button from './ui/Button';
@@ -18,7 +19,7 @@ function lotPositionStatus(task) {
  return canStartInLot(task)?'Prête':'En attente amont';
 }
 const message=e=>typeof e?.response?.data?.detail==='string'?e.response.data.detail:'Enregistrement non confirmé. Vérifiez la connexion et réessayez la même action.';
-export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSaved,onLockChange,disabled,fetchedAt}) {
+export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSaved,onLockChange,disabled,fetchedAt,quick=false,scope}) {
  const key='mmg-lot-pending:'+user.username;
  const [uncertain,setUncertain]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key)||'null');}catch{return null;}});
  const [loadedDraft,setLoadedDraft]=useState('');
@@ -34,23 +35,24 @@ export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSave
  const members=lot?group.filter(t=>lot.task_ids.includes(t.id)):group;
  const signature=(context?.order_id ?? context?.order_reference ?? '')+':'+(context?.station||'')+':'+(lot?.lot_id||'');
  useEffect(()=>{
-  if(!context)return;
+  if(quick||!context)return;
   let draft;try{draft=JSON.parse(sessionStorage.getItem('mmg-lot-draft:'+user.username+':'+signature)||'null');}catch{draft=null;}
   setPicked(draft?.picked ? draft.picked.filter(id=>group.some(t=>t.id===id&&canStartInLot(t))) : group.filter(canStartInLot).slice(0,200).map(t=>t.id));
   setMode(lot ? draft?.mode||null : null);setRows(draft?.rows||{});setReason(draft?.reason||'');setBlockedTask(draft?.blockedTask||'');setError('');setLoadedDraft(signature);
  },[signature]);
  useEffect(()=>{
-  if(!context||loadedDraft!==signature)return;
+  if(quick||!context||loadedDraft!==signature)return;
   try{sessionStorage.setItem('mmg-lot-draft:'+user.username+':'+signature,JSON.stringify({picked,mode,rows,reason,blockedTask}));}catch{setError('Impossible de conserver le brouillon. Gardez cet écran ouvert.');}
  },[signature,loadedDraft,picked,mode,rows,reason,blockedTask]);
- useEffect(()=>{onLockChange(busy||Boolean(uncertain));},[busy,Boolean(uncertain),onLockChange]);
+ useEffect(()=>{onLockChange?.(busy||Boolean(uncertain));},[busy,Boolean(uncertain),onLockChange]);
  const can=code=>userHasPermission(user,code);
  const transact=async command=>{
   if(inFlight.current||!navigator.onLine)return;
   inFlight.current=true;setBusy(true);setError('');setNotice('');setReceipt(null);
   try{sessionStorage.setItem(key,JSON.stringify(command));}catch{inFlight.current=false;setBusy(false);setError('Impossible de conserver la confirmation. Gardez cet écran ouvert et contactez le responsable.');return;}setUncertain(command);
   try{
-   await api.post(command.url,command.body);
+   await api.post(command.url,command.body,command.personalQueue
+    ? {personalQueue:true,params:{atelier_chef:command.scope}} : undefined);
    sessionStorage.removeItem(key);
    if(mounted.current){
     setUncertain(null);setMode(null);setRows({});
@@ -65,13 +67,25 @@ export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSave
    }
   }finally{inFlight.current=false;if(mounted.current)setBusy(false);}
  };
- const send=(action,body)=>transact({url:action==='start'?'/v2/workshop/task-lots/start':'/v2/workshop/task-lots/'+lot.anchor_task_id+'/'+action,body:{...body,request_id:crypto.randomUUID(),...(action==='start'?{}:{lot_id:lot.lot_id})}});
+ const send=(action,body)=>transact({...(quick?{personalQueue:true,scope}:{}),url:action==='start'?'/v2/workshop/task-lots/start':'/v2/workshop/task-lots/'+lot.anchor_task_id+'/'+action,body:{...body,request_id:crypto.randomUUID(),...(action==='start'?{}:{lot_id:lot.lot_id})}});
  const setRow=(id,field,value)=>setRows(current=>({...current,[id]:{...current[id],[field]:value}}));
  const selectedIds=members.filter(task=>picked.includes(task.id)&&canStartInLot(task)).map(task=>task.id);
  const reportRows=members.map(t=>({task_id:t.id,quantity:Number(rows[t.id]?.quantity||0),scrap_quantity:Number(rows[t.id]?.scrap||0),scrap_reason:rows[t.id]?.reason||''}));
  const valid=reportRows.some(r=>r.quantity+r.scrap_quantity>0)&&reportRows.every(r=>Number.isInteger(r.quantity)&&r.quantity>=0&&Number.isInteger(r.scrap_quantity)&&r.scrap_quantity>=0&&r.quantity+r.scrap_quantity<=Number(members.find(t=>t.id===r.task_id).available_quantity)&&(!r.scrap_quantity||r.scrap_reason.trim()));
  if(!context||(group.length<2&&!lot&&!uncertain))return null;
  const locked=disabled||busy||Boolean(uncertain)||!navigator.onLine;
+ const startDisabled=ids=>locked||!ids.length||!can('planning:start')||tasks.some(t=>t.active_operator===user.username||t.active_operators?.some(person=>person.username===user.username));
+ if(quick){
+  const ids=members.map(t=>t.id);
+  return <>
+   <button type="button" className="pq-primary pq-start" disabled={startDisabled(ids)||!!lot||ids.length>200||!members.every(canStartInLot)}
+    onClick={()=>send('start',{task_ids:ids})}>
+    <Play aria-hidden="true" fill="currentColor"/>{busy?'Démarrage…':'Démarrer le lot'}
+   </button>
+   {error&&<p role="alert" className="pq-caution">{error}</p>}
+   {uncertain&&!busy&&<p role="alert">Vérifiez la dernière action dans « Fiches, lots et reprises » avant de démarrer.</p>}
+  </>;
+ }
  const showReceipt=members.some(task=>receipt?.has(task.id));
  return <section className="workshop-operator-lot" data-active-lot={lot ? "true" : undefined} aria-label="Lot de chantier au poste">
   <header><div><h2>{context.order_reference} · {context.station_name||context.station}</h2><p>{members.length} position(s) au même poste · un démarrage pour le lot</p></div>
@@ -85,7 +99,7 @@ export default function WorkshopOperatorLot({tasks,selected,user,onSelect,onSave
    {members.map(t=><tr key={t.id}>{!lot&&<td data-label="Choix"><label className="workshop-lot-pick"><input type="checkbox" aria-label={'Inclure la position '+t.position_reference} checked={selectedIds.includes(t.id)} disabled={locked||!canStartInLot(t)} onChange={e=>setPicked(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/></label></td>}
     <th scope="row" data-label="Position">{t.position_reference}</th><td data-label="Faites">{t.completed_quantity}</td><td data-label="Restantes">{Math.max(0,t.quantity-t.completed_quantity)}</td><td data-label="Disponible">{t.available_quantity}</td><td data-label="État">{lotPositionStatus(t)}{receipt?.has(t.id)&&<small className="block">{receipt.get(t.id)}</small>}</td><td data-label="Fiche"><Button type="button" variant="secondary" disabled={busy} onClick={()=>onSelect(t.id)}>Consulter {t.position_reference}</Button></td></tr>)}
   </tbody></table></div>
-  {!lot&&<Button type="button" disabled={locked||!selectedIds.length||!can('planning:start')||tasks.some(t=>t.active_operator===user.username||t.active_operators?.some(person=>person.username===user.username))} onClick={()=>send('start',{task_ids:selectedIds})}>Démarrer le lot ({selectedIds.length} position{selectedIds.length===1?'':'s'})</Button>}
+  {!lot&&<Button type="button" disabled={startDisabled(selectedIds)} onClick={()=>send('start',{task_ids:selectedIds})}>Démarrer le lot ({selectedIds.length} position{selectedIds.length===1?'':'s'})</Button>}
   {lot&&!mode&&<div className="workshop-lot-controls">
    <Button type="button" disabled={locked||!can('planning:stop')} onClick={()=>{setRows({});setMode('report');}}>Déclarer les quantités par position</Button>
    <Button type="button" variant="secondary" disabled={locked||!can('planning:pause')} onClick={()=>{setReason('');setMode('pause');}}>Mettre le lot en pause</Button>
