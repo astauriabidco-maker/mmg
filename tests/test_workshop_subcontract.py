@@ -12,7 +12,9 @@ from backend.services import workshop_subcontract as sub, workshop_execution as 
 from test_workshop_execution import db, released, action, assign, payload, reject  # noqa: F401
 
 
-def test_partial_return_rework_and_visibility(db):
+def test_partial_return_rework_and_visibility(db, monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(sub, "workshop_date", lambda: date(2032, 4, 4))
     app = FastAPI()
     app.include_router(workshop_subcontract.router)
     app.dependency_overrides[get_db] = lambda: db
@@ -48,8 +50,11 @@ def test_partial_return_rework_and_visibility(db):
     assert sub.pending_position_ids(db,batch) == {p["id"]}
     reject(db, lambda: action(db,after,"start","premature"))
     send("send",422,job_id=job["id"],document="SORTIE")
+    send("approve",422,job_id=job["id"],supplier_id=supplier.id,expected="2032-04-03",cost_ht="230.00")
     send("approve",job_id=job["id"],supplier_id=supplier.id,expected="2032-04-04",cost_ht="230.00")
-    send("send",job_id=job["id"],document="SORTIE")
+    monkeypatch.setattr(sub, "workshop_date", lambda: date(2032, 4, 5))
+    send("send",422,job_id=job["id"],document="SORTIE")
+    send("send",job_id=job["id"],document="SORTIE",expected="2032-04-05")
     line = api.get(url).json()["jobs"][0]["lines"][0]
     movement = dict(job_id=job["id"],line_id=line["id"])
     key = dict(**movement,request_id=str(uuid4()),quantity=5,document="BON 1",expected_revision=batch.revision)
@@ -67,7 +72,9 @@ def test_partial_return_rework_and_visibility(db):
     reject(db,lambda:action(db,after,"complete","too-many",quantity=5))
     action(db,after,"complete","four",quantity=4)
     assert w.available_quantity(db,task) == 0
-    send("resend",**movement,quantity=1,document="RETOUR-1")
+    monkeypatch.setattr(sub, "workshop_date", lambda: date(2032, 4, 6))
+    send("resend",422,**movement,quantity=1,document="RETOUR-1")
+    send("resend",**movement,quantity=1,document="RETOUR-1",expected="2032-04-07")
     send("receive",**movement,quantity=2,document="BON 2")
     send("accept",**movement,quantity=2)
     assert sub.pending_position_ids(db,batch) == set()

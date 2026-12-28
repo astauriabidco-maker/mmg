@@ -45,6 +45,10 @@ for(const width of [1024,2560]) test('File unique, lot, activités et livraison 
     const writes=await queue(page);
     const rows=page.getByRole('region',{name:'Mes affectations'}).locator('.pq-row');
     await expect(rows).toHaveCount(6);
+    const selected=page.locator('.pq-filters button[aria-pressed=true]').first();
+    await expect(selected).toHaveCSS('background-color','rgb(0, 88, 135)');
+    await expect(selected).toHaveCSS('color','rgb(255, 255, 255)');
+    await expect(selected.locator('strong')).toHaveCSS('color','rgb(255, 255, 255)');
     await expect(rows.nth(0)).toContainText('Lot 001, 002');
     await expect(rows.nth(1)).toContainText('Urgente');
     await expect(page.getByRole('progressbar')).toHaveAttribute('max','4');

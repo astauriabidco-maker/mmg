@@ -20,7 +20,7 @@
 #root .mmg-personal-queue button:focus-visible {outline:3px solid #074d74;outline-offset:2px}
 #root .mmg-personal-queue button:hover {border-color:var(--pq-blue)}
 #root .mmg-personal-queue button:disabled {opacity:.55;cursor:default}
-#root .mmg-personal-queue :is(button.pq-primary,.pq-filters button[aria-pressed=true]) {background:var(--pq-blue);color:white;border-color:var(--pq-blue)}
+#root .mmg-personal-queue button.pq-primary {background:var(--pq-blue);color:white;border-color:var(--pq-blue)}
 #root .mmg-personal-queue h1 {font-size:1.65em;font-weight:800;line-height:1.1}
 #root .mmg-personal-queue h2 {font-size:1.35em;font-weight:800}
 .mmg-personal-queue .pq-heading p,.mmg-personal-queue small {font-size:.92em;color:#405f75;font-weight:500;display:block;margin-top:.18em}
@@ -70,3 +70,11 @@
   .mmg-personal-queue .pq-info b {font-size:1.25em}
   .mmg-personal-queue .pq-history {margin-left:0}
 }
+
+#root .mmg-personal-queue nav.pq-filters button[aria-pressed="true"] {
+  background: #005887 !important;
+  color: #fff !important;
+  border-color: #005887;
+  box-shadow: inset 0 -4px 0 #003d61;
+}
+#root .mmg-personal-queue nav.pq-filters button[aria-pressed="true"] strong {color: inherit !important}

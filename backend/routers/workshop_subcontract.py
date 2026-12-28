@@ -60,6 +60,7 @@ class Refuse(Decision):
 class Send(Decision):
     action: Literal["send"]
     document: Document
+    expected: date | None = None
 
 
 class Invoice(Decision):
@@ -75,6 +76,7 @@ class Movement(Decision):
 class Receipt(Movement):
     action: Literal["receive", "resend"]
     document: Document
+    expected: date | None = None
 
 
 class Issue(Movement):

@@ -21,7 +21,7 @@ function operators(t) {
   return shares?.length ? shares.join(', ') : [t.assigned_display_name || t.assigned_to, t.team, ...(t.participant_usernames || [])].filter(Boolean).join(' · ') || 'Sans affectation';
 }
 
-function DeliveryForm({order,refresh}) {
+function DeliveryForm({order,refresh,deliveriesExist}) {
   const [draft,setDraft]=useState(null);
   const [partial,setPartial]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -81,7 +81,7 @@ function DeliveryForm({order,refresh}) {
       {lines.length>4&&<div className="bureau-tabs"><button disabled={!page} onClick={()=>setPage(page-1)}>Précédent</button>
         {page+1} / {Math.ceil(lines.length/4)}<button disabled={(page+1)*4>=lines.length} onClick={()=>setPage(page+1)}>Suivant</button></div>}
       <div className="bl-fields">{field('client_name','Destinataire',180)}{field('delivery_address','Adresse de livraison',450)}{field('contact_phone','Téléphone (facultatif)',50)}</div>
-      <p>{order.revision!==draft.expected_revision?'Dossier modifié. Fermez puis rouvrez Livraisons.':invalid?'Vérifiez les quantités de chaque page.':(total===count?'Livraison complète':(total-count)+(total-count===1?' pièce restante':' pièces restantes'))+' · Vérifiez le destinataire et l’adresse avant validation.'}</p>
+      <p>{order.revision!==draft.expected_revision?'Dossier modifié. Fermez puis rouvrez Livraisons.':invalid?'Vérifiez les quantités de chaque page.':(total===count?(deliveriesExist?'Tout le reliquat sélectionné':'Toutes les pièces du bon sélectionnées'):(total-count)+(total-count===1?' pièce restante':' pièces restantes'))+' · Vérifiez le destinataire et l’adresse avant validation.'}</p>
       {error&&<p role="alert">{error}</p>}
       <div className="bureau-row">
         <button disabled={busy||invalid} onClick={()=>send(true)}>Afficher le PDF</button>
@@ -112,6 +112,14 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
   const pending=deliveries&&hasRemainder({...order,positions:readyPositions},deliveries);
   const shipping=pending?(deliveries.length?'Reliquat à préparer':'Brouillon à valider'):!deliveries?'Indisponible':!deliveries.length?'Aucun bon lié':issues?'Incident ou retour':missing?'Preuve à vérifier':
     deliveries.filter(d=>d.status==='DELIVERED').length+' / '+deliveries.length+' bons livrés';
+  const totalPieces=positions.reduce((n,p)=>n+p.quantity,0);
+  const completed=deliveries?.filter(d=>d.status==='DELIVERED')||[];
+  const known=deliveries && completed.every(d=>d.lines?.length);
+  const delivered=positions.reduce((n,p)=>n+Math.min(p.quantity,completed.flatMap(d=>d.lines||[])
+    .filter(l=>l.id===p.id).reduce((sum,l)=>sum+l.quantity,0)),0);
+  const allDelivered=known && totalPieces>0 && delivered===totalPieces;
+  const deliveryLabel=issues?'Incident de livraison':!known?'Livraison à vérifier':
+    allDelivered?'Livraison complète':delivered?'Livraison partielle':deliveries.length?'Livraison en attente':'Aucune livraison';
   const date=v=>v?.slice(0,10).split('-').reverse().join('/');
   const checks=review?.quality_checks||[];
   const sheet=Object.values(review?.source?.manufacturing_positions || {})[0];
@@ -124,7 +132,13 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
   const pdf=/^[a-f0-9]{64}$/.test(order.source_id||'');
   return <section className="bureau-panel" aria-label="Fiche Bureau">
     <div className="bureau-row"><div><h2>{order.reference} · AT-{order.id}</h2>
-      <p>{order.client_name || 'Client non renseigné'} · {workshopStatusLabel(order.status)} · Révision {order.revision}</p>
+      <p>{order.client_name || 'Client non renseigné'} · {order.status==='DONE'?'Fabrication terminée':workshopStatusLabel(order.status)} · Révision {order.revision}</p>
+      {(order.status==='DONE'||deliveries?.length>0) && <p aria-label="Suivi de livraison">
+        <strong className={issues||missing?'red':allDelivered?'':'orange'}>{deliveryLabel}</strong>
+        {known && <> · {delivered} / {totalPieces} {totalPieces===1?'pièce livrée':'pièces livrées'}
+          {!allDelivered && <> · {totalPieces-delivered} à livrer</>}</>}
+        {missing && ' · Justificatif à vérifier'}
+      </p>}
       <p>Fin atelier {order.due_date?.slice(0,10).split('-').reverse().join('/') || 'non renseignée'} · Priorité {workshopPriorityLabel(order.priority)}</p></div>
       {!['DRAFT','CANCELLED'].includes(order.status)&&<WorkshopSubcontract orderId={order.id} onChange={refresh}/>}
       {order.status==='DRAFT' ? <button className="bureau-primary" onClick={onControl}>3 sur 3 · Contrôle Bureau</button>
@@ -172,7 +186,7 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
         <Link className="bureau-primary" to="/manager?view=logistics&logisticsMenu=ship">Ouvrir la logistique</Link></div>
       {!approved&&<p className="orange">Visa atelier à vérifier avant toute expédition.</p>}
       {pending&&['ADMIN','MANAGER'].includes(user.role)&&
-        <DeliveryForm key={deliveries.map(d=>d.id).join('-')} order={order} refresh={refresh}/>}
+        <DeliveryForm deliveriesExist={deliveries.length>0} key={deliveries.map(d=>d.id).join('-')} order={order} refresh={refresh}/>}
       {!deliveries?<p>Logistique indisponible.</p>:deliveries.length?deliveries.map(d=><div key={d.id} className="bureau-row">
         <strong>{d.title}<br/>{d.lines?.length?d.lines.map(l=>l.reference+' × '+l.quantity).join(' · '):'Position '+positions.find(p=>p.id===d.positionId)?.reference}</strong>
         <span className={d.tone}><b>{{READY:'Prêt',ASSIGNED:'Planifié',IN_TRANSIT:'En route',DELIVERED:'Livré',ISSUE:'Incident',RETURNED:'Retour'}[d.status]||'À vérifier'}</b><br/>{d.detail}</span>

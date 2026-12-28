@@ -1,5 +1,7 @@
 """Piece custody, quality control and Bureau-only commitments."""
+from datetime import timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 from sqlalchemy import func
 from .. import models as m
 from ..workshop_subcontract import Treatment as Job, TreatmentLine as Line, TreatmentEvent as Event
@@ -84,9 +86,13 @@ def can_send(db, job, items, tasks):
     return True
 
 
+def workshop_date():
+    return utcnow().replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Paris")).date()
+
+
 def view(db, batch, identity):
     _, scope, tasks = authorize(db, identity, batch)
-    result = {"office": not scope, "revision": batch.revision, "order": f"AT-{batch.id}",
+    result = {"today": workshop_date(), "office": not scope, "revision": batch.revision, "order": f"AT-{batch.id}",
               "services": SERVICES, "choices": task_options(db, batch, tasks, scope), "jobs": []}
     if not scope:
         result["suppliers"] = [{"id": s.id, "name": s.name} for s in db.query(m.Supplier).filter_by(
@@ -210,6 +216,11 @@ def change(db, batch_id, identity, data):
         if not job:
             w.fail("Prestation introuvable.", 404)
         items = lines(db, job)
+        if action in ("send", "resend"):
+            expected = data.get("expected") or job.expected
+            need(expected and expected >= workshop_date(),
+                 "Le retour prévu doit être le jour de la sortie ou après. Actualisez la date.")
+            job.expected = expected
         if action in ("approve", "refuse"):
             need(job.state == "REQUESTED", "Cette demande a déjà été traitée.")
             if action == "refuse":
@@ -219,6 +230,7 @@ def change(db, batch_id, identity, data):
                 need(supplier and supplier.is_active and supplier.supplier_status == "ACTIVE",
                      "Choisissez un prestataire actif.")
                 job.supplier_id = supplier.id
+                need(data["expected"] >= workshop_date(), "Le retour prévu ne peut pas être antérieur à aujourd’hui.")
                 job.expected = data["expected"]
                 job.cost_ht = Decimal(data["cost_ht"])
                 job.state = "APPROVED"

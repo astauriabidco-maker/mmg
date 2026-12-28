@@ -72,6 +72,12 @@ function Request({data,submit}) {
 
 function ActionForm({data,job,action,line,close,submit}) {
     const max=line?.[limits[action]];
+    const dispatch=action==='send'||action==='resend';
+    const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
+    const minimum=data.today||today;
+    const expired=dispatch && (!job.expected || job.expected<minimum);
+    const [expected,setExpected]=useState(dispatch&&!expired?job.expected:'');
+    const invalid=!!expected && expected<minimum;
     return <form className="st-action" onSubmit={event=>{
         event.preventDefault();
         const fields=Object.fromEntries(new FormData(event.currentTarget));
@@ -83,8 +89,13 @@ function ActionForm({data,job,action,line,close,submit}) {
         {action==='approve' && <>
             <label>Prestataire<select required name="supplier_id"><option value="">Choisir un fournisseur actif</option>{data.suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
             {!data.suppliers.length && <p>Ajoutez le prestataire dans Achats avant de valider.</p>}
-            <label>Retour prévu<input type="date" name="expected" required/></label>
             <label>Coût total HT (€)<input type="number" min="0" step="0.01" name="cost_ht" required/></label>
+        </>}
+        {(action==='approve'||dispatch) && <>
+            <label>Retour prévu<input type="date" name="expected" min={minimum} required
+                value={expected} onChange={e=>setExpected(e.target.value)}/></label>
+            {(invalid || (expired && !expected)) &&
+                <p role="alert">Choisissez une date de retour à partir du {formatDate(minimum)}. Le retour le jour de la sortie est possible.</p>}
         </>}
         {action==='invoice' && <label>Ligne de facture existante
             <select name="invoice_line_id" required><option value="">Choisir une ligne non rattachée</option>{job.invoices.map(i=><option key={i.id} value={i.id}>{i.reference} · {i.description} · {i.amount} €</option>)}</select></label>}
@@ -92,7 +103,7 @@ function ActionForm({data,job,action,line,close,submit}) {
         {['send','resend','receive'].includes(action) && <label>Référence du bon {action==='receive'?'de retour':'de sortie'}<input name="document" required maxLength={100}/></label>}
         {action==='accept' && <p>Vérifiez la référence, l’aspect et la conformité à la consigne. Les pièces validées seront libérées pour le poste suivant.</p>}
         {action==='send' && <p>Confirmer la sortie physique des {number(job.lines,'quantity')} pièce(s) du bon {job.reference}.</p>}
-        <div className="st-row"><button type="submit" className="st-main">{labels[action]}</button><button type="button" onClick={close}>Annuler</button></div>
+        <div className="st-row"><button type="submit" disabled={(dispatch||action==='approve')&&(!expected||invalid)} className="st-main">{labels[action]}</button><button type="button" onClick={close}>Annuler</button></div>
     </form>;
 }
 
@@ -143,7 +154,7 @@ function Details({data,job,submit}) {
                 {!['DONE','REFUSED'].includes(job.state) && <p className="st-note">Seules les pièces conformes passent au poste suivant. Le visa des positions en attente reste bloqué.</p>}
             </section>
         </div>
-        {form && <ActionForm {...form} data={data} job={job} close={()=>setForm(null)} submit={submit}/>}
+        {form && <ActionForm key={job.id+'-'+form.action} {...form} data={data} job={job} close={()=>setForm(null)} submit={submit}/>}
     </>;
 }
 
