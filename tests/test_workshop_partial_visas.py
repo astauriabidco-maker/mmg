@@ -91,3 +91,44 @@ def test_partial_rework_keeps_other_approved_positions_during_parallel_work(db):
     assert sv.approved_position_ids(db, batch) == {p1}
     sign(db, info, p2)
     assert sv.approved_position_ids(db, batch) == {p1, p2}
+
+
+def test_pvc_preparation_is_eighth_before_visa_and_sav_on_request(db):
+    from test_workshop_execution import action, assign
+
+    codes = ["PVC_PREPARATION", "PVC_DEBIT", "PVC_USINAGE_RENFORT", "PVC_SOUDURE_BAVURE",
+             "PVC_ASSEMBLAGE", "PVC_COLIS_ACCESSOIRES", "PVC_VITRAGE_CONTROLE",
+             "PVC_PREP_ENL_LIVRAISON"]
+    alice = db.query(m.User).filter_by(username="alice").one()
+    db.query(m.Station).filter_by(code="PVC_SOUDURE").one().code = codes[3]
+    for index, code in enumerate(codes + ["PVC_SAV", "PVC_LIVRAISON"], 1):
+        if code in (codes[1], codes[3]):
+            continue
+        label = "Préparation Livraison / Enlèvement" if code == codes[-1] else code
+        alice.stations.append(m.Station(code=code, display_name=label, material="PVC", order_index=5*index))
+    db.add(m.User(username="chef", role="WORKSHOP_PVC_PLIAGE_LEAD", is_active=True))
+    db.commit()
+    assert sv.delivery("PVC_LIVRAISON") and sv.delivery("PVC_LIV")
+    assert not sv.delivery(codes[-1])
+    info = released(db)
+    batch = db.get(m.WorkshopBatch, info["id"])
+    pid = batch.positions[0].id
+    tasks = info["positions"][0]["operations"]
+    assert [t["station"] for t in tasks] == codes
+    assert not any(t["delivery"] for t in tasks)
+    for task in tasks:
+        assign(db, task)
+    for task in tasks[:-1]:
+        action(db, task, "start", "start-"+task["station"])
+        action(db, task, "complete", "end-"+task["station"], quantity=3)
+    chef = {"sub": "chef"}
+    assert batch.status != "AWAITING_VISA"
+    for actor in (chef, ADMIN):
+        reject(db, lambda: sign(db, info, pid, actor))
+    action(db, tasks[-1], "start", "start-packaging")
+    reject(db, lambda: sign(db, info, pid, chef))
+    action(db, tasks[-1], "complete", "end-packaging", quantity=3)
+    assert batch.status == "AWAITING_VISA"
+    assert not sv.approved_position_ids(db, batch)
+    sign(db, info, pid, chef, "")
+    assert batch.status == "DONE" and sv.approved_position_ids(db, batch) == {pid}

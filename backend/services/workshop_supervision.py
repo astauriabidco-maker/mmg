@@ -9,6 +9,9 @@ CHECKS = {"quality", "packing", "instructions"}
 
 
 def delivery(code, label=""):
+    # PVC packing precedes the visa. Legacy delivery tasks still require it.
+    if (code or "").strip().upper() == "PVC_PREP_ENL_LIVRAISON":
+        return False
     return bool(re.search(r"(?:^|[^A-Z])(LIVRAISON|DELIVERY|LIV)(?:$|[^A-Z])",
                           f"{code} {label}".upper()))
 
