@@ -712,6 +712,7 @@ def list_orders(db, current_user, bureau=False):
             # Commercial identity stays in the explicitly authorized office view.
             order.update(reference=batch.reference, atelier_reference=f"AT-{batch.id}",
                          client_name=batch.client_name,
+                         closed_without_delivery=bool((batch.bureau_review or {}).get("delivery_closure")),
                          technical_revision=(batch.bureau_review or {}).get("technical_revision"))
             office_positions = {position.id: position for position in batch.positions}
             for entry in order["positions"]:

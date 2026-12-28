@@ -358,6 +358,8 @@ class WorkshopNote(BaseModel):
 
 
 def check_release(db, batch, requested=None):
+    if (batch.bureau_review or {}).get("delivery_closure"):
+        raise HTTPException(409, "Dossier clôturé sans livraison.")
     from ..services.workshop_subcontract import pending_position_ids
     allowed = supervision.approved_position_ids(db, batch) - pending_position_ids(db, batch)
     allowed -= {p.id for p in batch.positions if workshop.position_technical_hold(p)}
@@ -447,6 +449,35 @@ def prepare_note(db, user, batch_id, lock=False):
         contact_phone=(previous and previous.contact_phone) or common("contact_phone"))
     note.workshop_manifest = dict(batch_id=batch.id, reference=batch.reference, lines=lines)
     return batch, note
+
+
+class CloseWithoutDelivery(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    expected_revision: StrictInt = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/workshop/{batch_id}/close-without-delivery")
+def close_without_delivery(batch_id: int, payload: CloseWithoutDelivery, db: Session = Depends(get_db),
+                           user=Depends(logistics_access)):
+    batch, draft = prepare_note(db, user, batch_id, lock=True)
+    review = batch.bureau_review or {}
+    visa = supervision.approval(batch)
+    if (batch.status != "DONE" or not visa.get("approved") or visa.get("rework")
+            or len(draft.workshop_manifest["lines"]) != len(batch.positions)):
+        raise HTTPException(409, "Le visa complet du dossier est requis.")
+    ids = [p.id for p in batch.positions]
+    if db.query(models.DeliveryNote).filter(models.DeliveryNote.order_id.in_(ids),
+                                             models.DeliveryNote.status != "CANCELLED").first():
+        raise HTTPException(409, "Un bon existe déjà pour ce dossier.")
+    if batch.revision != payload.expected_revision:
+        raise HTTPException(409, "Dossier modifié. Actualisez avant de clôturer.")
+    workshop.touch(db, batch, payload.expected_revision, username=user.username)
+    closure = dict(reason=payload.reason, by=user.username, at=utcnow().isoformat(),
+                   revision=batch.revision)
+    batch.bureau_review = {**review, "delivery_closure": closure}
+    db.commit()
+    return closure
 
 
 @router.get("/workshop/{batch_id}")

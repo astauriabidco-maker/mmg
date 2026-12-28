@@ -23,7 +23,7 @@ export function workshopQueues(orders) {
       add('performance', progress + ' · Temps dossier ' + Math.floor(o.active_seconds/60) + ' min ' + o.active_seconds%60 + ' s · Rebuts ' + scraps);
     }
     if (isClosed(o.status)) {
-      add('finished', summary + (o.visa?.approved ? ' · Visa obtenu' : ' · Visa à vérifier'));
+      add('finished', summary + (o.closed_without_delivery ? ' · Clôturé sans livraison' : o.visa?.approved ? ' · Visa obtenu' : ' · Visa à vérifier'));
       continue;
     }
     if (o.visa?.approved) {
@@ -72,6 +72,7 @@ export function fleetRows(payload) {
 }
 
 export function hasRemainder(order,notes) {
+  if(order.closed_without_delivery || order.bureau_review?.delivery_closure) return false;
   const used=new Map();
   for(const note of notes){
     if(note.lines?.length)for(const l of note.lines)used.set(l.id,(used.get(l.id)||0)+l.quantity);

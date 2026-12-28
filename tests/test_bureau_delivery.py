@@ -62,6 +62,8 @@ def test_workshop_delivery(isolated_client):
     result = client.post(path, headers=headers, json=dict(data, delivery_address="Adresse corrigée"))
     assert result.status_code == 201, result.text
     assert client.post(path, headers=headers, json=data).status_code == 409
+    assert client.post(path+"/close-without-delivery", headers=headers,
+                       json=dict(expected_revision=data["expected_revision"]+1,reason="Test")).status_code == 409
     nid = result.json()["note_id"]
     pdf = f"/v2/pdf/delivery-note/{nid}"
     assert client.get(pdf, headers=auth("OPERATOR")).status_code == 403
@@ -105,3 +107,41 @@ def test_workshop_delivery(isolated_client):
         with factory() as db:
             assert db.query(m.SaleOrder).filter_by(reference="V-TEST").one().status == (
                 "DELIVERED" if note_id == last else "IN_PRODUCTION")
+
+
+def test_close_without_delivery(isolated_client):
+    client, factory = isolated_client
+    with factory() as db:
+        db.add(m.User(username="test-close", role="ADMIN", is_active=True))
+        batch = m.WorkshopBatch(reference="AT-CLOSE", source_id="close", payload_hash="close",
+                                created_by="demo", client_name="Démo", status="DONE")
+        db.add(m.Order(reference="TEST-C1", position_reference="C1", workshop_batch=batch, quantity=1,
+                       material=m.MaterialType.PVC))
+        db.commit()
+        bid = batch.id
+        rev = batch.revision
+    path = f"/v2/logistics/workshop/{bid}"
+    endpoint = path + "/close-without-delivery"
+    def auth(**kw):
+        return {"Authorization": "Bearer " + security.create_access_token(dict(sub="test-close",role="ADMIN",**kw))}
+    headers = auth()
+    data = dict(reason="Simulation",expected_revision=rev)
+    assert client.post(endpoint,headers=headers,json=data).status_code == 409
+    review = {"workshop_visa":{"approved":True,"by":"chief"},"source":{"page":1}}
+    with factory() as db:
+        db.get(m.WorkshopBatch,bid).bureau_review = review
+        db.commit()
+    assert client.post(endpoint,headers=auth(kiosk=True),json=data).status_code == 403
+    assert client.post(endpoint,headers=headers,json=dict(data,reason="  ")).status_code == 422
+    assert client.post(endpoint,headers=headers,json=dict(data,expected_revision=rev+1)).status_code == 409
+    assert client.get(path,headers=headers).status_code == 200
+    r = client.post(endpoint,headers=headers,json=data)
+    assert r.status_code == 200, r.text
+    assert r.json()["by"] == "test-close" and r.json()["reason"] == "Simulation"
+    assert client.post(endpoint,headers=headers,json=data).status_code == 409
+    assert client.get(path,headers=headers).status_code == 409
+    with factory() as db:
+        batch = db.get(m.WorkshopBatch,bid)
+        assert batch.status == "DONE" and batch.revision == rev+1
+        assert batch.bureau_review == {**review,"delivery_closure":r.json()}
+        assert not db.query(m.DeliveryNote).count()

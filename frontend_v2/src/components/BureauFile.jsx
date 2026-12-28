@@ -21,6 +21,40 @@ function operators(t) {
   return shares?.length ? shares.join(', ') : [t.assigned_display_name || t.assigned_to, t.team, ...(t.participant_usernames || [])].filter(Boolean).join(' · ') || 'Sans affectation';
 }
 
+function CloseWithoutDelivery({order,refresh}) {
+  const [revision,setRevision]=useState(null);
+  const [reason,setReason]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  if(revision===null)return <button type="button" onClick={()=>setRevision(order.revision)}>Clôturer sans livraison</button>;
+  async function close(){
+    if(!reason.trim()||busy||revision!==order.revision)return;
+    setBusy(true);
+    try{
+      await api.post('/v2/logistics/workshop/'+order.id+'/close-without-delivery',
+        {expected_revision:revision,reason:reason.trim()});
+      await refresh();
+    }catch(e){
+      const detail=e.response?.data?.detail;
+      setError(typeof detail==='string'?detail:'Clôture non confirmée. Actualisez le dossier.');
+    }finally{setBusy(false)}
+  }
+  return <section className="bureau-panel" aria-label="Clôturer sans livraison">
+    <h3>Clôturer sans livraison · {order.reference}</h3>
+    <p>Le dossier quittera la file des livraisons. Le visa et l’historique seront conservés. Aucun bon ne pourra être créé.</p>
+    <label>Motif obligatoire
+      <textarea required maxLength={500} rows={3} style={{display:'block',width:'100%',padding:12}}
+        disabled={busy} value={reason} onChange={e=>setReason(e.target.value)}/>
+    </label>
+    {revision!==order.revision && <p role="alert">Dossier modifié. Annulez puis vérifiez la nouvelle révision.</p>}
+    {error && <p role="alert">{error}</p>}
+    <div className="bureau-row">
+      <button disabled={busy} onClick={()=>{setRevision(null);setReason('');setError('')}}>Annuler</button>
+      <button className="bureau-primary" disabled={busy||!reason.trim()||revision!==order.revision} onClick={close}>Confirmer la clôture sans livraison</button>
+    </div>
+  </section>;
+}
+
 function DeliveryForm({order,refresh,deliveriesExist}) {
   const [draft,setDraft]=useState(null);
   const [partial,setPartial]=useState(false);
@@ -110,7 +144,8 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
   const readyPositions=positions.filter(p=>(approved||signedByPosition[p.id])&&!p.technical_hold);
   const covered=d=>d.lines?.length?d.lines.every(l=>readyPositions.some(p=>p.id===l.id)):approved;
   const pending=deliveries&&hasRemainder({...order,positions:readyPositions},deliveries);
-  const shipping=pending?(deliveries.length?'Reliquat à préparer':'Brouillon à valider'):!deliveries?'Indisponible':!deliveries.length?'Aucun bon lié':issues?'Incident ou retour':missing?'Preuve à vérifier':
+  const closure=review?.delivery_closure;
+  const shipping=closure?'Clôturé sans livraison':pending?(deliveries.length?'Reliquat à préparer':'Brouillon à valider'):!deliveries?'Indisponible':!deliveries.length?'Aucun bon lié':issues?'Incident ou retour':missing?'Preuve à vérifier':
     deliveries.filter(d=>d.status==='DELIVERED').length+' / '+deliveries.length+' bons livrés';
   const totalPieces=positions.reduce((n,p)=>n+p.quantity,0);
   const completed=deliveries?.filter(d=>d.status==='DELIVERED')||[];
@@ -118,7 +153,7 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
   const delivered=positions.reduce((n,p)=>n+Math.min(p.quantity,completed.flatMap(d=>d.lines||[])
     .filter(l=>l.id===p.id).reduce((sum,l)=>sum+l.quantity,0)),0);
   const allDelivered=known && totalPieces>0 && delivered===totalPieces;
-  const deliveryLabel=issues?'Incident de livraison':!known?'Livraison à vérifier':
+  const deliveryLabel=closure?'Clôturé sans livraison':issues?'Incident de livraison':!known?'Livraison à vérifier':
     allDelivered?'Livraison complète':delivered?'Livraison partielle':deliveries.length?'Livraison en attente':'Aucune livraison';
   const date=v=>v?.slice(0,10).split('-').reverse().join('/');
   const checks=review?.quality_checks||[];
@@ -134,8 +169,8 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
     <div className="bureau-row"><div><h2>{order.reference} · AT-{order.id}</h2>
       <p>{order.client_name || 'Client non renseigné'} · {order.status==='DONE'?'Fabrication terminée':workshopStatusLabel(order.status)} · Révision {order.revision}</p>
       {(order.status==='DONE'||deliveries?.length>0) && <p aria-label="Suivi de livraison">
-        <strong className={issues||missing?'red':allDelivered?'':'orange'}>{deliveryLabel}</strong>
-        {known && <> · {delivered} / {totalPieces} {totalPieces===1?'pièce livrée':'pièces livrées'}
+        <strong className={issues||missing?'red':allDelivered||closure?'':'orange'}>{deliveryLabel}</strong>
+        {known && !closure && <> · {delivered} / {totalPieces} {totalPieces===1?'pièce livrée':'pièces livrées'}
           {!allDelivered && <> · {totalPieces-delivered} à livrer</>}</>}
         {missing && ' · Justificatif à vérifier'}
       </p>}
@@ -187,6 +222,10 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
       {!approved&&<p className="orange">Visa atelier à vérifier avant toute expédition.</p>}
       {pending&&['ADMIN','MANAGER'].includes(user.role)&&
         <DeliveryForm deliveriesExist={deliveries.length>0} key={deliveries.map(d=>d.id).join('-')} order={order} refresh={refresh}/>}
+      {closure && <section role="status"><strong>Clôture par {closure.by} · Révision {closure.revision}</strong>
+        <p>{new Date(/Z$|[+-]\d\d:\d\d$/.test(closure.at)?closure.at:closure.at+'Z').toLocaleString('fr-FR')} · {closure.reason}</p></section>}
+      {pending && approved && order.status==='DONE' && !deliveries.length && ['ADMIN','MANAGER'].includes(user.role) &&
+        <CloseWithoutDelivery order={order} refresh={refresh}/>}
       {!deliveries?<p>Logistique indisponible.</p>:deliveries.length?deliveries.map(d=><div key={d.id} className="bureau-row">
         <strong>{d.title}<br/>{d.lines?.length?d.lines.map(l=>l.reference+' × '+l.quantity).join(' · '):'Position '+positions.find(p=>p.id===d.positionId)?.reference}</strong>
         <span className={d.tone}><b>{{READY:'Prêt',ASSIGNED:'Planifié',IN_TRANSIT:'En route',DELIVERED:'Livré',ISSUE:'Incident',RETURNED:'Retour'}[d.status]||'À vérifier'}</b><br/>{d.detail}</span>
@@ -195,7 +234,7 @@ export default function BureauFile({order,refresh,onOpen,deliveries,onControl,in
         {d.status==='READY'&&covered(d)&&<Link className="bureau-primary" to={'/manager?view=logistics&logisticsMenu=ship&bon='+d.id}>Planifier la livraison</Link>}
         {d.title?.startsWith('BL-AT-')&&(covered(d)||d.status==='DELIVERED')&&<button onClick={()=>openPdfWithFeedback('/v2/pdf/delivery-note/'+d.id)}>Voir le PDF</button>}
         {Number.isInteger(d.saleId)&&userHasPermission(user,'SALES_VIEW')&&<Link to={'/sales/'+d.saleId}>Commande commerciale</Link>}
-      </div>):pending?null:<p>Aucun bon de livraison directement lié aux positions de ce dossier. Vérifiez les bons existants en logistique.</p>}
+      </div>):pending||closure?null:<p>Aucun bon de livraison directement lié aux positions de ce dossier. Vérifiez les bons existants en logistique.</p>}
       {!!deliveries?.length&&<p>Seuls les bons liés aux positions figurent ici. Vérifiez les réserves et les justificatifs dans la logistique avant clôture.</p>}
     </div>}
     {tab===4 && (pdf ? <>{sheet && <div className="bureau-tabs">
