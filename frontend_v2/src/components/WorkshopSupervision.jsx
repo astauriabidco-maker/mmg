@@ -52,6 +52,7 @@ function Pager({page,total,set}) {
     </div>;
 }
 
+import WorkshopSubcontract from './WorkshopSubcontract';
 export default function Supervision({order,operators=[],user,bureau=false,onSaved,disabled,children,autoOpen=false,advanced}) {
     const [opened,setOpen]=useState(autoOpen?{}:null);
     const rows=rowsFor(order);
@@ -64,6 +65,7 @@ export default function Supervision({order,operators=[],user,bureau=false,onSave
     };
     if(['DRAFT','CANCELLED'].includes(order.status)||!rows.length)return null;
     return <>
+        {children&&<WorkshopSubcontract orderId={order.id} workshop={order.positions?.[0]?.material} onChange={onSaved}/>}
         {children?children(show):<button type="button" className="sv-launch" disabled={disabled} onClick={()=>show()}>
             {issues.length?'Blocages ('+listBlocks(rows)+')':order.status==='AWAITING_VISA'?'Visa avant livraison':order.visa?.approved?'Consulter le visa':'Gérer les tâches et le visa'}
         </button>}
@@ -85,7 +87,27 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const [marks,mark]=useState([]);
     const [photo,attach]=useState('');
     const [units,setUnits]=useState('1');
-    const rules=order.quality_checks??defaultRules;
+    const [selectedIds, selectIds]=useState(null);
+    const visa=order.visa||order.bureau_review?.workshop_visa||{};
+    const signed=visa.position_visas||{};
+    const office=bureau||['ADMIN','MANAGER'].includes(user?.role);
+    const readyPositions=order.positions.filter(p=>!signed[p.id]&&!visa.approved&&!p.technical_hold
+        &&!p.operations.some(t=>t.subcontract_pending)&&p.operations.some(t=>!t.delivery)
+        &&p.operations.every(t=>!held(t)&&!t.technical_hold&&(t.delivery||
+            (t.status==='DONE'&&Number(t.completed_quantity)===Number(p.quantity)))));
+    const auto=readyPositions.filter(p=>p.material===readyPositions[0]?.material);
+    const signing=selectedIds===null?auto:readyPositions.filter(p=>selectedIds.includes(p.id));
+    const selectedMaterial=signing[0]?.material;
+    const allRules=order.quality_checks??order.bureau_review?.quality_checks??defaultRules;
+    const mixed=new Set(order.positions.map(p=>p.material)).size>1;
+    const rules=mixed&&allRules!==defaultRules?allRules.filter(r=>r.id.startsWith(selectedMaterial+'-')):allRules;
+    const chooseVisaPosition=p=>{
+        if(!readyPositions.includes(p))return;
+        if((photo||marks.length||note)&&!window.confirm('Changer les positions et recommencer les contrôles ?'))return;
+        attach('');mark([]);write('');
+        selectIds(selectedMaterial!==p.material?[p.id]:signing.includes(p)?
+            signing.filter(q=>q!==p).map(q=>q.id):[...signing.map(q=>q.id),p.id]);
+    };
     const needsPhoto=rules.some(r=>marks.includes(r.id)&&r.photo);
     const validChecks=rules.length>0&&rules.every(r=>!r.required||marks.includes(r.id))&&(!needsPhoto||!!photo);
     const [redo,changeRedo]=useState(false);
@@ -97,10 +119,10 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const [opPage,more]=useState(0);
     const [revision,accept]=useState(order.revision);
     const stale=revision!==order.revision;
-    const visa=order.visa||{};
+
     const pending=visa.rework;
     const task=rows.find(t=>t.id===id)||first;
-    const stations=[...new Map(rows.filter(t=>!redo||!t.delivery).map(t=>[t.station,stationLabel(t)])).entries()];
+    const stations=[...new Map(rows.filter(t=>!redo||!t.delivery&&readyPositions.includes(t.p)).map(t=>[t.station,stationLabel(t)])).entries()];
     const people=operators.filter(p=>p.stations?.some(st=>(st.code||st)===station));
     const displayNames=new Map(rows.filter(t=>t.assigned_to&&t.assigned_display_name)
         .map(t=>[t.assigned_to,t.assigned_display_name]));
@@ -111,14 +133,14 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
         rows.filter(t=>t.station===station);
     const chosen=group.length?rows.filter(t=>group.includes(t.id)):[task];
     const maxUnits=group.length?Math.min(...chosen.map(t=>t.p.quantity)):0;
-    const validRework=group.length>0&&chosen.length===group.length&&chosen.every(t=>!t.delivery&&t.station===station)
+    const validRework=group.length>0&&chosen.length===group.length&&chosen.every(t=>readyPositions.includes(t.p)&&!t.delivery&&t.station===station)
         &&people.some(person=>person.username===target)&&Number.isInteger(Number(units))&&Number(units)>0&&Number(units)<=maxUnits;
     const qty=chosen.reduce((n,t)=>n+left(t),0);
     const finished=order.positions.filter(p=>p.operations.some(t=>!t.delivery)&&p.operations.filter(t=>!t.delivery).every(closed));
     const reason=[solution,note.trim()].filter(Boolean).join(' · ');
     const canAct=!busy&&!disabled&&!stale;
     const full=order.whole_order!==false;
-    const waiting=order.status==='AWAITING_VISA' && full && !issues.length;
+    const waiting=!!pending || readyPositions.length>0;
     const path='/v2/workshop/orders/'+order.id+'/supervision';
     const dirty=!!(note||solution||photo||marks.length||target||group.length||redo);
     async function addPhoto(event){
@@ -131,7 +153,7 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
         finally{lock(false);}
     }
     function reset(){
-        attach('');setUnits('1');
+        selectIds(null);attach('');setUnits('1');
         write('');solve('');choose('');mark([]);select([]);changeRedo(false);ask(null);more(0);tell('');
     }
     function navigate(n,t=task){
@@ -162,6 +184,7 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
         const ids=['approve','corrected'].includes(action)?[]:chosen.map(t=>t.id);
         ask({action,task_ids:ids,operator:['transfer','rework'].includes(action)?target:null,
             ...(action==='rework'?{quantity:Number(units)}:{}),
+            ...(action==='approve'?{position_ids:signing.map(p=>p.id)}:{}),
             ...(action==='approve'&&needsPhoto?{photo}:{}),
             note:action==='send'&&!reason?'Décision du Bureau demandée':reason,checks:action==='approve'?marks:[],
             expected_revision:revision,request_id:crypto.randomUUID()});
@@ -189,6 +212,7 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
         go(0);
     }},[revision,busy,order.revision]);
     function selectRow(t){
+        if(tab===2&&!redo&&!pending&&!visa.approved)return chooseVisaPosition(t.p);
         if(redo||group.length){
             if(group.includes(t.id)){if(redo||group.length>1)select(group.filter(i=>i!==t.id));}
             else select([...group,t.id]);
@@ -198,17 +222,19 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
     const action=(a,allowed=true,style='')=><button className={style} disabled={!canAct||!allowed} onClick={()=>prepare(a)}>
         {a==='remove'&&<UserMinus/>}{a==='approve'&&<Stamp/>}{labels[a]}</button>;
     const phaseLabel={ASSIGNED:'Reprise affectée',RUNNING:'Reprise en cours',SUBMITTED:'Reprise à vérifier'}[pending?.state]||'Reprise demandée';
-    const validated=rules.filter(rule=>visa.checks?.includes(rule.id));
+    const validated=allRules.filter(rule=>visa.checks?.includes(rule.id)||Object.values(signed).some(v=>v.checks?.includes(rule.id)));
     const postName=code=>stations.find(([s])=>s===code)?.[1]||code.replaceAll('_',' ');
     const blocks=listBlocks(rows);
-    const badge=blocks?blocks+' blocage'+(blocks>1?'s':''):visa.approved?'Bon à livrer':pending?phaseLabel:waiting?'En attente de visa':'Livraison verrouillée';
+    const badge=blocks?blocks+' blocage'+(blocks>1?'s':''):visa.approved?(full?'Bon à livrer':'Atelier visé'):pending?phaseLabel:waiting?'En attente de visa':'Livraison verrouillée';
     return <dialog className="mmg-sv" ref={dialog} aria-label="Supervision du chantier" onCancel={e=>{e.preventDefault();leave();}}>
       <div className="sv-shell" inert={confirm||history?'':undefined}>
         <header><img src={logo} alt="MMG"/><strong>{workshopLabel(order)}</strong>
             <span>{bureau?'Bureau':'Chef'} · {user?.display_name||user?.username}</span>
             <button disabled={busy||!!confirm} onClick={logs}><History/>Historique</button>
             <button disabled={busy} onClick={leave}><X/>Fermer</button></header>
-        <div className="sv-line"><b>{positionCount(order.positions.length)} · {count(order.positions.reduce((s,p)=>s+p.quantity,0))} · Révision {order.revision}</b>
+        <div className="sv-line">
+            {!!order.shipping?.length&&<span>{order.shipping.map(item=>item.mode+' · '+item.quantity+' p. · '+({READY:'À organiser',ASSIGNED:'Planifiées',IN_TRANSIT:'En transit',DELIVERED:'Livrées',ISSUE:'Incident',RETURNED:'Retour'}[item.status]||'À vérifier')).join(' / ')}</span>}
+            <b>{positionCount(order.positions.length)} · {count(order.positions.reduce((s,p)=>s+p.quantity,0))} · Révision {order.revision}</b>
             <b className={blocks?'sv-blocked':visa.approved?'sv-good':pending?'sv-warning':'sv-neutral'}>{badge}</b></div>
         <nav>{[[ArrowLeftRight,'Affectations'],[AlertTriangle,'Blocages'],[Stamp,'Visa avant livraison']].map(([Icon,title],i)=>
             <button key={title} aria-pressed={tab===i} disabled={busy} onClick={()=>navigate(i,i===1?issues[0]||task:task)}>
@@ -221,22 +247,22 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
                     const t=rows.find(x=>x.station===e.target.value);
                     if(redo){choose('');setUnits('1');post(t.station);pick(t.id);select([]);go(0);}else navigate(0,t);
                 }}>{stations.map(([code,label])=><option key={code} value={code}>{label}</option>)}</select>:
-                <h3>{tab===1?'Blocages du chantier':'Positions du chantier'}</h3>}
+                <h3>{tab===1?'Blocages du chantier':visa.approved||pending?'Positions du chantier':positionCount(signing.length)+' à viser'}</h3>}
                 {tab===0&&<button disabled={!changeable(task)} aria-pressed={!!group.length} onClick={()=>{select(group.length?[]:[task.id]);choose('');}}>
                     {group.length?'Choix simple':'Plusieurs positions'}</button>}
                 {redo&&<b>{group.length} choisie(s)</b>}
             </div>
             <div className="sv-rows">
               {list.slice(page*6,page*6+6).map(t=><button key={t.id} className="sv-row"
-                disabled={!!group.length&&!redo&&!changeable(t)}
-                aria-pressed={group.length||redo?group.includes(t.id):tab!==2&&id===t.id} onClick={()=>selectRow(t)}>
+                disabled={!!group.length&&!redo&&!changeable(t)||tab===2&&!pending&&!visa.approved&&!readyPositions.includes(t.p)}
+                aria-pressed={group.length||redo?group.includes(t.id):tab===2?!pending&&signing.includes(t.p):id===t.id} onClick={()=>selectRow(t)}>
                 <WorkshopOrderThumbnail position={t.p}/>
                 <span><b>{t.p.reference} · {stationLabel(t)}</b><small>{name(t.assigned_to||t.team)} · {t.completed_quantity} / {count(t.quantity)}</small></span>
-                <span className="sv-status" data-status={state(t)}>{t.hold?'Bureau':state(t)}</span>
+                <span className="sv-status" data-status={state(t)}>{tab===2&&signed[t.p.id]?'Visée · '+name(signed[t.p.id].by):tab===2&&t.p.operations.some(op=>op.subcontract_pending)?'Retour attendu':t.hold?'Bureau':state(t)}</span>
               </button>)}
               {!list.length&&<p>Aucun blocage en cours.</p>}
             </div>
-            <div className="sv-line"><small>{redo?'Choisissez les positions à reprendre.':group.length?positionCount(group.length)+' sélectionnée'+(group.length>1?'s':''):'Touchez une position pour voir sa tâche.'}</small><Pager page={page} total={list.length} set={go}/></div>
+            <div className="sv-line"><small>{redo?'Choisissez les positions à reprendre.':group.length?positionCount(group.length)+' sélectionnée'+(group.length>1?'s':''):tab===2&&!pending&&!visa.approved?'Touchez les positions à viser, un atelier à la fois.':'Touchez une position pour voir sa tâche.'}</small><Pager page={page} total={list.length} set={go}/></div>
           </section>
           <section>
             {tab===0&&<>
@@ -292,15 +318,14 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
               <div className="sv-summary"><div>{finished.length} / {order.positions.length}<small>Positions finies</small></div>
                 <div>{order.positions.reduce((n,p)=>n+Math.min(p.quantity,...p.operations.filter(t=>!t.delivery).map(t=>t.completed_quantity||0)),0)} / {order.positions.reduce((n,p)=>n+p.quantity,0)}<small>Pièces finies</small></div>
                 <div className={blocks?'sv-blocked':''}>{blocks}<small>{blocks===1?'Blocage actif':'Blocages actifs'}</small></div></div>
-              {!full?<p>Le Bureau contrôle l’ensemble de ce chantier multi-ateliers.</p>:
-               visa.approved?<><div className="sv-info sv-approved"><b>Bon à livrer · Visa de {name(visa.by)}</b>
+              {visa.approved?<><div className="sv-info sv-approved"><b>{full?'Bon à livrer':'Atelier visé'} · {visa.position_visas?'Dernier visa de ':'Visa de '}{name(visa.by)}</b>
                  <p>{when(visa.at)} · Révision {visa.revision}</p><p>{visa.note}</p></div>
                  {validated.length>0?<div className="sv-validated">
                     <h3>Contrôles validés ({validated.length})</h3>
                     <ul>{validated.map(rule=><li key={rule.id}><Check aria-hidden="true"/>{rule.label}</li>)}</ul>
                  </div>:<p>Détail des contrôles indisponible pour ce visa.</p>}</>:
                order.status==='DONE'?<p>Chantier clôturé avant la mise en place du visa.</p>:
-               !waiting?<><p>Terminez la fabrication et levez les blocages avant de viser le chantier.</p>
+               !waiting?<><p>Terminez la fabrication, vérifiez les retours et levez les blocages avant le visa.</p>
                   {!!issues.length&&<button onClick={()=>navigate(1,issues[0])}>Voir les blocages</button>}</>:
                pending?<><div className="sv-info sv-pending">
                    <b>{phaseLabel} · {pending.positions.join(', ')} · {pending.stations.map(postName).join(', ')}</b>
@@ -336,10 +361,10 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
                      </label>
                      {photo&&<><img alt="Photo du contrôle" src={photo}/><button onClick={()=>attach('')}>Retirer</button></>}
                  </div>}
-                  {noteField('Observations facultatives')}
+                  {noteField(office?'Motif obligatoire du remplacement du chef par le Bureau':'Observations facultatives')}
                   <div className="sv-actions"><button className="sv-danger" onClick={()=>{
-                      reset();changeRedo(true);go(0);post(rows.find(t=>!t.delivery).station);
-                  }}>Demander une reprise</button>{action('approve',validChecks,'sv-green')}</div></>}
+                      reset();changeRedo(true);go(0);post(rows.find(t=>!t.delivery&&readyPositions.includes(t.p)).station);
+                  }}>Demander une reprise</button>{action('approve',validChecks&&!!signing.length&&(!office||!!reason),'sv-green')}</div></>}
             </>}
           </section>
         </div>
@@ -348,7 +373,7 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
       </div>
       {(confirm||history)&&<div className="sv-shade"><article role="alertdialog" aria-modal="true" aria-label="Décision">
         {history?<><h2>Historique du chantier</h2>{!history.length&&<p>Aucune décision de supervision.</p>}
-          {history.map((e,i)=><div key={i} className="sv-info" data-action={e.action}><b>{labels[e.action]} · {name(e.by)} · {when(e.at)}</b>
+          {history.map((e,i)=><div key={i} className="sv-info" data-action={e.action}><b>{labels[e.action]}{e.bureau?' · Remplacement Bureau':''} · {name(e.by)} · {when(e.at)}</b>
             <p>{e.positions.join(', ')} {[...new Set(e.stations.map(postName))].join(', ')} {e.previous?.filter(Boolean).map(name).join(', ')} {e.operator&&' → '+name(e.operator)}</p><p>{e.note}</p>
             {e.action==='rework_submit'&&<p>Temps de reprise · {e.seconds} s</p>}
             {e.photo&&<img className="sv-preview" src={e.photo} alt="Justificatif du visa"/>}</div>)}
@@ -358,7 +383,7 @@ function Screen({order,operators,user,bureau,onSaved,disabled,rows,issues,opened
           {!!confirm.task_ids.length&&<p>{chosen.map(t=>t.p.reference+' · '+stationLabel(t)).join(', ')}</p>}
           {['transfer','remove'].includes(confirm.action)&&<p>{count(qty)} → {confirm.operator?name(target):'Sans opérateur'}.
             Les participants et équipes seront retirés. Les blocages, temps et quantités sont conservés.</p>}
-          {confirm.action==='approve'&&<p>Je confirme les contrôles sélectionnés et j’autorise la livraison de ce chantier.</p>}
+          {confirm.action==='approve'&&<p>Je valide uniquement {selectedMaterial} · {signing.map(p=>p.reference).join(', ')}. Le Bureau pourra préparer leur livraison.</p>}
           {confirm.action==='rework'&&<p>{count(confirm.quantity)} par position → {name(confirm.operator)}</p>}
           {confirm.photo&&<img className="sv-preview" src={confirm.photo} alt="Photo jointe au visa"/>}
           {confirm.action==='pause'&&<p>Arrêt des chronomètres de la tâche, participants et cycle machine compris.</p>}

@@ -38,6 +38,13 @@ def test_workshop_delivery(isolated_client):
     data = preview.json()
     lines = data.pop("lines")
     assert len(lines) == 2
+    with factory() as db:
+        db.get(m.WorkshopBatch, bid).bureau_review = {"workshop_visa": {"position_visas": {str(lines[0]["id"]): {"by":"test"}}}}
+        db.commit()
+    assert client.get(path, headers=headers).json()["lines"] == lines[:1]
+    with factory() as db:
+        db.get(m.WorkshopBatch, bid).bureau_review = {"workshop_visa": {"approved": True}}
+        db.commit()
     data["quantities"] = {r["id"]: r["quantity"] for r in lines}
     raw = client.post(path + "/preview", headers=headers, json=data)
     assert raw.status_code == 200
@@ -89,11 +96,12 @@ def test_workshop_delivery(isolated_client):
         db.commit()
         last = db.query(m.DeliveryNote).order_by(m.DeliveryNote.id.desc()).first().id
     for note_id in (nid, last):
-        sent = client.post("/v2/logistics/routes", headers=headers, json=dict(route, note_ids=[note_id]))
-        assert sent.is_success, sent.text
-        rid = sent.json()["id"]
-        assert client.post(f"/v2/logistics/routes/{rid}/start", headers=headers).is_success
-        assert client.post(f"/v2/logistics/notes/{note_id}/deliver", headers=headers).is_success
+        url = f"/v2/logistics/notes/{note_id}/external/"
+        assert client.post(url+"receipt", headers=headers, json={"proof": "reçu test"}).status_code == 409
+        assert client.post(url+"pickup", headers=auth("OPERATOR"), json={"proof": "reçu test"}).status_code == 403
+        assert client.post(url+"pickup", headers=headers, json={"proof": "test externe"}).json()["status"] == "IN_TRANSIT"
+        assert client.post(url+"pickup", headers=headers, json={"proof": "reçu test"}).status_code == 409
+        assert client.post(url+"receipt", headers=headers, json={"proof": "reçu test"}).json()["status"] == "DELIVERED"
         with factory() as db:
             assert db.query(m.SaleOrder).filter_by(reference="V-TEST").one().status == (
                 "DELIVERED" if note_id == last else "IN_PRODUCTION")

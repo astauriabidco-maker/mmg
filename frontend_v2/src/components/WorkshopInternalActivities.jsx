@@ -25,6 +25,7 @@ const statusColors = {
 };
 
 function statusLabel(activity) {
+    if (activity.category === 'DELIVERY_MMG' && activity.status === 'PENDING') return 'Planifiée';
     return activity.status === 'PENDING' && activity.assignee_id ? 'Prête à démarrer' : labels[activity.status];
 }
 
@@ -387,11 +388,12 @@ export function InternalActivitiesManager({ user, workshop, onDraftChange, super
                     <p className="mt-2">Opérateur {item.assignee || 'à choisir'} · Temps passé <strong aria-label="Temps passé">{clock(item, now, query.dataUpdatedAt)}</strong>
                         {item.estimated_minutes && <> · Prévu {item.estimated_minutes} min</>}</p>
                     {item.reason && <p className="mt-1 text-slate-700">Motif · {item.reason}</p>}
-                    {item.status === 'PENDING' && catalog.data && <AssignActivity key={item.revision} activity={item} supervisor={pliageOnly ? user : null} operators={item.category === 'folding'
+                    {item.category === 'DELIVERY_MMG' && item.status !== 'COMPLETED' && <p className="mt-2 font-semibold">Affectation et temps gérés depuis la tournée.</p>}
+                    {item.category !== 'DELIVERY_MMG' && item.status === 'PENDING' && catalog.data && <AssignActivity key={item.revision} activity={item} supervisor={pliageOnly ? user : null} operators={item.category === 'folding'
                         ? catalog.data.operators.filter(operator => item.station_code === 'PLIAGE_COUPE' ? operator.pliage_cutting : operator.pliage)
                         : catalog.data.operators.filter(operator => !operator.pliage_only)}
                         writer={writer} blocked={query.isError || catalog.isError} />}
-                    {item.status === 'BLOCKED' && <div className="mt-3"><ReasonAction label="Levée du blocage" confirm="Lever le blocage" writer={writer} blocked={query.isError}
+                    {item.category !== 'DELIVERY_MMG' && item.status === 'BLOCKED' && <div className="mt-3"><ReasonAction label="Levée du blocage" confirm="Lever le blocage" writer={writer} blocked={query.isError}
                         onSubmit={reason => writer.submit('POST', '/' + item.id + '/unblock', { revision: item.revision, reason })} /></div>}
                 </article>)}
             </section>)}
@@ -416,18 +418,19 @@ export function WorkshopPliagePage() {
     );
 }
 
-export function InternalActivitiesOperator({ embedded = false, workshop, onDraftChange }) {
+export function InternalActivitiesOperator({ embedded = false, workshop, onDraftChange, initialId, onQueue }) {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
     const query = useActivityList(user, true);
     const writer = useActivityWriter();
-    const [selectedId, setSelectedId] = useState(null);
+    const [selectedId, setSelectedId] = useState(initialId ?? null);
     const [reasonAction, setReasonAction] = useState(null);
     const allActivities = query.data || [];
     const activities = allActivities.filter(item => (item.category === 'folding') === (workshop === 'PLIAGE'));
     const running = allActivities.find(item => item.status === 'IN_PROGRESS');
     const selected = activities.find(item => item.id === selectedId)
-        || activities.find(item => item.id === running?.id) || activities[0];
+        || (selectedId == null ? activities.find(item => item.id === running?.id) || activities[0] : null);
+    const delivery = selected?.category === 'DELIVERY_MMG';
     const now = useActivityClock(activities);
     const controlsDisabled = writer.locked || query.isError;
     const personalBoard = embedded && workshop === 'PLIAGE';
@@ -443,6 +446,7 @@ export function InternalActivitiesOperator({ embedded = false, workshop, onDraft
 
     const can = permission => userHasPermission(user, permission);
     function act(action, reason) {
+        if (!selected || delivery) return;
         writer.submit('POST', '/' + selected.id + '/' + action, { revision: selected.revision, reason }, () => {
             setSelectedId(selected.id);
             setReasonAction(null);
@@ -453,8 +457,9 @@ export function InternalActivitiesOperator({ embedded = false, workshop, onDraft
         <div className={embedded ? undefined : 'mx-auto max-w-6xl'}>
             <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
                 <div><Heading className="text-2xl font-black md:text-3xl">{workshop === 'PLIAGE' ? 'Mes tâches de Pliage' : 'AUTRES · Activités internes'}</Heading><p>{user?.display_name || user?.username}</p></div>
+                {onQueue && <Button className="pq-back" disabled={writer.locked || Boolean(reasonAction)} onClick={onQueue}>Toutes mes tâches</Button>}
                 {!embedded && <div className="flex flex-wrap gap-2">
-                    <Button variant="secondary" className="min-h-12" disabled={writer.locked} onClick={() => navigate('/workshop/tasks')}>Mes fiches de fabrication</Button>
+                    {!onQueue && <Button variant="secondary" className="min-h-12" disabled={writer.locked} onClick={() => navigate('/workshop/tasks')}>Mes fiches de fabrication</Button>}
                     <Button className="min-h-12" disabled={writer.locked} onClick={() => { logout(); navigate('/atelier', { replace: true }); }}>Terminé sur cet écran</Button>
                 </div>}
             </header>
@@ -489,17 +494,18 @@ export function InternalActivitiesOperator({ embedded = false, workshop, onDraft
                             {selected.estimated_minutes && <p>Durée estimée · {selected.estimated_minutes} min</p>}</div>
                         {selected.reason && <p>Motif · {selected.reason}</p>}
                         <div className="flex flex-wrap gap-3">
-                            {['PENDING', 'PAUSED'].includes(selected.status) && <Button className="min-h-12" disabled={controlsDisabled || Boolean(running) || !can('planning:start')}
+                            {delivery && <p role="status">Le temps de cette livraison est géré depuis la tournée.</p>}
+                            {!delivery && ['PENDING', 'PAUSED'].includes(selected.status) && <Button className="min-h-12" disabled={controlsDisabled || Boolean(running) || !can('planning:start')}
                                 onClick={() => act('start')}>{selected.status === 'PAUSED' ? 'Reprendre' : 'Démarrer'}</Button>}
-                            {selected.status === 'IN_PROGRESS' && <>
+                            {!delivery && selected.status === 'IN_PROGRESS' && <>
                                 <Button className="min-h-12" disabled={controlsDisabled || !can('planning:stop')} onClick={() => act('complete')}>Terminer l’activité</Button>
                                 <Button className="min-h-12" variant="secondary" disabled={controlsDisabled || !can('planning:pause')} onClick={() => setReasonAction('pause')}>Mettre en pause</Button>
                                 <Button className="min-h-12" variant="danger" disabled={controlsDisabled || !can('planning:report_issue')} onClick={() => setReasonAction('block')}>Signaler un blocage</Button>
                             </>}
-                            {selected.status === 'BLOCKED' && <Alert tone="warning">En attente du chef d’atelier.</Alert>}
+                            {selected.status === 'BLOCKED' && <Alert tone="warning">{workshop === 'AUTRES' ? 'En attente du Bureau.' : 'En attente du chef d’atelier.'}</Alert>}
                             {selected.status === 'COMPLETED' && <p role="status" className="font-bold text-emerald-900">Activité terminée. Le temps a été enregistré.</p>}
                         </div>
-                        {reasonAction && selected.status === 'IN_PROGRESS' && <ReasonAction key={reasonAction}
+                        {!delivery && reasonAction && selected.status === 'IN_PROGRESS' && <ReasonAction key={reasonAction}
                             label={reasonAction === 'pause' ? 'Motif de la pause' : 'Motif du blocage'} confirm="Confirmer"
                             writer={writer} blocked={controlsDisabled} onSubmit={reason => act(reasonAction, reason)} />}
                         </div>

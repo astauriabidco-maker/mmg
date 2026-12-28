@@ -250,8 +250,39 @@ def login(x:Login,request:Request,db=db_dep):
         auth=digest(secret),camera=digest(token),expires=now()+timedelta(minutes=15))
     db.add(c)
     save(db)
-    return dict(**public(v),secret=secret,token=token,driver=label(u),expires=c.expires.isoformat()+"Z",
+    from ..services.workshop_dispatch_auto import options
+    return dict(**public(v),stops=driver_stops(db,v,u.id) if x.kind=="return" else [],routes=options(db,v,u) if x.kind=="start" else [],secret=secret,token=token,driver=label(u),expires=c.expires.isoformat()+"Z",
         prior=v.data.get("damage",""),reason=v.data.get("reason","") if x.kind=="return" else "")
+
+def driver_stops(db, vehicle, uid):
+    route_id = vehicle.data.get("delivery_route")
+    if not route_id or vehicle.status != "out" or vehicle.data.get("owner") != uid:
+        return []
+    route = db.query(m.DeliveryRoute).filter_by(id=route_id, fleet_vehicle_id=vehicle.id,
+        status="IN_TRANSIT", driver_user_id=uid).first()
+    if not route:
+        return []
+    return [dict(id=n.id, reference=n.reference, address=n.delivery_address,
+                 lines=[dict(reference=l["reference"],quantity=l["quantity"])
+                        for l in (n.workshop_manifest or {}).get("lines",[])])
+            for n in route.notes if n.status=="IN_TRANSIT"]
+
+
+class Handover(BaseModel):
+    signature: str = Field(min_length=30,max_length=300000,repr=False)
+
+
+@router.post("/stops/{note_id}")
+def sign_stop(note_id:int, payload:Handover, x_fleet_token:str=Header(), db=db_dep):
+    from .v2_logistics import mark_delivered
+    from ..schemas import DeliveryConfirmRequest
+    session,vehicle=active(db,x_fleet_token)
+    ensure(session.kind=="return" and any(n["id"]==note_id for n in driver_stops(db,vehicle,session.user_id)),
+           "Ce bon ne fait pas partie de votre tournée en cours.",403)
+    body=DeliveryConfirmRequest(signature_image=payload.signature)
+    mark_delivered(note_id=note_id, user=db.get(m.User,session.user_id), payload=body,db=db)
+    return {"ok":True}
+
 
 def active(db,key,phone=False):
     col=Control.camera if phone else Control.auth
@@ -336,6 +367,7 @@ def cancel(x_fleet_token:str=Header(),db=db_dep):
     return {"ok":True}
 
 class Report(Reading):
+    route_id:StrictInt|None=None
     reason:str=Field(max_length=150)
     checks:list[StrictBool]=Field(min_length=5,max_length=5)
     note:str=Field(max_length=800)
@@ -367,9 +399,20 @@ def confirm(x:Report,x_fleet_token:str=Header(),db=db_dep):
         db.query(m.User).filter_by(id=u.id).with_for_update().one()
         ensure(not any(w.data.get("owner")==u.id for w in db.query(Vehicle).filter_by(status="out")),
                "Restituez d’abord votre véhicule en cours.")
+        from ..services.workshop_dispatch_auto import depart, options
+        if x.route_id is not None:
+            route=db.query(m.DeliveryRoute).filter_by(id=x.route_id).with_for_update().first()
+            depart(db, route, v, u)
+            data["delivery_route"]=route.id
+            reason="Livraison MMG · "+route.reference
+        elif reason=="Livraison" and options(db,v,u):
+            raise HTTPException(409,"Sélectionnez la tournée du jour.")
         v.status="out"
         data.update(owner=u.id,trip=c.id,reason=reason)
     elif kind=="return":
+        if "delivery_route" in data:
+            from ..services.workshop_dispatch_auto import returned
+            returned(db,data.pop("delivery_route"))
         reason=data.pop("reason")
         c.departure_id=data.pop("trip")
         data.pop("owner")

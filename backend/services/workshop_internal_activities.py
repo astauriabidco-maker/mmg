@@ -112,7 +112,10 @@ def catalog(db, user, workshop=None):
 
 def snapshot(activity, assignee, now):
     live_ms = max(0, int((now - activity.active_since).total_seconds() * 1000)) if activity.active_since else 0
-    category, types = CATEGORIES[activity.category]
+    if activity.category == "DELIVERY_MMG":
+        category, types = "Livraison MMG", {activity.activity_type: "Tournée MMG Auto"}
+    else:
+        category, types = CATEGORIES[activity.category]
     post = PLIAGE_POSTS[activity.activity_type] if activity.category == "folding" else None
     return {
         "id": activity.id, "category": activity.category, "category_label": category,
@@ -255,6 +258,8 @@ def perform(db, user, action, payload, activity_id=None):
         activity = activities.populate_existing().with_for_update().one_or_none()
         if activity is None:
             execution.fail("Activité interne introuvable.", 404)
+        if activity.category == "DELIVERY_MMG":
+            execution.fail("Mission pilotée depuis MMG Auto.")
         if action in OPERATOR_ACTIONS and activity.assignee_id != user.id:
             execution.fail("Cette activité est affectée à un autre opérateur.", 403)
         previous = prior_event(db, request_id, fingerprint)

@@ -1924,6 +1924,8 @@ def test_operator_release_rework_is_personal_and_clears_after_manual_restart(db)
 
 
 def decide(db, order, verb, who=ADMIN, **args):
+    if verb == "approve" and who == ADMIN:
+        args.setdefault("note", "Remplacement du chef absent")
     batch = db.get(models.WorkshopBatch, order["id"])
     body = {"request_id": "decision-" + str(batch.revision), "expected_revision": batch.revision,
             "action": verb, **args}
@@ -1969,7 +1971,10 @@ def test_visa_gate_delivery_and_rework(db):
     alice = db.query(models.User).filter_by(username="alice").one()
     alice.stations.append(station)
     db.commit()
-    order = released(db)
+    # Reconstitute an existing order from before shipping moved to logistics.
+    from unittest.mock import patch
+    with patch.object(workshop.supervision, "delivery", return_value=False):
+        order = released(db)
     cut, weld, ship = order["positions"][0]["operations"]
     checks = ["quality","packing","instructions","detail","finish"]
     for task in [cut,weld,ship]:
@@ -2035,7 +2040,10 @@ def test_visa_delivery_lot_requires_signoff(db):
     alice = db.query(models.User).filter_by(username="alice").one()
     alice.stations.append(station)
     db.commit()
-    order, cuts = lot_tasks(db,2)
+    # Reconstitute an existing order from before shipping moved to logistics.
+    from unittest.mock import patch
+    with patch.object(workshop.supervision, "delivery", return_value=False):
+        order, cuts = lot_tasks(db,2)
     for position in order["positions"]:
         for t in position["operations"][1:]:
             assign(db,t)
@@ -2120,3 +2128,9 @@ def test_quality_settings_snapshot_and_evidence(db):
     photo = "data:image/jpeg;base64,"+base64.b64encode(raw).decode()
     assert decide(db,order,"approve",checks=["joint"],photo=photo)["photo"].startswith("data:image/jpeg")
     assert "photo" not in workshop.get_workshop_order(db,order["id"],ADMIN)["visa"]
+
+
+def test_new_orders_exclude_delivery(db):
+    db.add(models.Station(code="PVC_LIV", display_name="Livraison PVC", material="PVC", order_index=30))
+    db.commit()
+    assert "PVC_LIV" not in [t["station"] for t in released(db)["positions"][0]["operations"]]

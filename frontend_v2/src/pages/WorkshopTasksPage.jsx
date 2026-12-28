@@ -6,7 +6,9 @@ import WorkshopProductionGoals from '../components/WorkshopProductionGoals';
 import { kioskInactivity, useKioskInactivity } from '../utils/useKioskInactivity';
 import { kioskDraft, saveKioskDraft } from '../utils/workshopKiosk';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import WorkshopPersonalQueue from '../components/WorkshopPersonalQueue';
+import { PVC_HOME, SHUTTERS_HOME, PLIAGE_HOME, PVC_PLIAGE_LEAD_ROLE } from '../utils/roleNavigation';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { InternalActivitiesOperator } from '../components/WorkshopInternalActivities';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { API_BASE_URL, getAccessToken } from '../services/api';
@@ -129,23 +131,49 @@ export default function WorkshopTasksPage({ embedded = false, workshop, onDraftC
     const [params] = useSearchParams();
     const { user } = useAuth();
     const requestedWorkshop = workshop || (user?.kiosk ? params.get('atelier') : null);
-    return ['PLIAGE', 'AUTRES'].includes(requestedWorkshop)
-        ? <InternalActivitiesOperator embedded={embedded} workshop={requestedWorkshop} onDraftChange={onDraftChange} />
-        : <WorkshopProductionTasksPage embedded={embedded} workshop={requestedWorkshop} onDraftChange={onDraftChange} />;
+    const location = useLocation();
+    const navigate = useNavigate();
+    const personal = Boolean(user?.kiosk || embedded || user?.role === 'OPERATOR');
+    const state = location.state?.personalOwner === user?.username ? location.state : null;
+    const entry = state?.entry;
+    const here = location.pathname + location.search;
+
+    function open(row) {
+        let path = here;
+        // The existing supervisor routes scope *all* requests of a position, including documents and lot writes.
+        if (user.role === PVC_PLIAGE_LEAD_ROLE && user.workshopAssignmentEnabled && row.workshop) {
+            path = row.workshop === 'AUTRES' ? '/workshop/tasks?atelier=AUTRES'
+                : (row.workshop === 'PLIAGE' ? PLIAGE_HOME
+                    : row.workshop === 'VOLET_ROULANT' && user.managesShutters ? SHUTTERS_HOME : PVC_HOME) + '/mes-taches';
+        }
+        const {id,internal,workshop:area,key} = row;
+        navigate(path,{replace:true,state:{personalOwner:user.username,entry:{id,internal,area,key,lot:Boolean(row.lot)}}});
+    }
+
+    const back = personal ? () => navigate(here,{replace:true,state:{personalOwner:user.username,selectedKey:entry?.key}}) : null;
+    if (personal && !entry) return <WorkshopPersonalQueue key={user.username} embedded={embedded}
+        initialKey={state?.selectedKey} onOpen={open}/>;
+    const area = entry?.area || requestedWorkshop;
+    const common = {embedded,onDraftChange,onQueue:back,initialId:entry?.id};
+    return (entry ? entry.internal : ['PLIAGE','AUTRES'].includes(area))
+        ? <InternalActivitiesOperator key={entry?.key} {...common} workshop={area} />
+        : <WorkshopProductionTasksPage key={entry?.key} {...common} openLot={entry?.lot}
+            workshop={embedded ? workshop : undefined} />;
 }
 
-function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
+function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange, onQueue, initialId, openLot }) {
     const { user, logout } = useAuth();
     const queryClient = useQueryClient();
     const navigate = useNavigate();
-    const draft = useRef(user?.kiosk ? kioskDraft(user.username) : null).current;
+    const previous = useRef(user?.kiosk ? kioskDraft(user.username) : null).current;
+    const draft = !initialId || previous?.selectedId === initialId ? previous : null;
     const can = permission => userHasPermission(user, permission);
     const canView = can('PROD_VIEW');
     const [station, setStation] = useState(draft?.station ?? '');
     const [taskView, setTaskView] = useState('ready');
     const [team, setTeam] = useState(draft?.team ?? '');
-    const [selectedId, setSelectedId] = useState(draft?.selectedId ?? null);
-    const [offerResume, setOfferResume] = useState(Boolean(user?.kiosk));
+    const [selectedId, setSelectedId] = useState(initialId ?? draft?.selectedId ?? null);
+    const [offerResume, setOfferResume] = useState(Boolean(user?.kiosk && !initialId));
     const [dialog, setDialog] = useState(draft?.dialog ?? null);
     const [reason, setReason] = useState(draft?.reason ?? '');
     const [quantity, setQuantity] = useState(draft?.quantity ?? '');
@@ -275,6 +303,14 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
         if (selectedId === null && filteredTasks.length) setSelectedId((filteredTasks.find(task => inView(task, 'ready')) || filteredTasks[0]).id);
     }, [filteredTasks, selectedId]);
     const selected = tasks.find(task => task.id === selectedId);
+    const pendingLot = useRef(openLot);
+    useEffect(() => {
+        if (!pendingLot.current || !selected || !tasksQuery.isFetchedAfterMount || !tasksQuery.isSuccess) return;
+        pendingLot.current = false;
+        if (selected.active_lot?.operator !== user.username) return;
+        setDrawerView('lots');
+        if (!taskDrawer.current.open) taskDrawer.current.showModal();
+    }, [selected,tasksQuery.isFetchedAfterMount,tasksQuery.isSuccess,user.username]);
     const taskInstruction = positionInstruction(selected);
     const generalInstruction = orderInstruction(selected);
     const bureauChange = bureauChanges.get(selected?.id);
@@ -486,7 +522,7 @@ function WorkshopProductionTasksPage({ embedded, workshop, onDraftChange }) {
         <main className={`mmg-operator-simple operator-workstation operator-reference ${user?.kiosk ? 'mmg-operator-kiosk' : ''}`}>
             <header className="operator-page-header" aria-hidden={Boolean(dialog && !showReturnScreen)}>
                 <div className="operator-identity">{embedded ? <h2 className="text-2xl font-bold">Mes tâches {workshop}</h2> : <><h1 className="text-3xl font-bold">{user?.kiosk ? <img className="operator-mmg-logo" src={mmgLogo} alt="MMG" width="528" height="179" /> : 'MMG'} <span>Atelier</span></h1><span className="sr-only">Mes tâches opérateur</span></>}<p>{user?.display_name || user?.username}{user?.kiosk && ' · Mon espace atelier'}</p><p className="operator-live-state operator-connection" role="status">{!online ? 'Hors ligne — actions indisponibles' : tasksQuery.isError ? 'Synchronisation à rétablir' : socketConnected ? 'Connecté en direct' : 'Synchronisation périodique'}</p></div>
-            <form className="operator-reference-search" onSubmit={event => { event.preventDefault(); setTaskView('all'); setStation(''); setTeam(''); setDrawerView('tasks'); taskDrawer.current?.showModal(); }}><Input aria-label="Rechercher une référence" placeholder="Référence de l’ouvrage" value={referenceSearch} onChange={event => setReferenceSearch(event.target.value)} /><Button type="submit" variant="secondary" aria-label="Rechercher"><Search aria-hidden="true" size={20}/><span>Rechercher</span></Button></form><div className="operator-workstation-tools"><Button variant="secondary" className="operator-open-tasks" onClick={() => { setDrawerView('tasks'); taskDrawer.current?.showModal(); }}>Mes fiches ({tasks.length})</Button><Button variant="secondary" className="operator-options-trigger" onClick={() => optionsDrawer.current?.showModal()}>Options</Button><dialog ref={optionsDrawer} className="operator-options-dialog" aria-label="Options opérateur"><h2>Options opérateur</h2>{user?.kiosk && <p>Retour à l’accueil après {kioskInactivity(user).label} sans interaction. La tâche continue.</p>}<div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
+            {onQueue ? <Button className="pq-back" disabled={leaveBlocked || Boolean(dialog)} onClick={onQueue}>Toutes mes tâches</Button> : <form className="operator-reference-search" onSubmit={event => { event.preventDefault(); setTaskView('all'); setStation(''); setTeam(''); setDrawerView('tasks'); taskDrawer.current?.showModal(); }}><Input aria-label="Rechercher une référence" placeholder="Référence de l’ouvrage" value={referenceSearch} onChange={event => setReferenceSearch(event.target.value)} /><Button type="submit" variant="secondary" aria-label="Rechercher"><Search aria-hidden="true" size={20}/><span>Rechercher</span></Button></form>}<div className="operator-workstation-tools"><Button variant="secondary" className="operator-open-tasks" onClick={() => { setDrawerView('tasks'); taskDrawer.current?.showModal(); }}>Mes fiches ({tasks.length})</Button><Button variant="secondary" className="operator-options-trigger" onClick={() => optionsDrawer.current?.showModal()}>Options</Button><dialog ref={optionsDrawer} className="operator-options-dialog" aria-label="Options opérateur"><h2>Options opérateur</h2>{user?.kiosk && <p>Retour à l’accueil après {kioskInactivity(user).label} sans interaction. La tâche continue.</p>}<div className="operator-sync flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
                 
                 <span>Dernière synchronisation : {tasksQuery.data?.fetchedAt ? new Date(tasksQuery.data.fetchedAt).toLocaleTimeString('fr-FR') : 'en attente'}</span>
                 <Button variant="quiet" busy={pending} className="min-h-11" disabled={!online || tasksQuery.isFetching || pending} onClick={() => { void refetch(); void queryClient.invalidateQueries({ queryKey: ['workshop', 'production-goals'] }); }}>Actualiser</Button>

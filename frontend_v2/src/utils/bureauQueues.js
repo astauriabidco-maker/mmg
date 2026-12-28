@@ -30,6 +30,7 @@ export function workshopQueues(orders) {
       add('tracking', 'Visa obtenu · Suite logistique à vérifier');
       continue;
     }
+    if (Object.keys(o.visa?.position_visas||{}).length) add('tracking','Visa partiel · Préparer la livraison des positions visées');
     const rework = o.visa?.rework;
     const signals = orderSignals({...o,positions},day).filter(s => ['late','today','tomorrow','priority','blocked','risk','overrun'].includes(s.key));
     const reasons = new Set(signals.map(s => s.label));
@@ -51,9 +52,9 @@ export function deliveryRows(payload) {
       const flags = [];
       if (n.blockers?.includes('LATE_DELIVERY')) flags.push('En retard');
       if (n.blockers?.includes('ADDRESS_MISSING')) flags.push('Adresse manquante');
-      if (n.status === 'DELIVERED' && !n.signature_path) flags.push('Signature non jointe');
+      if (n.status === 'DELIVERED' && !n.receipt && !n.signature_path) flags.push('Signature non jointe');
       if (n.status === 'RETURNED') flags.push('Retour');
-      return {id:n.note_id,saleId:n.sale_order_id,lines:n.workshop_lines,positionId:n.order_id,status:n.status,planned:n.planned_date,driver:n.driver_name,signed:n.signed_at,proof:!!n.signature_path,active:n.next_action !== "CLOSE" || (n.status === "DELIVERED" && !n.signature_path),title:n.reference,
+      return {id:n.note_id,saleId:n.sale_order_id,lines:n.workshop_lines,positionId:n.order_id,status:n.status,planned:n.planned_date,driver:n.driver_name,signed:n.signed_at,receipt:n.receipt,pickup:n.pickup,proof:!!(n.receipt||n.signature_path),active:n.next_action !== "CLOSE" || (n.status === "DELIVERED" && !n.signature_path),title:n.reference,
         detail:[actions[n.next_action],...flags,n.route_reference].filter(Boolean).join(' · ') || n.status,
         tone:n.priority === 'CRITICAL' || flags.length ? 'red' : n.priority === 'URGENT' || n.next_action === 'ARCHIVE_PROOF' ? 'orange' : ''};
     });

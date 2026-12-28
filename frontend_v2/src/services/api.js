@@ -12,7 +12,7 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
     const token = getAccessToken();
-    if (config.url?.startsWith('/v2/workshop/') && typeof window !== 'undefined'
+    if (!config.personalQueue && config.url?.startsWith('/v2/workshop/') && typeof window !== 'undefined'
         && (window.location.pathname === SHUTTERS_HOME || window.location.pathname.startsWith(SHUTTERS_HOME + '/'))) {
         config.params = { ...config.params, atelier_chef: 'VOLET_ROULANT' };
     }

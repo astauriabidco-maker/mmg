@@ -50,7 +50,7 @@ def _serialize_queue_item(note: models.DeliveryNote) -> dict:
             and status not in FINAL_NOTE_STATUSES
         ):
             blockers.append("LATE_DELIVERY")
-    else:
+    elif not (note.workshop_manifest or {}).get("pickup"):
         signals.append("NEEDS_ROUTE")
 
     if status in {"ISSUE", "RETURNED"}:
@@ -68,7 +68,7 @@ def _serialize_queue_item(note: models.DeliveryNote) -> dict:
     elif status == "IN_TRANSIT":
         next_action = "COLLECT_SIGNATURE"
         priority = "URGENT"
-    elif status == "DELIVERED" and not note.signed_at:
+    elif status == "DELIVERED" and not note.signed_at and not (note.workshop_manifest or {}).get("receipt"):
         next_action = "ARCHIVE_PROOF"
         priority = "TO_PLAN"
     else:
@@ -80,6 +80,8 @@ def _serialize_queue_item(note: models.DeliveryNote) -> dict:
 
     return {
         "note_id": note.id,
+        "pickup": (note.workshop_manifest or {}).get("pickup"),
+        "receipt": (note.workshop_manifest or {}).get("receipt"),
         "workshop_lines": (note.workshop_manifest or {}).get("lines"),
         "reference": note.reference,
         "client_name": note.client_name,
@@ -119,8 +121,11 @@ def generate_route_ref(db: Session):
     return f"ROUTE-{year}-{count + 1:04d}"
 
 @router.get("/routes", response_model=List[schemas.DeliveryRouteResponse])
-def get_routes(db: Session = Depends(get_db)):
-    return db.query(models.DeliveryRoute).order_by(models.DeliveryRoute.planned_date.asc()).all()
+def get_routes(db: Session = Depends(get_db), user=Depends(logistics_access)):
+    rows = db.query(models.DeliveryRoute)
+    if user.role == "DRIVER":
+        rows = rows.filter_by(driver_user_id=user.id)
+    return rows.order_by(models.DeliveryRoute.planned_date.asc()).all()
 
 
 @router.get("/queue")
@@ -183,6 +188,8 @@ def create_route(route: schemas.DeliveryRouteCreate, db: Session = Depends(get_d
     if any(not (note.delivery_address or "").strip() for note in notes):
         raise HTTPException(400, "Complétez l'adresse de livraison de chaque BL avant de planifier.")
 
+    if any(n.workshop_manifest for n in notes) and not route.fleet_vehicle_id:
+        raise HTTPException(409, "Choisissez un véhicule MMG Auto ou un enlèvement externe.")
     new_route = models.DeliveryRoute(
         reference=generate_route_ref(db),
         driver_name=driver_name,
@@ -201,6 +208,9 @@ def create_route(route: schemas.DeliveryRouteCreate, db: Session = Depends(get_d
             note.route_id = new_route.id
             note.status = "ASSIGNED"
             
+    if new_route.driver_user_id:
+        from ..services.workshop_dispatch_auto import plan
+        plan(db, new_route)
     db.commit()
     db.refresh(new_route)
     return new_route
@@ -229,15 +239,21 @@ def update_note(note_id: int, payload: schemas.DeliveryNoteUpdate, db: Session =
     return note
 
 @router.post("/notes/{note_id}/deliver", response_model=schemas.DeliveryNoteResponse)
-def mark_delivered(note_id: int, payload: Optional[schemas.DeliveryConfirmRequest] = None, db: Session = Depends(get_db)):
+def mark_delivered(note_id: int, user=Depends(logistics_access), payload: Optional[schemas.DeliveryConfirmRequest] = None, db: Session = Depends(get_db)):
     # Serialize confirmation and protect the first signature from concurrent submissions.
     note = db.query(models.DeliveryNote).filter(models.DeliveryNote.id == note_id).with_for_update().first()
     if not note:
         raise HTTPException(404, "BL non trouvé")
         
+    if user.role == "DRIVER" and (not note.route or note.route.driver_user_id != user.id):
+        raise HTTPException(403, "Tournée non attribuée.")
     check_workshop_note(db, note)
+    if note.status in FINAL_NOTE_STATUSES:
+        raise HTTPException(409, "Bon déjà clôturé.")
     if note.workshop_manifest and (note.status != "IN_TRANSIT" or not note.route_id):
         raise HTTPException(409, "La tournée doit être en cours.")
+    if note.workshop_manifest and not (payload and payload.signature_image):
+        raise HTTPException(422, "Signature du destinataire requise.")
     populate_delivery_details(db, note)
     note.status = "DELIVERED"
     note.signed_at = utcnow()
@@ -256,12 +272,20 @@ def mark_delivered(note_id: int, payload: Optional[schemas.DeliveryConfirmReques
     
     # Check if route is fully delivered
     if note.route_id:
-        route = db.query(models.DeliveryRoute).filter(models.DeliveryRoute.id == note.route_id).first()
+        db.flush()
+        route = db.query(models.DeliveryRoute).filter(models.DeliveryRoute.id == note.route_id).with_for_update().first()
         if route:
             all_delivered = all(n.status == "DELIVERED" for n in route.notes)
             if all_delivered:
                 route.status = "COMPLETED"
 
+    finish_sale(db, note)
+    db.commit()
+    db.refresh(note)
+    return note
+
+
+def finish_sale(db, note):
     if note.sale_order_id:
         db.flush()
         orders = db.query(models.Order).filter(models.Order.sale_order_id == note.sale_order_id).all()
@@ -271,9 +295,6 @@ def mark_delivered(note_id: int, payload: Optional[schemas.DeliveryConfirmReques
             if sale and sale.status != "CANCELLED":
                 sale.status = "DELIVERED"
                 
-    db.commit()
-    db.refresh(note)
-    return note
 
 @router.post("/routes/{route_id}/reschedule", response_model=schemas.DeliveryRouteResponse)
 def reschedule(route_id: int, change: schemas.DeliveryRouteCreate, db: Session = Depends(get_db),
@@ -293,6 +314,10 @@ def reschedule(route_id: int, change: schemas.DeliveryRouteCreate, db: Session =
     route.fleet_vehicle_id, route.driver_user_id = change.fleet_vehicle_id, change.driver_user_id
     route.planned_date = change.planned_date
     route.start_minute, route.end_minute = change.start_minute, change.end_minute
+    from ..services.workshop_dispatch_auto import plan
+    for note in route.notes:
+        check_workshop_note(db, note)
+    plan(db, route)
     route.revision = (route.revision or 0) + 1
     db.commit()
     db.refresh(route)
@@ -309,6 +334,9 @@ def start_route(route_id: int, db: Session = Depends(get_db)):
     if route.status != "PLANNED":
         raise HTTPException(409, "Tournée déjà démarrée ou clôturée.")
     if route.fleet_vehicle_id is not None:
+        from ..services.workshop_dispatch_auto import job
+        if job(db, route):
+            raise HTTPException(409, "Le conducteur doit signer le départ de cette tournée sur MMG Auto.")
         from ..services.logistics_fleet import selected
         selected(db, route.fleet_vehicle_id, route.driver_user_id, route.planned_date.date(),
                  route.start_minute, route.end_minute, route.id, departing=True)
@@ -329,16 +357,54 @@ class WorkshopNote(BaseModel):
     contact_phone: str = Field(default="", max_length=50)
 
 
-def check_release(db, batch):
-    visa = supervision.approval(batch)
-    if (batch.status in {"DRAFT", "CANCELLED"} or not visa.get("approved") or visa.get("rework")
-            or any(workshop.position_technical_hold(p) for p in batch.positions)):
-        raise HTTPException(409, "Visa atelier valide requis, sans reprise ni retenue technique.")
+def check_release(db, batch, requested=None):
+    from ..services.workshop_subcontract import pending_position_ids
+    allowed = supervision.approved_position_ids(db, batch) - pending_position_ids(db, batch)
+    allowed -= {p.id for p in batch.positions if workshop.position_technical_hold(p)}
+    if batch.status in {"DRAFT", "CANCELLED"} or not allowed or (requested and not requested <= allowed):
+        raise HTTPException(409, "Visa atelier valide requis pour chaque position, sans reprise ni retenue technique.")
+    return allowed
 
 
 def check_workshop_note(db, note):
-    if note.reference.startswith("BL-AT-") and note.order and note.order.batch_id:
-        check_release(db, workshop.batch_by_id(db, note.order.batch_id, lock=True))
+    manifest = note.workshop_manifest or {}
+    if manifest or note.reference.startswith("BL-AT-"):
+        ids = {line["id"] for line in manifest.get("lines", [])} or {note.order_id}
+        if not note.order or not note.order.batch_id or note.order_id not in ids:
+            raise HTTPException(409, "Bon sans position correspondante.")
+        check_release(db, workshop.batch_by_id(db, note.order.batch_id, lock=True), ids)
+
+
+class Receipt(BaseModel):
+    proof: str = Field(min_length=3, max_length=160)
+
+
+@router.post("/notes/{note_id}/external/{step}")
+def pickup(note_id: int, step: str, receipt: Receipt, db: Session = Depends(get_db),
+           user=Depends(logistics_access)):
+    if user.role not in {"ADMIN", "MANAGER"}:
+        raise HTTPException(403, "Réservé au Bureau")
+    proof = receipt.proof.strip()
+    if len(proof) < 3 or step not in ("pickup", "receipt"):
+        raise HTTPException(422, "Indiquez la référence du justificatif.")
+    note = db.query(models.DeliveryNote).filter_by(id=note_id).with_for_update().first()
+    if not note or not note.workshop_manifest or note.route_id:
+        raise HTTPException(409, "Ce bon ne peut pas être remis à un transporteur externe.")
+    check_workshop_note(db, note)
+    prior = note.workshop_manifest.get("pickup")
+    if step == "pickup":
+        if prior or note.status != "READY":
+            raise HTTPException(409, "Ce bon n’est plus disponible.")
+        note.status = "IN_TRANSIT"
+    elif not prior or note.status != "IN_TRANSIT":
+        raise HTTPException(409, "Enlèvement non confirmé ou bon déjà livré.")
+    note.workshop_manifest = {**note.workshop_manifest,
+        step: dict(by=user.username, at=utcnow().isoformat(), proof=proof)}
+    if step == "receipt":
+        note.status = "DELIVERED"
+        finish_sale(db, note)
+    db.commit()
+    return {"status": note.status}
 
 
 def prepare_note(db, user, batch_id, lock=False):
@@ -346,12 +412,12 @@ def prepare_note(db, user, batch_id, lock=False):
         raise HTTPException(403, "Réservé au Bureau")
     workshop.require(db, user, "SALES_EDIT")
     batch = workshop.batch_by_id(db, batch_id, lock=lock)
-    check_release(db, batch)
+    allowed = check_release(db, batch)
     positions = {p.id: p for p in batch.positions}
     notes = db.query(models.DeliveryNote).filter(
         models.DeliveryNote.order_id.in_(positions.keys()),
         models.DeliveryNote.status != "CANCELLED").order_by(models.DeliveryNote.id.desc()).all()
-    lines = remaining(batch, notes)
+    lines = [r for r in remaining(batch, notes) if r["id"] in allowed]
     if not lines:
         raise HTTPException(409, "Toutes les quantités figurent déjà sur un bon.")
     sources = []

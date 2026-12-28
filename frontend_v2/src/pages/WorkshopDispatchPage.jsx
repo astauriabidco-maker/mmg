@@ -1,3 +1,4 @@
+import WorkshopSubcontract from '../components/WorkshopSubcontract';
 import WorkshopRoute from '../components/WorkshopRoute';
 import WorkshopQualitySettings from '../components/WorkshopQualitySettings';
 import Supervision from '../components/WorkshopSupervision';
@@ -573,8 +574,8 @@ export default function WorkshopDispatchPage({ scopedWorkshop, onScopedDraftChan
         if (onScopedDraftChange) onScopedDraftChange(previous => previous.dirty === value && previous.busy === busy ? previous : { dirty: value, busy });
     }} renderDetails={(order, trackDirty, targetPositionId, inspect)=>{
             const positions = positionsForWorkshop(order, material);
-            const supervisor = (canAssign||canEdit) && <Supervision order={order} user={user} bureau={bureauMode}
-                operators={resourcesQuery.data?.operators} onSaved={refresh} autoOpen={inspect} disabled={ordersQuery.isError}/>;
+            const supervisor = (canAssign||canEdit) && <><WorkshopSubcontract orderId={order.id} workshop={scopedDispatch ? material : undefined} onChange={refresh}/><Supervision order={order} user={user} bureau={bureauMode}
+                operators={resourcesQuery.data?.operators} onSaved={refresh} autoOpen={inspect} disabled={ordersQuery.isError}/></>;
             const canOrganize = canAssign && ['TO_ASSIGN', 'ASSIGNED', 'IN_PROGRESS'].includes(order.status);
             const unavailable = ordersQuery.isError || resourcesQuery.isPending || resourcesQuery.isError;
             const operators = resourcesQuery.data?.operators || [];

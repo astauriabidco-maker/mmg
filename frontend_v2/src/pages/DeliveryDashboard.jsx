@@ -284,8 +284,23 @@ export default function DeliveryDashboard() {
     const clearFilters = () => { setSearchTerm(''); setFilter({ view: activeView, value: '' }); };
     const openPlan = note => { setNewRouteData(prev => ({ ...prev, note_ids: [note.note_id || note.id] })); setShowNewRouteModal(true); };
 
+    const [external, setExternal] = useState(null);
+    const [proof,setProof] = useState('');
+    const [posting,setPosting] = useState(false);
+    const [failure,setFailure] = useState('');
+    const registerExternal = async e => {
+        e.preventDefault();
+        if(posting || proof.trim().length<3)return;
+        setPosting(true);
+        try {
+            await api.post('/v2/logistics/notes/'+external.note_id+'/external/'+(external.pickup?'receipt':'pickup'),{proof:proof.trim()});
+            setExternal(null);
+            await fetchData();
+        } catch(error){setFailure(logisticsError(error))}
+        finally{setPosting(false)}
+    };
     const renderQueueItem = item => {
-        const actions = { COMPLETE_DELIVERY_INFO: 'Compléter', ASSIGN_ROUTE: 'Planifier', START_ROUTE: 'Voir la tournée', COLLECT_SIGNATURE: 'Suivre la livraison', ARCHIVE_PROOF: 'Voir la tournée', HANDLE_ISSUE: 'Consulter' };
+        const actions = { COMPLETE_DELIVERY_INFO: 'Compléter', ASSIGN_ROUTE: 'Livraison MMG', START_ROUTE: 'Voir la tournée', COLLECT_SIGNATURE: 'Suivre la livraison', ARCHIVE_PROOF: 'Voir la tournée', HANDLE_ISSUE: 'Consulter' };
         const act = () => {
             if (item.next_action === 'ASSIGN_ROUTE') return openPlan(item);
             if (item.next_action === 'COMPLETE_DELIVERY_INFO') return editNote(item);
@@ -295,10 +310,14 @@ export default function DeliveryDashboard() {
         return <div key={item.note_id} role="row" className="lg-row">
             <div role="cell" data-label="Bon / destinataire"><h3>{item.reference}</h3><span>{item.client_name}</span></div>
             <div role="cell" data-label="Destination"><span>{item.delivery_address || 'Adresse à compléter'}</span>{item.contact_phone && <small>{item.contact_phone}</small>}</div>
-            <div role="cell" data-label="Suivi">{statusBadge(item.status)}<small>{item.route_reference || 'Sans tournée'}{item.driver_name ? ` · ${item.driver_name}` : ''}</small>
+            <div role="cell" data-label="Suivi">{statusBadge(item.status)}<small>{item.pickup?'Enlèvement externe · '+item.pickup.proof:item.route_reference || 'Sans tournée'}{item.driver_name ? ` · ${item.driver_name}` : ''}</small>
                 {Boolean(item.blockers?.length || item.signals?.length) && <details className="lg-signals"><summary>{item.blockers?.length ? 'Informations à compléter' : 'Détails du suivi'}</summary>{[...(item.blockers || []), ...(item.signals || [])].map(code => <small key={code}>{signalLabel(code)}</small>)}</details>}
             </div>
-            <div role="cell" className="lg-row-actions"><button onClick={act} className="lg-button lg-soft">{actions[item.next_action] || 'Ouvrir'}<ArrowRight size={16}/></button></div>
+            <div role="cell" className="lg-row-actions" style={{flexWrap:'wrap'}}>
+                {canPlan&&item.workshop_lines?.length>0&&(item.status==='READY'||item.status==='IN_TRANSIT'&&item.pickup)&&
+                <button className="lg-button lg-primary" onClick={()=>{setProof('');setFailure('');setExternal(item)}}>{item.pickup?'Confirmer la réception':'Enlèvement externe'}</button>}
+                {item.receipt&&<span>Reçu · {item.receipt.proof}</span>}
+                {!item.pickup&&<button onClick={act} className="lg-button lg-soft">{actions[item.next_action] || 'Ouvrir'}<ArrowRight size={16}/></button>}</div>
         </div>;
     };
     const renderNote = note => <div key={note.id} role="row" className="lg-row">
@@ -317,7 +336,7 @@ export default function DeliveryDashboard() {
                 <div data-label="Tournée"><h3>{route.reference}</h3><small>{route.planned_date ? new Date(route.planned_date).toLocaleDateString('fr-FR') : 'Date non renseignée'} · {slotText(route)}</small></div>
                 <div data-label="Conducteur / véhicule"><strong>{route.driver_name || 'Conducteur non renseigné'}</strong><small>{route.vehicle}</small></div>
                 <div data-label="Suivi">{routeStatusBadge(route.status)}<small>{delivered} / {notes.length} BL livrés</small></div>
-                <div className="lg-row-actions">{route.status === 'PLANNED' && <button className="lg-button lg-primary" onClick={() => handleStartRoute(route.id)}>Démarrer<ArrowRight size={16}/></button>}{route.status === 'IN_TRANSIT' && <a className="lg-button lg-primary" href="/driver">Ouvrir la livraison chauffeur<ArrowRight size={16}/></a>}</div>
+                <div className="lg-row-actions">{route.status === 'PLANNED' && route.driver_user_id && <strong>Départ sur MMG Auto</strong>}{route.status === 'PLANNED' && !route.driver_user_id && <button className="lg-button lg-primary" onClick={() => handleStartRoute(route.id)}>Démarrer<ArrowRight size={16}/></button>}{route.status === 'IN_TRANSIT' && <a className="lg-button lg-primary" href="/driver">Ouvrir la livraison chauffeur<ArrowRight size={16}/></a>}</div>
             </div>
             <details className="lg-loading"><summary>{notes.length} bon{notes.length > 1 ? 's' : ''} de livraison · Voir le chargement</summary>
                 {notes.length ? notes.map(note => <div className="lg-load-row" key={note.id}><div><strong>{note.reference} · {note.client_name}</strong><small>{note.delivery_address || 'Adresse non renseignée'}</small></div>{statusBadge(note.status)}</div>) : <p>Aucun BL assigné.</p>}
@@ -346,6 +365,17 @@ export default function DeliveryDashboard() {
                 ['À expédier', readyCount, 'ship', 'READY'], ['Assignés', assignedCount, 'notes', 'ASSIGNED'], ['En tournée', inTransitCount, 'driver', 'IN_TRANSIT'], ['Livrés', deliveredCount, 'notes', 'DELIVERED'], ['Preuves manquantes', proofMissingCount, 'ship', 'proof'], ['Anomalies', issueCount, 'returns', ''],
             ].map(([label, count, view, value]) => <button key={label} disabled={isLoading || Boolean(readError)} aria-pressed={activeView === view && statusFilter === value} onClick={() => { changeView(view); setFilter({ view, value }); }}><strong>{isLoading || readError ? '—' : count}</strong><span>{label}</span></button>)}</div>
             {readError && <p role="alert" className="lg-error">{readError}</p>}
+            {external&&<dialog ref={el=>{if(el&&!el.open)el.showModal()}} onCancel={e=>{if(posting)e.preventDefault();else setExternal(null)}} style={{margin:'auto',maxWidth:'min(92vw,510px)',padding:26,borderRadius:16,color:'#133449'}}>
+                <form onSubmit={registerExternal} style={{display:'grid',gap:18}}>
+                    <h2 style={{fontWeight:800,fontSize:23}}>{external.pickup?'Réception du destinataire':'Enlèvement externe'} · {external.reference}</h2>
+                    <p>{external.pickup?'Enlevé · '+external.pickup.proof:'Confirmez la remise au transporteur. Ce bon restera en transit jusqu’à la preuve de réception.'}</p>
+                    <label>{external.pickup?'Référence de la preuve de livraison':'Transporteur et référence du reçu d’enlèvement'}
+                        <input required minLength={3} maxLength={160} value={proof} onChange={e=>setProof(e.target.value)} style={{display:'block',width:'100%',padding:12,border:'1px solid #6394af',borderRadius:7,marginTop:8}}/>
+                    </label>
+                    {failure&&<p role="alert">{failure}</p>}
+                    <button className="lg-button lg-primary" disabled={posting||proof.trim().length<3}>{external.pickup?'Confirmer la livraison':'Confirmer l’enlèvement'}</button>
+                    <button className="lg-button lg-soft" type="button" disabled={posting} onClick={()=>setExternal(null)}>Annuler</button>
+                </form></dialog>}
             {activeView==='routes' && canPlan && !readError && <DeliveryWeek week={week} setWeek={setWeek} routes={routes} onPlan={planDay} onDetail={setDetailRoute}/>}
             {detailRoute && <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/60 p-4" onKeyDown={e=>{if(e.key==='Escape')setDetailRoute(null)}}>
                 <div role="dialog" aria-modal="true" aria-label="Détail de la tournée" className="max-h-[90vh] overflow-y-auto rounded-xl bg-white p-6">
