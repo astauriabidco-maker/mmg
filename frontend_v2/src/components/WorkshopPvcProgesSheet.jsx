@@ -8,7 +8,7 @@ import './workshop-pvc-proges-sheet.css';
 const number = new Intl.NumberFormat('fr-FR');
 const decimal = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1 });
 const millimeters = value => decimal.format(Number(value.replace(',', '.')));
-const measureCodes = new Set(['HFFO', 'LFFO']);
+const measureCodes = new Set(['HFFO', 'LFFO', 'LFFOP', 'LFFOS']);
 const titles = { overview: 'Position', debit: 'Débit', inventory: 'Quincaillerie et vitrages' };
 
 function Fact({ label, children, note }) {
@@ -39,7 +39,7 @@ function Characteristics({ position, details, specs, onView }) {
             <Fact label="Système">{specs.variant}</Fact>
             {frame && <Fact label="Dormant" note={'Réf. ' + frame.code + (frame.marked ? ' · ligne repérée dans la fiche' : '')}>{frame.name}</Fact>}
             <Fact label="Finition">{specs.finish}</Fact>
-            <Fact label="Vitrage" note={glassQuantity + ' vitrages'}>
+            <Fact label="Vitrage" note={glassQuantity + (details.glass.some(row => row.code === 'PANNEAU') ? ' éléments, panneaux inclus' : ' vitrages')}>
                 {glassTypes.size === 1 ? glass.name.replace('Double vitr.', 'Double vitrage') + ' · ép. ' + glass.thickness + ' mm' : 'Voir les compositions dans la nomenclature'}
             </Fact>
             {fitting && <Fact label="Ferrure" note={'Réf. ' + fitting.code + (cremone ? ' · Crémone ' + cremone.code : '')}>{fitting.name}</Fact>}
@@ -66,7 +66,7 @@ function PartsTable({ rows, title, debit = false }) {
             <colgroup>{headings.map(([label, width]) => <col key={label} style={{ width: width + '%' }} />)}</colgroup>
             <thead><tr>{headings.map(([label]) => <th key={label} scope="col" className={['Qté', 'Débit (mm)', 'Angles'].includes(label) ? 'number' : undefined}>{label}</th>)}</tr></thead>
             <tbody>{rows.map((row, index) => <tr key={row.code + '-' + index} className={row.marked ? 'proges-marked' : undefined}>
-                <th scope="row">{row.code}</th><td>{row.name || '—'}</td><td>{row.color}</td><td className="number">{row.quantity}</td>
+                <th scope="row">{row.code}</th><td>{row.name || '—'}{row.unit && ' (' + row.unit + ')'}</td><td>{row.color}</td><td className="number">{row.quantity}</td>
                 {debit && <>
                     <td className="number">{millimeters(row.length)}</td>
                     <td className="number proges-nowrap">{row.angles.map(angle => angle.replace('.', ',') + '°').join(' / ')}</td>
@@ -107,7 +107,8 @@ function Inventory({ glass, rows, firstIndex, singleTable }) {
             <div><h3>Vitrages</h3><p>Quantité · largeur × hauteur</p></div>
             <ul>{glass.map(row => <li key={[row.code, row.width, row.height, row.page].join('-')}>
                 <strong>{row.quantity} × {number.format(row.width)} × {number.format(row.height)} mm</strong>
-                <small>{row.code} · ép. {row.thickness} mm · p. {row.page}</small>
+                <small>{row.code}{row.name.includes('DEPOLI') && ' · Dépoli'} · ép. {row.thickness} mm · p. {row.page}</small>
+                {row.bars && <small>{row.bars} · p. {row.bars_page}</small>}
             </li>)}</ul>
         </section>
         <PartsColumns rows={rows} firstIndex={firstIndex} singleTable={singleTable} />

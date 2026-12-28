@@ -13,7 +13,7 @@ DRAWING_POSITION = re.compile(
     r"Quantité\s*:\s*(\d+)\s+L\s*:\s*(\d+(?:[,.]\d+)?)\s+H\s*:\s*(\d+(?:[,.]\d+)?)"
 )
 REPORT_POSITION = re.compile(r"(?im)^[ \t]*LOT\s*:[ \t]*.*?REP[ÈE]RE\s*:\s*(\d{1,16})[ \t]*$")
-REPORT_DIMENSIONS = re.compile(r"(?i)Qté\s*=\s*(\d+)\s+Largeur\s*=\s*([\d,]+)\s+Hauteur\s*=\s*([\d,]+)")
+REPORT_DIMENSIONS = re.compile(r"(?i)Qté\s*=\s*(\d+)\s+Largeur\s*=\s*([\d,]+)(?:[ \t]+Ep\.\s*Vitre\s*=\s*[\d,]+\s*mm)?\s+Hauteur\s*=\s*([\d,]+)")
 CODES = re.compile(r"^[A-Z\d -]{1,6}$")
 PRIVATE = re.compile(r"@|€|\b(?:IBAN|RIB|TTC)\b", re.I)
 COORDINATES = ("x0", "y0", "x1", "y1")
@@ -71,15 +71,15 @@ def drawing_positions(document):
             system_labels = [value.splitlines()[0].strip() for left, top, _, _, value, _, block_type in blocks
                              if block_type == 0 and x - 12 <= left < image.x0 + 12 and 0 <= top - image.y1 < 24
                              and re.match(r"[ \t]*(?:K[OÖ]MMERLING|PROFINE)\b", value, re.I)]
-            require(len(system_labels) == 1, f"Gamme PVC non reconnue pour le repère {reference}.")
+            require(len(system_labels) <= 1, f"Gamme PVC non reconnue pour le repère {reference}.")
             require(not page.get_text(clip=image).strip(), f"Le croquis du repère {reference} contient du texte extérieur au dessin.")
             positions[reference] = {"kind": " ".join(kind.split()), "dimensions": dimensions(quantity, width, height),
-                                    "system": system_labels[0], "page": page_number, "region": dict(zip(COORDINATES, image))}
+                                    "system": next(iter(system_labels), None), "page": page_number, "region": dict(zip(COORDINATES, image))}
     require(positions, "Aucun repère PVC trouvé dans le croquis PROGES.")
     return identity, positions
 
 
-def report_tables(page, page_number):
+def report_tables(page, page_number, previous_glass=None):
     require(590 < page.rect.width < 600, f"Largeur de tableau PROGES non reconnue en page {page_number}.")
     rows = defaultdict(list)
     for x, y, _, _, value, *_ in page.get_text("words"):
@@ -109,6 +109,18 @@ def report_tables(page, page_number):
         code = cell(0, 100)
         if len(row) == 1 and CODES.fullmatch(code):
             continue  # PROGES catalogue group such as K6, RX or SG.
+        if columns == "glass" and not code:
+            note = cell(125, 440)
+            target = tables["glass"][-1] if tables["glass"] else previous_glass
+            require(target and not cell(0, 125) and not cell(440, 600),
+                    f"Annotation de vitrage orpheline en page {page_number}.")
+            if note == "DEPOLI" and target["code"].endswith("OPAQ") and "DEPOLI" not in target["name"]:
+                target["name"] += " DEPOLI"
+                continue
+            require(not target.get("bars") and re.fullmatch(r"Avec petits-bois\s*:\s*(?:dans le vitrage|collés) \d+(?: x \d+)?\s*mm", note, re.I),
+                    f"Annotation de vitrage à vérifier en page {page_number}.")
+            target.update(bars=note, bars_page=page_number)
+            continue
         require(code and len(code) <= 48, f"Référence de composant PROGES illisible en page {page_number}.")
         if columns == "glass":
             thickness, name = cell(100, 125), cell(125, 440)
@@ -125,7 +137,9 @@ def report_tables(page, page_number):
                 f"Quantité ou coloris PROGES illisible en page {page_number}.")
         item = {"code": code, "name": name, "color": color, "quantity": int(quantity),
                 "marked": any(abs(top - y) < 0.3 for top in marked_y), "page": page_number}
-        if length == "pièce":
+        if length in {"pièce", "paire", "unité"}:
+            if length != "pièce":
+                item["unit"] = length
             tables["accessories"].append(item)
         else:
             angles = cell(465, 540).split("/")
@@ -134,19 +148,23 @@ def report_tables(page, page_number):
                     f"Longueur ou angles de débit PROGES illisibles en page {page_number}.")
             tables["cuts"].append({**item, "length": length, "angles": [angle.strip() for angle in angles],
                                    "codes": " · ".join(value for value in (cell(540, 562), cell(562, 600)) if value)})
-    require(columns is not None and any(tables.values()), f"Tableau de fabrication PROGES absent en page {page_number}.")
+    require(columns is not None and (any(tables.values()) or (previous_glass and previous_glass.get("bars_page") == page_number)), f"Tableau de fabrication PROGES absent en page {page_number}.")
     return tables
 
 
 def fabrication_positions(document, identity, drawings):
     reports = {}
     active = None
+    report_label = None
     for page_number, page in enumerate(document, 1):
         text = page.get_text(sort=True)
         order = REPORT_ORDER.search(text)
-        require(order and order[1].upper() == identity[0] and normalized(order[2]) == normalized(identity[1])
+        require(order and order[1].upper() == identity[0] and normalized(order[2]) in {
+                    normalized(identity[1]), normalized(identity[0])}
                 and re.search(r"(?im)^[ \t]*FICHE DE FABRICATION[ \t]*$", text),
                 f"La fiche de fabrication p. {page_number} ne correspond pas à l’affaire du croquis.")
+        require(report_label in (None, normalized(order[2])), "Libellés d’affaire différents entre les pages.")
+        report_label = normalized(order[2])
         marker = REPORT_POSITION.search(text)
         if marker:
             active = marker[1]
@@ -155,17 +173,23 @@ def fabrication_positions(document, identity, drawings):
             drawing = drawings[active]
             size = REPORT_DIMENSIONS.search(text)
             finish = re.search(r"(?im)^[ \t]*COLORIS\s*:[ \t]*\S+[ \t]+([^\n]+)", text)
-            require(size and finish and dimensions(*size.groups()) == drawing["dimensions"]
-                    and any(normalized(line) == normalized(drawing["kind"]) for line in text.splitlines()),
-                    f"Quantité, dimensions, configuration ou finition à vérifier au repère {active}.")
+            require(size and dimensions(*size.groups()) == drawing["dimensions"],
+                    f"Quantité ou dimensions différentes entre croquis et fabrication au repère {active}.")
+            require(finish and any(normalized(re.sub(r"(?i)^\s*CHASSIS\s*:", "", line)) == normalized(drawing["kind"]) for line in text.splitlines()),
+                    f"Configuration ou finition à vérifier au repère {active}.")
+            if not drawing["system"]:
+                codes = re.findall(r"(?im)^\s*Conception\s*:\s*(K6[ \t]+[A-Z0-9-]{3,18})[ \t]+DORM\b", text)
+                require(len(codes) == 1, f"Gamme et référence de conception à vérifier au repère {active}.")
+                drawing["system"] = "Conception " + " ".join(codes[0].split())
             reports[active] = {"finish": " ".join(finish[1].split()), "pages": [], "cuts": [], "accessories": [], "glass": []}
         require(active is not None, f"Repère manquant avant la page {page_number} de fabrication.")
         report = reports[active]
         report["pages"].append(page_number)
-        for key, items in report_tables(page, page_number).items():
+        prior = report["glass"][-1] if report["glass"] else None
+        for key, items in report_tables(page, page_number, prior).items():
             report[key].extend(items)
     require(set(reports) == set(drawings), "Le croquis et la fiche de fabrication ne contiennent pas les mêmes positions.")
-    return reports
+    return reports, report_label
 
 
 def parse_proges_pair(croquis, fabrication):
@@ -173,8 +197,16 @@ def parse_proges_pair(croquis, fabrication):
         check_page_count(drawing_doc, 100, "Croquis PVC PROGES")
         check_page_count(report_doc, 300, "Fiche de fabrication PROGES")
         (order, client), drawings = drawing_positions(drawing_doc)
-        reports = fabrication_positions(report_doc, (order, client), drawings)
+        reports, report_label = fabrication_positions(report_doc, (order, client), drawings)
 
+        notes = any(re.search(r"(?i)PETIT BOIS|grille de ventilation", page.get_text()) for page in drawing_doc)
+    warnings = []
+    if notes:
+        warnings.append("Consignes sur le croquis : vérifier les petits-bois et la ventilation avant transmission.")
+    if report_label != normalized(client):
+        warnings.append("La fiche répète le numéro d’affaire. Vérifier le client indiqué sur le croquis.")
+    if any(row["system"].startswith("Conception ") for row in drawings.values()):
+        warnings.append("Gamme commerciale absente du croquis. Référence de conception affichée, gamme à confirmer.")
     positions, crops, sheets = [], [], []
     for reference, drawing in drawings.items():
         report = reports[reference]
@@ -194,5 +226,5 @@ def parse_proges_pair(croquis, fabrication):
                        "specs": {"variant": system, "finish": report["finish"], "opening": "Élévation cotée · " + kind},
                        "manufacturing": {**report, "format": "pvc-proges", "kind": kind, "plan_page": drawing["page"], "warnings": []}})
     return {"reference": order, "client_name": client, "positions": positions, "workshop_due_date": None,
-            "warnings": [], "_crops": crops, "_manufacturing_sheets": sheets}
+            "warnings": warnings, "_crops": crops, "_manufacturing_sheets": sheets}
 
